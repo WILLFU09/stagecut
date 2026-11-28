@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.uv-cache/
+tools/python/.venv/
+projects/*/episodes/*/exports/*.mp4
+*.log
+.DS_Store
+Thumbs.db
