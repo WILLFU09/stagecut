@@ -12,6 +12,8 @@ import {
   type LocalComputeSettings,
   type WsMessage,
 } from '../shared/types';
+import { registerM4Pipeline } from './extensions/m4PipelineExtension';
+import { registerM5Exporters } from './extensions/m5ExportersExtension';
 import { ensureDemoProject } from './services/demoGenerator';
 import { getCachedHardwareProfile, probeHardware } from './services/hardwareProfiler';
 import * as projectStore from './services/projectStore';
@@ -112,6 +114,24 @@ export async function createStageCutServer(
       },
     }),
   );
+
+  const ctx: ServerContext = {
+    app,
+    httpServer,
+    wss,
+    broadcastWs,
+    getHardwareProfile: probeHardware,
+    projectStore,
+  };
+
+  // Mount M4 (SyncHub, Downloads Focus Auto-Ingest, Audio & Local Compute) and
+  // M5 (FCPXML / JianYing / FFmpeg Exporters & Script Workshop) before core routes
+  // so `/api/settings` finish-hooks and sub-routes attach in deterministic order.
+  registerM4Pipeline(ctx);
+  registerM5Exporters(ctx);
+  for (const registrar of extensionRegistrars) {
+    await registrar(ctx);
+  }
 
   // ==========================================================================
   // Core M1 REST Endpoints
@@ -451,19 +471,6 @@ export async function createStageCutServer(
     });
     res.status(201).json(saved);
   });
-
-  const ctx: ServerContext = {
-    app,
-    httpServer,
-    wss,
-    broadcastWs,
-    getHardwareProfile: probeHardware,
-    projectStore,
-  };
-
-  for (const registrar of extensionRegistrars) {
-    await registrar(ctx);
-  }
 
   // Frontend hosting: Vite middleware in dev, dist/client static SPA in --prod
   if (isProd) {

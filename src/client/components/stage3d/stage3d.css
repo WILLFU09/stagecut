@@ -1,0 +1,535 @@
+/* ============================================================================
+   StageCut M3 · Dual-Screen 3D Director Stage Styles
+   ============================================================================ */
+
+.sc-stage3d {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+
+.sc-stage3d-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-stage3d-topbar__group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sc-stage3d-fallback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+/* Dual-Viewport Split Grid */
+.sc-stage3d-viewports {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+@media (max-width: 1180px) {
+  .sc-stage3d-viewports {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sc-stage3d-pane {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-stage3d-pane__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(22, 32, 51, 0.55);
+}
+
+.sc-stage3d-pane__title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sc-stage3d-pane__title strong {
+  font-size: 13px;
+}
+
+.sc-stage3d-pane__title span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sc-stage3d-sandbox-wrap {
+  position: relative;
+  width: 100%;
+  height: 430px;
+  background: #070b13;
+  overflow: hidden;
+}
+
+.sc-stage3d-fallback-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.sc-stage3d-fallback-canvas:active {
+  cursor: grabbing;
+}
+
+/* Right Director's Monitor Letterbox Well */
+.sc-stage3d-monitor-well {
+  position: relative;
+  width: 100%;
+  height: 430px;
+  padding: 12px;
+  background: #04070d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.sc-stage3d-monitor-frame {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  background: #090d16;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
+}
+
+.sc-stage3d-monitor-canvas2d {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Pure HTML Cinema HUD Overlay (Physically isolated from WebGL canvas!) */
+.sc-stage3d-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.sc-stage3d-hud__action-safe {
+  position: absolute;
+  inset: 5%;
+  border: 1px solid rgba(248, 250, 252, 0.24);
+}
+
+.sc-stage3d-hud__title-safe {
+  position: absolute;
+  inset: 10%;
+  border: 1px dashed rgba(148, 163, 184, 0.16);
+}
+
+.sc-stage3d-hud__third-v,
+.sc-stage3d-hud__third-h {
+  position: absolute;
+  background: rgba(248, 250, 252, 0.14);
+}
+
+.sc-stage3d-hud__third-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.sc-stage3d-hud__third-v--1 {
+  left: 33.333%;
+}
+
+.sc-stage3d-hud__third-v--2 {
+  left: 66.666%;
+}
+
+.sc-stage3d-hud__third-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.sc-stage3d-hud__third-h--1 {
+  top: 33.333%;
+}
+
+.sc-stage3d-hud__third-h--2 {
+  top: 66.666%;
+}
+
+.sc-stage3d-hud__crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translate(-50%, -50%);
+}
+
+.sc-stage3d-hud__crosshair::before,
+.sc-stage3d-hud__crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(56, 189, 248, 0.68);
+}
+
+.sc-stage3d-hud__crosshair::before {
+  left: 7px;
+  top: 0;
+  width: 2px;
+  height: 16px;
+}
+
+.sc-stage3d-hud__crosshair::after {
+  top: 7px;
+  left: 0;
+  width: 16px;
+  height: 2px;
+}
+
+.sc-stage3d-hud__topbar {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-stage3d-hud__pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sc-stage3d-hud__pill--a {
+  border-color: rgba(34, 211, 238, 0.65);
+  color: #22d3ee;
+}
+
+.sc-stage3d-hud__pill--b {
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fbbf24;
+}
+
+.sc-stage3d-hud__pill--preview {
+  border-color: rgba(52, 211, 153, 0.75);
+  color: #34d399;
+}
+
+.sc-stage3d-hud__axis-alert {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(127, 29, 29, 0.9);
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 3D Sandbox Floating HTML Labels */
+.sc-stage3d-compass {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sc-stage3d-compass--n {
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.sc-stage3d-compass--s {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.sc-stage3d-fixture-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #94a3b8;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.sc-stage3d-actor-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.86);
+  border: 1px solid #38bdf8;
+  color: #f8fafc;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sc-stage3d-actor-badge--active {
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+}
+
+.sc-stage3d-actor-badge span {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.sc-stage3d-actor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sc-stage3d-cam-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(9, 13, 22, 0.85);
+  border: 1px solid #22d3ee;
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sc-stage3d-cam-tag--active {
+  background: rgba(8, 47, 73, 0.92);
+}
+
+.sc-stage3d-cam-tag--danger {
+  background: rgba(127, 29, 29, 0.92);
+  color: #fecaca;
+}
+
+.sc-stage3d-safe-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(6, 78, 59, 0.75);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Bottom Inspector Columns */
+.sc-stage3d-inspectors {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1180px) {
+  .sc-stage3d-inspectors {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sc-stage3d-actor-chips,
+.sc-stage3d-cam-chips,
+.sc-stage3d-lens-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-stage3d-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.sc-stage3d-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-chip--active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-chip--amber.sc-stage3d-chip--active {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+
+.sc-stage3d-pose-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 6px;
+}
+
+.sc-stage3d-pose-btn {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.sc-stage3d-pose-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-pose-btn--active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.sc-stage3d-sliders-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 10px;
+}
+
+.sc-stage3d-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-stage3d-slider-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.sc-stage3d-slider-item__head code {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sc-stage3d-slider-item input[type='range'] {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.sc-stage3d-export-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sc-stage3d-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.sc-stage3d-thumb-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-stage3d-thumb-card img {
+  width: 100%;
+  height: 92px;
+  object-fit: cover;
+  display: block;
+}
+
+.sc-stage3d-thumb-card span {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}

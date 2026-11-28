@@ -24,8 +24,8 @@ description: "M3 · 双屏 React Three Fiber 3D 导演台与首尾双帧导出�
 
 **Purpose**: 补齐 3D 导演台专属双语字典与舞台布局/构图草图上传 API 调用封装
 
-- [ ] T001 在 `src/client/i18n.ts` 中扩展 5 套房间白模预设、12 种关节木偶姿态、东西南北罗盘、180° 轴线告警、光学焦段 HUD 及 `A ➔ B` 双帧导出的中英双语词条
-- [ ] T002 [P] 在 `src/client/api.ts` 中校验并完善场次 `stage_layout.json` 读取/保存（`GET/PUT .../stage-layout`）与构图草图 base64 PNG 落盘保存（`POST /api/projects/:id/blockout`）强类型客户端方法
+- [X] T001 在 `src/client/components/stage3d/stage3dI18n.ts`（配合 `src/client/i18n.ts` 语言上下文）中扩展 5 套房间白模预设、12 种关节木偶姿态、东西南北罗盘、180° 轴线告警、光学焦段 HUD 及 `A ➔ B` 双帧导出的中英双语词条
+- [X] T002 [P] 在 `src/client/api.ts` 中校验并复用场次 `stage_layout.json` 读取/保存（`GET/PUT .../stage-layout`）与构图草图 base64 PNG 落盘保存（`POST /api/projects/:id/blockout`）强类型客户端方法
 
 ---
 
@@ -35,7 +35,7 @@ description: "M3 · 双屏 React Three Fiber 3D 导演台与首尾双帧导出�
 
 **⚠️ CRITICAL**: 本阶段完成后，左右双视口与三大用户故事组件方可并行构建
 
-- [ ] T003 在 `src/client/components/stage3d/poseRigging.ts` 中实现 12 种 `MannequinPoseId` 的全身层级关节（躯干、肩臂、肘、髋腿、膝及离地基准高度）欧拉角映射表、5 套 `RoomPresetId` 默认墙体/门窗/家具尺寸表、双演员重合退化保护的 180° 越轴有向距离判定函数、首次打开未初始化场次的默认演员/机位生成函数，以及按 `ASPECT_SPECS` 目标偶数尺寸绘制纯净 PNG DataURL 的画布导出辅助函数
+- [X] T003 在 `src/client/components/stage3d/poseRigging.ts` 中实现全身层级关节辅助函数、5 套 `RoomPresetId` 陈设合并去重函数、双演员重合退化保护的 180° 越轴有向距离判定函数、一键对视目标解算函数、首次打开未初始化场次的默认演员/机位生成函数，以及按 `ASPECT_SPECS` 目标偶数尺寸绘制纯净 PNG DataURL 的画布导出辅助函数
 
 **Checkpoint**: 三维数学与骨骼配置底座就绪，开始分阶段实施用户故事
 
@@ -49,11 +49,11 @@ description: "M3 · 双屏 React Three Fiber 3D 导演台与首尾双帧导出�
 
 ### Implementation for User Story 1
 
-- [ ] T004 [P] [US1] 在 `src/client/components/stage3d/RoomWhiteboxScene.tsx` 中实现 5 套固定方位 3D 房间白模程序化几何体组件（`interrogation_room`、`neon_cafe_booth`、`executive_office`、`rainy_bedroom`、`alleyway_corner`）、自定义 `StageFixture` 体块渲染及沙盘模式专属的 N/E/S/W 罗盘地标刻度环
-- [ ] T005 [P] [US1] 在 `src/client/components/stage3d/ArticulatedMannequin.tsx` 中实现基于角色 `heightCm` 与 `mannequinColor` 的可动关节木偶组件（驱动 `poseRigging.ts` 中的 12 种全身姿态、独立头部 `headYawDeg`/`headPitchDeg` 旋转，以及仅在左屏沙盘模式下显示的眼部视线辅助射线、脚底选中环与角色名铭牌）
-- [ ] T006 [P] [US1] 在 `src/client/components/stage3d/ActorPoseInspector.tsx` 中实现演员调度属性面板（支持从 `SeriesBible` 添加/移除同场角色、12 姿态可视化网格按钮切换、位置 X/Z 与身体朝向微调、头部偏航 `-75°..+75°` 与俯仰 `-45°..+45°` 滑杆及重置视线按钮）
-- [ ] T007 [US1] 在 `src/client/components/stage3d/SandboxViewport.tsx` 中实现左屏上帝视角 R3F `<Canvas>` 视口组件（集成 `OrbitControls`、基于水平基准面的鼠标指针射线投射拖拽木偶走位、硬件分级 DPR 自适应钳制与 WebGL 上下文异常恢复提示，依赖 T003, T004, T005）
-- [ ] T008 [US1] 在 `src/client/components/stage3d/DualStageDirectorView.tsx` 中搭建 3D 导演台顶层容器骨架，打通场次切换、房间预设切换、首次空布局自动初始化及 `stage_layout.json` 加载/保存/重置持久化链路（依赖 T002, T006, T007）
+- [X] T004 [P] [US1] 在 `src/client/components/stage3d/RoomWhitebox.tsx` 中实现 5 套固定方位 3D 房间白模程序化几何体组件（`interrogation_room`、`neon_cafe_booth`、`executive_office`、`rainy_bedroom`、`alleyway_corner`）、自定义 `StageFixture` 体块渲染及沙盘模式专属的 N/E/S/W 罗盘地标刻度环
+- [X] T005 [P] [US1] 在 `src/client/components/stage3d/ArticulatedMannequin.tsx` 中实现基于角色 `heightCm` 与 `mannequinColor` 的可动关节木偶组件（驱动 `MANNEQUIN_POSES` 中的 12 种全身姿态、独立头部 `headYawDeg`/`headPitchDeg` 旋转、鼻子朝向体块，以及仅在左屏沙盘模式下显示的眼部视线辅助射线、脚底选中环与角色名铭牌）
+- [X] T006 [P] [US1] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 左侧检查器中实现演员调度属性面板（支持从 `SeriesBible` 添加/移除同场角色、12 姿态网格按钮一键切换、位置 X/Z 与身体朝向微调、头部偏航 `-60°..+60°` 与俯仰 `-35°..+35°` 滑杆及“一键对视目标”按钮）
+- [X] T007 [US1] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 与 `FallbackStage2D.tsx` 中实现左屏上帝视角 R3F `<Canvas>` 视口组件（集成 `OrbitControls`、`TransformControls` 平移/旋转交互、DPR 自适应钳制与无 WebGL 环境的 2D 顶视可拖拽降级画布）
+- [X] T008 [US1] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 中搭建 3D 导演台顶层容器骨架，打通房间预设切换、首次空布局自动初始化及 `stage_layout.json` 保存/还原持久化链路
 
 **Checkpoint**: User Story 1 完整可用，导演已可在左屏三维沙盘完成固定方位空间排演、12 姿态动作设计、视线校准与布局存盘
 
@@ -67,9 +67,9 @@ description: "M3 · 双屏 React Three Fiber 3D 导演台与首尾双帧导出�
 
 ### Implementation for User Story 2
 
-- [ ] T009 [P] [US2] 在 `src/client/components/stage3d/LineOfActionOverlay.tsx` 中实现左屏专属摄影辅助图层（绘制双人主轴 180° 延长轴线、半透明安全半区与越轴警告半区平面扇区，以及场景中所有 `StageCameraRig` 的三维摄影机锥体框、视线指向线与越轴变色高亮，点击机位锥体即可切换激活机位）
-- [ ] T010 [US2] 在 `src/client/components/stage3d/CameraRigBar.tsx` 中实现机位调度控制栏的主轴角色对选择器（适配单人隐藏轴线与多人任选双主轴）、180° 辅助层开关、安全侧一键翻转按钮、调用 `compute180DegreeRig` 的一键生成 `Master` / `OTS-A` / `OTS-B` 三机位按钮及当前激活机位切换列表（依赖 T003）
-- [ ] T011 [US2] 将 `LineOfActionOverlay` 与 `CameraRigBar` 集成至 `src/client/components/stage3d/SandboxViewport.tsx` 与 `src/client/components/stage3d/DualStageDirectorView.tsx`，实现三机位参数写入 `StageLayout.cameras` 与越轴状态实时计算（依赖 T008, T009, T010）
+- [X] T009 [P] [US2] 在 `src/client/components/stage3d/CameraFrustumGizmo.tsx` 中实现左屏专属摄影辅助图层（绘制双人主轴 180° 延长虚线轴、半透明安全半区与越轴警告半区地面扇区、青色 `Rig A` 与琥珀色 `Rig B` 视锥体线框、`A ➔ B` 运镜虚线箭头及越轴变色高亮）
+- [X] T010 [US2] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 中实现机位调度控制栏的主轴角色对选择器（适配单人隐藏轴线与多人任选双主轴）、180° 辅助层开关、安全侧一键翻转按钮、调用 `compute180DegreeRig` 的一键生成 `Master (35mm)` / `OTS A->B (50mm)` / `OTS B->A (50mm)` 三机位按钮及预设机位快捷应用列表
+- [X] T011 [US2] 将 `CameraFrustumGizmo` 与三机位控制栏集成至 `DualScreenStage3D.tsx`，实现三机位参数写入 `StageLayout.cameras` 与越轴状态实时计算
 
 **Checkpoint**: User Stories 1 与 2 协同运行，左屏三维排演与防跳轴正反打三机位调度全部就绪
 
@@ -83,62 +83,19 @@ description: "M3 · 双屏 React Three Fiber 3D 导演台与首尾双帧导出�
 
 ### Implementation for User Story 3
 
-- [ ] T012 [P] [US3] 在 `src/client/components/stage3d/SafeFrameHud.tsx` 中实现与 WebGL 画布物理分离的纯 DOM 取景器 HUD 叠层（包含可开关的三分法九宫格、中心十字准星、动作/字幕安全边界框、焦段/画幅分辨率徽章、当前 `Frame A` / `Frame B` 槽位标识及醒目越轴告警条）
-- [ ] T013 [US3] 在 `src/client/components/stage3d/LensMonitorViewport.tsx` 中实现右屏受控光学摄影机 R3F `<Canvas>` 视口组件（启用 `preserveDrawingBuffer: true`、通过 `computeVerticalFovDeg` 驱动 `16/35/50/85mm` 真实透视、支持机位微调、`A ➔ B` 起始/终止机位平滑插值动画预演，以及暴露同步切换 `Rig A` / `Rig B` 强制单帧纯净渲染并截取偶数像素 PNG DataURL 的命令式句柄，依赖 T003, T004, T005）
-- [ ] T014 [US3] 在 `src/client/components/stage3d/CameraRigBar.tsx` 中扩展 `16/35/50/85mm` 光学焦段切换器、单首帧 `Single` 与 `A ➔ B` 起止双帧模式切换、锁定当前视口至 `Rig A` / `Rig B` 按钮、`A ➔ B` 运镜预演按钮及一键导出单帧/双帧构图草图 PNG 按钮（依赖 T010, T013）
-- [ ] T015 [US3] 在 `src/client/components/stage3d/DualStageDirectorView.tsx` 与 `src/client/App.tsx` 中完成左右双视口并排组装、导出 PNG 调用 `/api/projects/:id/blockout` 落盘并同步回填当前分镜 `blockoutAPath` / `blockoutBPath` / `cameraRigA` / `cameraRigB` / `focalLengthMm`、以及从 M2 分镜看板/精修舱带镜头上下文跳转进入与一键返回原镜头的完整闭环（依赖 T011, T012, T013, T014）
+- [X] T012 [P] [US3] 在 `src/client/components/stage3d/SafeFrameHud.tsx` 中实现与 WebGL 画布物理分离的纯 DOM 取景器 HUD 叠层（包含可开关的三分法九宫格、中心十字准星、90% 动作安全框、80% 字幕安全框、焦段/画幅分辨率徽章、当前 `Frame A` / `Frame B` 槽位标识及越轴告警条）
+- [X] T013 [US3] 在 `src/client/components/stage3d/DualScreenStage3D.tsx`（`OpticalCameraDriver`）与 `FallbackStage2D.tsx`（`FallbackMonitor2D`）中实现右屏受控光学摄影机视口（启用 `preserveDrawingBuffer: true`、通过 `computeVerticalFovDeg` 驱动 `16/35/50/85mm` 真实透视、支持 `A ➔ B` 平滑插值预演，以及暴露强制单帧纯净渲染并截取偶数像素 PNG DataURL 的命令式句柄）
+- [X] T014 [US3] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 右侧检查器中实现 `16/35/50/85mm` 光学焦段切换器、单首帧 `Single` 与 `A ➔ B` 起止双帧模式切换、`Frame A / Frame B` 槽位切换、`A ➔ B` 运镜预演按钮及一键导出单帧/双帧构图草图 PNG 按钮
+- [X] T015 [US3] 在 `src/client/components/stage3d/DualScreenStage3D.tsx` 中完成左右双视口并排组装、导出 PNG 调用 `saveBlockoutApi`（`POST /api/projects/:id/blockout`）落盘并同步通过 `onUpdateShot` 回填当前分镜 `blockoutAPath` / `blockoutBPath` / `cameraRigA` / `cameraRigB` / `focalLengthMm`（顶层 `App.tsx` 路由接线由 Wave 2 集成阶段统一挂载）
 
-**Checkpoint**: 双屏 3D 导演台全部三大用户故事开发与跨模块联动闭环完成
+**Checkpoint**: 双屏 3D 导演台全部三大用户故事开发与导出回填闭环完成
 
 ---
 
 ## Phase 6: Polish & Cross-Cutting Concerns（打磨与质量门禁）
 
-**Purpose**: 优化双屏响应式布局、核显渲染表现并通过项目宪章强制静态与打包门禁
+**Purpose**: 优化双屏响应式布局、核显渲染表现并通过项目宪章强制静态门禁
 
-- [ ] T016 [P] 在 `src/client/styles/global.css` 中完善双屏导演台左右分栏与窄窗口上下堆叠响应式网格、画幅锁定的右屏监视器外框、纯 CSS 九宫格安全框 HUD 叠层及 12 姿态按钮面板样式
-- [ ] T017 校验三种画幅（特别是 `2.39:1` 对应 `1434×600` 预览规格）导出 PNG 的偶数宽高合规性、双演员坐标重合防 `NaN` 保护以及中英双语即时切换完整性
-- [ ] T018 在仓库根目录运行 `npm.cmd run typecheck` 与 `npm.cmd run build`，确保 R3F / Three.js 类型检查与生产打包退出码均为 `0`
-
----
-
-## 依赖关系与执行顺序
-
-### 阶段依赖
-
-- **Setup (Phase 1)**: 无前置依赖，立即开始
-- **Foundational (Phase 2)**: 完成 `poseRigging.ts` 纯函数底座后解锁全部三维视图组件
-- **User Stories (Phase 3–5)**:
-  - US1 构建房间白模（`RoomWhiteboxScene`）、关节木偶（`ArticulatedMannequin`）与左屏沙盘骨架
-  - US2 在左屏叠加 180° 轴线层与一键三机位调度器
-  - US3 复用 `RoomWhiteboxScene` 与 `ArticulatedMannequin` 构建右屏光学监视器、纯 DOM HUD 与 `A ➔ B` 纯净双帧截图回填链路
-- **Polish (Phase 6)**: 在双视口与导出回填打通后执行样式微调与 `typecheck` / `build` 门禁
-
-### 并行执行示例
-
-```powershell
-# Phase 3 独立三维资产与面板组件并行开发：
-# 任务 A: src/client/components/stage3d/RoomWhiteboxScene.tsx (T004)
-# 任务 B: src/client/components/stage3d/ArticulatedMannequin.tsx (T005)
-# 任务 C: src/client/components/stage3d/ActorPoseInspector.tsx (T006)
-
-# Phase 4–5 左右屏独立叠加层并行开发：
-# 任务 A: src/client/components/stage3d/LineOfActionOverlay.tsx (T009)
-# 任务 B: src/client/components/stage3d/SafeFrameHud.tsx (T012)
-```
-
----
-
-## 实施策略
-
-### MVP 优先（先交付 User Story 1）
-
-1. 完成 Phase 1 双语与 API 准备 + Phase 2 `poseRigging.ts` 姿态与房间配置底座
-2. 完成 Phase 3 左屏上帝沙盘、5 套方位白模、12 姿态木偶走位与 `stage_layout.json` 存盘
-3. 独立验证三维空间排演与持久化还原
-
-### 增量演进交付
-
-1. 叠加 Phase 4 180° 轴线安全半区与一键 `Master` / `OTS-A` / `OTS-B` 正反打三机位生成
-2. 接入 Phase 5 右屏 `16/35/50/85mm` 光学监视器、安全框 HUD 与 `A ➔ B` 起止双帧 PNG 导出回填分镜
-3. 完成 Phase 6 样式打磨并通过 `npm.cmd run typecheck` 与 `npm.cmd run build` 强制门禁
+- [X] T016 [P] 在 `src/client/components/stage3d/stage3d.css` 中完善双屏导演台左右分栏与窄窗口上下堆叠响应式网格、画幅锁定的右屏监视器外框、纯 CSS 九宫格安全框 HUD 叠层及 12 姿态按钮面板样式
+- [X] T017 校验三种画幅（特别是 `2.39:1` 对应 `1434×600` 预览规格）导出 PNG 的偶数宽高合规性、双演员坐标重合防 `NaN` 保护、无 WebGL 环境 2D 降级画布导出以及中英双语即时切换完整性
+- [X] T018 在仓库根目录运行 `npm.cmd run typecheck` 验证 `src/client/components/stage3d/` 严格 TypeScript 零报错

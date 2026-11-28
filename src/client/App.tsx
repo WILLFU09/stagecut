@@ -1,18 +1,17 @@
-import { Film, RefreshCw, Video } from 'lucide-react';
+import { Film, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ASPECT_SPECS, ROOM_PRESETS } from '../shared/presets';
+import { ASPECT_SPECS } from '../shared/presets';
 import {
   SCHEMA_VERSION,
   type AgentQueueFile,
   type AspectRatio,
-  type EncoderOverride,
   type HardwareProfile,
   type LocalComputeSettings,
   type ProjectMeta,
   type SeriesBible,
+  type ShotItem,
   type StageLayout,
   type Storyboard,
-  type VoiceCloneEngine,
   type WsMessage,
 } from '../shared/types';
 import {
@@ -26,13 +25,36 @@ import {
   fetchStageLayout,
   fetchStoryboard,
   saveBibleApi,
-  toMediaUrl,
-  updateSettings,
+  saveQueueApi,
+  saveStageLayoutApi,
+  saveStoryboardApi,
+  updateProjectApi,
   type EnqueueTaskDraft,
 } from './api';
+import { ExportModal } from './components/exporters/ExportModal';
+import { ScriptWorkshopModal } from './components/exporters/ScriptWorkshopModal';
 import { HeaderBar, type WorkspaceTab } from './components/HeaderBar';
 import { ModalDialog } from './components/ModalDialog';
+import { AgentQueueView } from './components/pipeline/AgentQueueView';
+import {
+  clearIngestFocusApi,
+  fetchIngestFocusApi,
+  setIngestFocusApi,
+} from './components/pipeline/pipelineApi';
+import { SettingsModal } from './components/pipeline/SettingsModal';
 import { SeriesBibleView } from './components/SeriesBibleView';
+import { DualScreenStage3D } from './components/stage3d/DualScreenStage3D';
+import {
+  buildDeduplicatedShotQueueDrafts,
+  buildFlowClipboardPackage,
+  type BatchShotTaskType,
+} from './components/storyboard/promptBuilder';
+import {
+  ShotRefinementCabin,
+  StoryboardView,
+  type CabinTab,
+} from './components/storyboard/StoryboardView';
+import { TimelineDock } from './components/timeline/TimelineDock';
 import { I18nProvider, useI18n } from './i18n';
 
 const EMPTY_BIBLE: SeriesBible = {
@@ -50,12 +72,19 @@ const StudioShell: React.FC = () => {
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeEpisodeId, setActiveEpisodeId] = useState<string>('ep01');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('bible');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('storyboard');
 
   const [bible, setBible] = useState<SeriesBible>(EMPTY_BIBLE);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
   const [stageLayout, setStageLayout] = useState<StageLayout | null>(null);
+  const [activeSceneId, setActiveSceneId] = useState<string>('sc01');
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
+  const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [queue, setQueue] = useState<AgentQueueFile | null>(null);
+
+  // Shot Refinement Cabin modal state
+  const [cabinShotId, setCabinShotId] = useState<string | null>(null);
+  const [cabinInitialTab, setCabinInitialTab] = useState<CabinTab>('candidates');
 
   const [toast, setToast] = useState<string>('');
   const toastTimerRef = useRef<number | null>(null);
@@ -86,21 +115,44 @@ const StudioShell: React.FC = () => {
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
-  const loadProjectBundle = useCallback(async (projectId: string, episodeId: string) => {
-    if (!projectId) return;
-    const [bibleData, sbData, queueData] = await Promise.all([
-      fetchBible(projectId),
-      fetchStoryboard(projectId, episodeId),
-      fetchQueue(projectId),
-    ]);
-    setBible(bibleData);
-    setStoryboard(sbData);
-    setQueue(queueData);
-
-    const firstSceneId = sbData.scenes[0]?.id ?? 'sc01';
-    const layoutData = await fetchStageLayout(projectId, episodeId, firstSceneId);
-    setStageLayout(layoutData);
+  const refreshFocusStatus = useCallback(async (currentProjectId?: string) => {
+    try {
+      const status = await fetchIngestFocusApi();
+      if (status.focus && (!currentProjectId || status.focus.projectId === currentProjectId)) {
+        setFocusedShotId(status.focus.shotId);
+      } else {
+        setFocusedShotId(null);
+      }
+    } catch {
+      // Ignore if server still warming up
+    }
   }, []);
+
+  const loadProjectBundle = useCallback(
+    async (projectId: string, episodeId: string) => {
+      if (!projectId) return;
+      const [bibleData, sbData, queueData] = await Promise.all([
+        fetchBible(projectId),
+        fetchStoryboard(projectId, episodeId),
+        fetchQueue(projectId),
+      ]);
+      setBible(bibleData);
+      setStoryboard(sbData);
+      setQueue(queueData);
+
+      const firstShot = sbData.shots[0] ?? null;
+      setSelectedShotId((prev) =>
+        prev && sbData.shots.some((s) => s.id === prev) ? prev : (firstShot?.id ?? null),
+      );
+
+      const sceneId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
+      setActiveSceneId(sceneId);
+      const layoutData = await fetchStageLayout(projectId, episodeId, sceneId);
+      setStageLayout(layoutData);
+      await refreshFocusStatus(projectId);
+    },
+    [refreshFocusStatus],
+  );
 
   // Initial bootstrap
   useEffect(() => {
@@ -133,9 +185,27 @@ const StudioShell: React.FC = () => {
     };
   }, [loadProjectBundle]);
 
+  // Keep stageLayout synced when user selects a shot in another scene
+  useEffect(() => {
+    if (!activeProjectId || !storyboard || !selectedShotId) return;
+    const shot = storyboard.shots.find((s) => s.id === selectedShotId);
+    if (shot && shot.sceneId !== activeSceneId) {
+      setActiveSceneId(shot.sceneId);
+      void fetchStageLayout(activeProjectId, activeEpisodeId, shot.sceneId).then(setStageLayout);
+    }
+  }, [activeProjectId, activeEpisodeId, activeSceneId, selectedShotId, storyboard]);
+
   // WebSocket live sync
-  const activeRef = useRef({ projectId: activeProjectId, episodeId: activeEpisodeId });
-  activeRef.current = { projectId: activeProjectId, episodeId: activeEpisodeId };
+  const activeRef = useRef({
+    projectId: activeProjectId,
+    episodeId: activeEpisodeId,
+    sceneId: activeSceneId,
+  });
+  activeRef.current = {
+    projectId: activeProjectId,
+    episodeId: activeEpisodeId,
+    sceneId: activeSceneId,
+  };
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -150,11 +220,14 @@ const StudioShell: React.FC = () => {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as WsMessage;
-          const { projectId, episodeId } = activeRef.current;
+          const { projectId, episodeId, sceneId } = activeRef.current;
 
           if (msg.type === 'project:updated') {
             void fetchProjects().then(setProjects);
-          } else if (msg.type === 'bible:updated' && (!msg.projectId || msg.projectId === projectId)) {
+          } else if (
+            msg.type === 'bible:updated' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
             if (projectId) void fetchBible(projectId).then(setBible);
           } else if (
             (msg.type === 'storyboard:updated' ||
@@ -162,17 +235,23 @@ const StudioShell: React.FC = () => {
               msg.type === 'audio:processed') &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) void fetchStoryboard(projectId, episodeId).then(setStoryboard);
+            if (projectId) {
+              void fetchStoryboard(projectId, episodeId).then(setStoryboard);
+              void refreshFocusStatus(projectId);
+            }
           } else if (
             msg.type === 'stage_layout:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
             if (projectId) {
-              void fetchStageLayout(projectId, episodeId, msg.sceneId ?? 'sc01').then(
+              void fetchStageLayout(projectId, episodeId, msg.sceneId ?? sceneId).then(
                 setStageLayout,
               );
             }
-          } else if (msg.type === 'queue:updated' && (!msg.projectId || msg.projectId === projectId)) {
+          } else if (
+            msg.type === 'queue:updated' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
             if (projectId) void fetchQueue(projectId).then(setQueue);
           } else if (msg.type === 'settings:updated') {
             void fetchSettings().then(setSettings);
@@ -180,7 +259,7 @@ const StudioShell: React.FC = () => {
             void fetchHardware().then(setHardware);
           }
         } catch {
-          // Ignore malformed message
+          // Ignore malformed WS message
         }
       };
 
@@ -197,21 +276,34 @@ const StudioShell: React.FC = () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, []);
+  }, [refreshFocusStatus]);
 
   const handleSelectProject = async (nextProjectId: string): Promise<void> => {
     const found = projects.find((p) => p.id === nextProjectId);
     const epId = found?.defaultEpisodeId ?? 'ep01';
     setActiveProjectId(nextProjectId);
     setActiveEpisodeId(epId);
+    setCabinShotId(null);
     await loadProjectBundle(nextProjectId, epId);
   };
 
   const handleSelectEpisode = async (nextEpId: string): Promise<void> => {
     setActiveEpisodeId(nextEpId);
+    setCabinShotId(null);
     if (activeProjectId) {
       await loadProjectBundle(activeProjectId, nextEpId);
     }
+  };
+
+  const handleChangeAspectRatio = async (nextRatio: AspectRatio): Promise<void> => {
+    if (!activeProject) return;
+    const updated = await updateProjectApi(activeProject.id, { aspectRatio: nextRatio });
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    showToast(
+      lang === 'zh'
+        ? `画幅已切换为 ${ASPECT_SPECS[nextRatio].labelZh}`
+        : `Aspect ratio switched to ${ASPECT_SPECS[nextRatio].labelEn}`,
+    );
   };
 
   const handleCreateProject = async (): Promise<void> => {
@@ -239,10 +331,93 @@ const StudioShell: React.FC = () => {
     setBible(saved);
   };
 
+  const handleSaveStoryboard = async (nextSb: Storyboard): Promise<void> => {
+    if (!activeProjectId) return;
+    const saved = await saveStoryboardApi(activeProjectId, activeEpisodeId, nextSb);
+    setStoryboard(saved);
+  };
+
+  const handleUpdateSingleShot = async (nextShot: ShotItem): Promise<void> => {
+    if (!storyboard || !activeProjectId) return;
+    const nextSb: Storyboard = {
+      ...storyboard,
+      shots: storyboard.shots.map((s) => (s.id === nextShot.id ? nextShot : s)),
+    };
+    await handleSaveStoryboard(nextSb);
+  };
+
+  const handleSaveStageLayout = async (nextLayout: StageLayout): Promise<void> => {
+    if (!activeProjectId) return;
+    const targetSceneId = nextLayout.sceneId || activeSceneId || 'sc01';
+    const saved = await saveStageLayoutApi(
+      activeProjectId,
+      activeEpisodeId,
+      targetSceneId,
+      nextLayout,
+    );
+    setStageLayout(saved);
+  };
+
   const handleEnqueueTask = async (draft: EnqueueTaskDraft): Promise<void> => {
     if (!activeProjectId) return;
     const updatedQueue = await enqueueTasksApi(activeProjectId, [draft]);
     setQueue(updatedQueue);
+  };
+
+  const handleSaveQueue = async (nextQueue: AgentQueueFile): Promise<void> => {
+    if (!activeProjectId) return;
+    const saved = await saveQueueApi(activeProjectId, nextQueue);
+    setQueue(saved);
+  };
+
+  const handleQueueShotTaskFromCabin = async (
+    shot: ShotItem,
+    taskType: BatchShotTaskType,
+  ): Promise<void> => {
+    if (!activeProject) return;
+    const drafts = buildDeduplicatedShotQueueDrafts({
+      shots: [shot],
+      taskType,
+      episodeId: activeEpisodeId,
+      aspectRatio: activeProject.aspectRatio,
+      stylePrompt: activeProject.stylePrompt,
+      bible,
+      existingQueue: queue,
+    });
+    if (drafts.length > 0) {
+      const updated = await enqueueTasksApi(activeProject.id, drafts);
+      setQueue(updated);
+      showToast(t('toastQueued'));
+    }
+  };
+
+  const handleShootInFlowFromCabin = async (shot: ShotItem): Promise<void> => {
+    if (!activeProject) return;
+    const clipText = buildFlowClipboardPackage(
+      shot,
+      bible,
+      activeProject.aspectRatio,
+      activeProject.stylePrompt,
+    );
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(clipText).catch(() => undefined);
+    }
+    const status = await setIngestFocusApi({
+      projectId: activeProject.id,
+      episodeId: activeEpisodeId,
+      shotId: shot.id,
+    });
+    setFocusedShotId(status.focus?.shotId ?? shot.id);
+    showToast(
+      lang === 'zh'
+        ? `已复制 Veo 3.1 提示词并锁定下载夹吸片至 ${shot.id}`
+        : `Copied Veo 3.1 prompt & armed Downloads Auto-Ingest for ${shot.id}`,
+    );
+  };
+
+  const handleClearFocusShot = async (): Promise<void> => {
+    await clearIngestFocusApi().catch(() => undefined);
+    setFocusedShotId(null);
   };
 
   const handleRefreshHardware = async (): Promise<void> => {
@@ -250,17 +425,15 @@ const StudioShell: React.FC = () => {
     setHardware(refreshed);
   };
 
-  const handleSaveSettings = async (): Promise<void> => {
-    if (!settings) return;
-    const saved = await updateSettings(settings);
-    setSettings(saved);
-    setSettingsModalOpen(false);
-    showToast(lang === 'zh' ? '设置已保存' : 'Settings saved');
-  };
-
   const pendingQueueCount =
     queue?.tasks.filter((task) => task.status === 'pending' || task.status === 'processing')
       .length ?? 0;
+
+  const activeStageShot: ShotItem | null =
+    storyboard?.shots.find((s) => s.id === selectedShotId) ?? storyboard?.shots[0] ?? null;
+
+  const cabinShot: ShotItem | null =
+    cabinShotId && storyboard ? (storyboard.shots.find((s) => s.id === cabinShotId) ?? null) : null;
 
   return (
     <div className="sc-app">
@@ -270,10 +443,13 @@ const StudioShell: React.FC = () => {
         activeEpisodeId={activeEpisodeId}
         activeTab={activeTab}
         pendingQueueCount={pendingQueueCount}
+        focusedShotId={focusedShotId}
         hardware={hardware}
         onSelectProject={(id) => void handleSelectProject(id)}
         onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
+        onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
         onSelectTab={setActiveTab}
+        onClearFocusShot={() => void handleClearFocusShot()}
         onOpenNewProject={() => setNewProjOpen(true)}
         onOpenWorkshop={() => setWorkshopModalOpen(true)}
         onOpenExport={() => setExportModalOpen(true)}
@@ -282,7 +458,62 @@ const StudioShell: React.FC = () => {
       />
 
       <main className="sc-main">
-        {/* M1 Core View: Series Bible */}
+        {/* M2 Default Flagship View: Storyboard Kanban + Bottom Multi-Track Timeline Dock */}
+        {activeTab === 'storyboard' && activeProject ? (
+          <>
+            <StoryboardView
+              projectId={activeProject.id}
+              episodeId={activeEpisodeId}
+              aspectRatio={activeProject.aspectRatio}
+              stylePrompt={activeProject.stylePrompt}
+              episodes={activeProject.episodes}
+              bible={bible}
+              storyboard={storyboard}
+              queue={queue}
+              stageLayout={stageLayout}
+              selectedShotId={selectedShotId}
+              focusedShotId={focusedShotId}
+              onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
+              onSelectShot={setSelectedShotId}
+              onSaveStoryboard={handleSaveStoryboard}
+              onSaveStageLayout={handleSaveStageLayout}
+              onQueueUpdated={setQueue}
+              onFocusShotChange={setFocusedShotId}
+              onOpenShotCabin={(shot, initialTab) => {
+                setSelectedShotId(shot.id);
+                setCabinInitialTab(initialTab ?? 'candidates');
+                setCabinShotId(shot.id);
+              }}
+              onOpenStage3D={(sceneId, shotId) => {
+                setActiveSceneId(sceneId);
+                if (shotId) setSelectedShotId(shotId);
+                setActiveTab('stage3d');
+              }}
+              renderStage3D={(ctx) => <DualScreenStage3D {...ctx} />}
+              onNotify={showToast}
+            />
+
+            <TimelineDock
+              projectId={activeProject.id}
+              episodeId={activeEpisodeId}
+              aspectRatio={activeProject.aspectRatio}
+              fps={activeProject.fps}
+              bible={bible}
+              storyboard={storyboard}
+              selectedShotId={selectedShotId}
+              onSelectShot={setSelectedShotId}
+              onOpenShotCabin={(shot) => {
+                setSelectedShotId(shot.id);
+                setCabinInitialTab('candidates');
+                setCabinShotId(shot.id);
+              }}
+              onSaveStoryboard={handleSaveStoryboard}
+              onNotify={showToast}
+            />
+          </>
+        ) : null}
+
+        {/* M1 Core View: Anti-Continuity Series Bible */}
         {activeTab === 'bible' && activeProject ? (
           <SeriesBibleView
             projectId={activeProject.id}
@@ -295,149 +526,94 @@ const StudioShell: React.FC = () => {
           />
         ) : null}
 
-        {/* Modular Slot: Storyboard & Multi-Track Timeline (M2) */}
-        {activeTab === 'storyboard' && activeProject ? (
-          <section className="sc-slot-panel" data-slot="m2-storyboard-timeline">
-            <div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>{t('slotStoryboardTitle')}</h2>
-              <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>
-                {t('slotStoryboardDesc')}
-              </p>
-            </div>
-
-            <div className="sc-shots-preview-grid">
-              {(storyboard?.shots ?? []).map((shot) => {
-                const activeVid = shot.videoCandidates.find((v) => v.id === shot.activeVideoId);
-                const activeKf = shot.keyframeACandidates.find(
-                  (k) => k.id === shot.activeKeyframeAId,
-                );
-                const videoUrl = activeVid ? toMediaUrl(activeProject.id, activeVid.path) : '';
-                const posterUrl = toMediaUrl(
-                  activeProject.id,
-                  activeKf?.path ?? shot.blockoutAPath,
-                );
-                return (
-                  <article key={shot.id} className="sc-card">
-                    <div className="sc-card__header">
-                      <strong>
-                        #{shot.index} · {shot.title ?? shot.id}
-                      </strong>
-                      <span className="sc-badge">
-                        {shot.shotSize} · {shot.focalLengthMm}mm · {shot.durationSec}s
-                      </span>
-                    </div>
-                    <div className="sc-card__body">
-                      <div className="sc-media-frame">
-                        {videoUrl ? (
-                          <video src={videoUrl} poster={posterUrl} controls preload="metadata" />
-                        ) : posterUrl ? (
-                          <img src={posterUrl} alt={shot.id} />
-                        ) : (
-                          <div className="sc-media-empty">
-                            <Video size={22} />
-                            <span>{shot.id}</span>
-                          </div>
-                        )}
-                      </div>
-                      <div style={{ fontSize: 13 }}>{shot.actionSummary}</div>
-                      {shot.dialogue ? (
-                        <div className="sc-prompt-box">“{shot.dialogue}”</div>
-                      ) : null}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {/* Modular Slot: Dual-Screen 3D Director Stage (M3) */}
-        {activeTab === 'stage3d' && activeProject ? (
-          <section className="sc-slot-panel" data-slot="m3-dual-3d-stage">
-            <div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>{t('slotStageTitle')}</h2>
-              <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>
-                {t('slotStageDesc')}
-              </p>
-            </div>
-
-            {stageLayout ? (
-              <div className="sc-grid-2">
-                <div className="sc-card">
-                  <div className="sc-card__header">
-                    <strong>
-                      {lang === 'zh'
-                        ? ROOM_PRESETS[stageLayout.roomPreset].nameZh
-                        : ROOM_PRESETS[stageLayout.roomPreset].nameEn}
-                    </strong>
-                    <span className="sc-badge">
-                      180° Safe Side: {stageLayout.safeSideSign === 1 ? '+1' : '-1'}
-                    </span>
-                  </div>
-                  <div className="sc-card__body">
-                    {stageLayout.actors.map((actor) => (
-                      <div key={actor.characterId} className="sc-prompt-box">
-                        {actor.label} · Pose: {actor.pose} · Pos: [{actor.position.join(', ')}]
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sc-card">
-                  <div className="sc-card__header">
-                    <strong>180° Cameras ({stageLayout.cameras.length})</strong>
-                  </div>
-                  <div className="sc-card__body">
-                    {stageLayout.cameras.map((cam) => (
-                      <div key={cam.id} className="sc-prompt-box">
-                        {cam.name} ({cam.focalLengthMm}mm) · Pos: [{cam.position.join(', ')}] ➔ [
-                        {cam.target.join(', ')}]
-                      </div>
-                    ))}
-                  </div>
+        {/* M3 Core View: Dual-Screen React Three Fiber 3D Director Stage */}
+        {activeTab === 'stage3d' && activeProject && activeStageShot && stageLayout ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {storyboard && storyboard.shots.length > 1 ? (
+              <div className="sc-section-bar" style={{ padding: '10px 14px' }}>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>
+                  {lang === 'zh' ? '当前排演镜头：' : 'Active Stage Shot:'}
+                </span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {storyboard.shots.map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      className={`sc-btn sc-btn--sm${
+                        sh.id === activeStageShot.id ? ' sc-btn--primary' : ''
+                      }`}
+                      onClick={() => setSelectedShotId(sh.id)}
+                    >
+                      #{sh.index} {sh.title ?? sh.id} ({sh.focalLengthMm}mm)
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : null}
-          </section>
+
+            <DualScreenStage3D
+              projectId={activeProject.id}
+              episodeId={activeEpisodeId}
+              aspectRatio={activeProject.aspectRatio}
+              bible={bible}
+              shot={activeStageShot}
+              stageLayout={stageLayout}
+              onSaveStageLayout={handleSaveStageLayout}
+              onUpdateShot={handleUpdateSingleShot}
+              onNotify={showToast}
+            />
+          </div>
         ) : null}
 
-        {/* Modular Slot: Agent Queue & Auto-Ingest (M4) */}
+        {/* M4 Core View: Multi-Host Agent Queue & Downloads Focus Auto-Ingest */}
         {activeTab === 'queue' && activeProject ? (
-          <section className="sc-slot-panel" data-slot="m4-agent-queue">
-            <div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>{t('slotQueueTitle')}</h2>
-              <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)' }}>
-                {t('slotQueueDesc')}
-              </p>
-            </div>
-
-            {(queue?.tasks.length ?? 0) === 0 ? (
-              <div className="sc-prompt-box">
-                projects/{activeProject.id}/agent_queue.json — 0 tasks queued.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {queue?.tasks.map((task) => (
-                  <div key={task.id} className="sc-variant-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <strong>
-                        [{task.type}] {task.title}
-                      </strong>
-                      <span className="sc-badge sc-badge--queued">{task.status}</span>
-                    </div>
-                    <div className="sc-prompt-box">{task.prompt}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Output: projects/{activeProject.id}/{task.outputRelativePath}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <AgentQueueView
+            projectId={activeProject.id}
+            episodeId={activeEpisodeId}
+            aspectRatio={activeProject.aspectRatio}
+            queue={queue}
+            storyboard={storyboard}
+            settings={settings}
+            onSaveQueue={handleSaveQueue}
+            onRefreshQueue={() => fetchQueue(activeProject.id).then(setQueue)}
+            onRefreshStoryboard={() =>
+              fetchStoryboard(activeProject.id, activeEpisodeId).then(setStoryboard)
+            }
+            onOpenSettings={() => setSettingsModalOpen(true)}
+            onNotify={showToast}
+          />
         ) : null}
       </main>
 
       {toast ? <div className="sc-toast">{toast}</div> : null}
+
+      {/* Shared Shot Refinement Cabin Modal (accessible from both StoryboardView & TimelineDock) */}
+      {activeProject ? (
+        <ShotRefinementCabin
+          open={cabinShot !== null}
+          projectId={activeProject.id}
+          episodeId={activeEpisodeId}
+          aspectRatio={activeProject.aspectRatio}
+          stylePrompt={activeProject.stylePrompt}
+          bible={bible}
+          shot={cabinShot}
+          stageLayout={stageLayout}
+          initialTab={cabinInitialTab}
+          onClose={() => setCabinShotId(null)}
+          onUpdateShot={handleUpdateSingleShot}
+          onSaveStageLayout={handleSaveStageLayout}
+          onShootInFlow={handleShootInFlowFromCabin}
+          onQueueShotTask={handleQueueShotTaskFromCabin}
+          onJumpToWorkspaceStage3d={(sceneId, shotId) => {
+            setCabinShotId(null);
+            setActiveSceneId(sceneId);
+            setSelectedShotId(shotId);
+            setActiveTab('stage3d');
+          }}
+          renderStage3D={(ctx) => <DualScreenStage3D {...ctx} />}
+          onNotify={showToast}
+        />
+      ) : null}
 
       {/* New Project Modal */}
       <ModalDialog
@@ -557,148 +733,50 @@ const StudioShell: React.FC = () => {
         ) : null}
       </ModalDialog>
 
-      {/* Compute & Ingest Settings Modal Slot (M4) */}
-      <ModalDialog
+      {/* M4 Settings Modal (Hardware Tier + Downloads Ingest + Tier 2 Pluggable ComfyUI & Voice Clone) */}
+      <SettingsModal
         open={settingsModalOpen}
-        title={t('modalSettingsTitle')}
         onClose={() => setSettingsModalOpen(false)}
-        closeLabel={t('btnClose')}
-        footer={
-          <>
-            <button type="button" className="sc-btn" onClick={() => setSettingsModalOpen(false)}>
-              {t('btnCancel')}
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn--primary"
-              onClick={() => void handleSaveSettings()}
-            >
-              {t('btnSave')}
-            </button>
-          </>
-        }
-      >
-        {settings ? (
-          <>
-            <label className="sc-field">
-              <span className="sc-field__label">Downloads Watch Directory</span>
-              <input
-                className="sc-input"
-                value={settings.downloadsWatchDir}
-                onChange={(e) =>
-                  setSettings({ ...settings, downloadsWatchDir: e.target.value })
-                }
-              />
-            </label>
+        hardware={hardware}
+        settings={settings}
+        onSaveSettings={(saved) => setSettings(saved)}
+        onRefreshHardware={handleRefreshHardware}
+        onNotify={showToast}
+      />
 
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={settings.autoIngestDownloads}
-                onChange={(e) =>
-                  setSettings({ ...settings, autoIngestDownloads: e.target.checked })
-                }
-              />
-              <span>Focus Auto-Ingest Google Flow MP4 Downloads</span>
-            </label>
-
-            <label className="sc-field">
-              <span className="sc-field__label">JianYing / CapCut Draft Root</span>
-              <input
-                className="sc-input"
-                value={settings.jianyingDraftRoot}
-                onChange={(e) =>
-                  setSettings({ ...settings, jianyingDraftRoot: e.target.value })
-                }
-              />
-            </label>
-
-            <label className="sc-field">
-              <span className="sc-field__label">Preferred H.264 Encoder Override</span>
-              <select
-                className="sc-select"
-                value={settings.preferredEncoderOverride}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    preferredEncoderOverride: e.target.value as EncoderOverride,
-                  })
-                }
-              >
-                <option value="auto">Auto ({hardware?.preferredEncoder ?? 'libx264'})</option>
-                <option value="h264_nvenc">h264_nvenc</option>
-                <option value="h264_videotoolbox">h264_videotoolbox</option>
-                <option value="h264_amf">h264_amf</option>
-                <option value="h264_qsv">h264_qsv</option>
-                <option value="libx264">libx264</option>
-              </select>
-            </label>
-
-            <div className="sc-grid-2">
-              <label className="sc-field">
-                <span className="sc-field__label">Local ComfyUI URL (Tier 2)</span>
-                <input
-                  className="sc-input"
-                  value={settings.comfyuiUrl}
-                  onChange={(e) => setSettings({ ...settings, comfyuiUrl: e.target.value })}
-                />
-              </label>
-              <label className="sc-field">
-                <span className="sc-field__label">Voice Clone Engine & URL (Tier 2)</span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <select
-                    className="sc-select"
-                    style={{ width: 130 }}
-                    value={settings.voiceCloneEngine}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        voiceCloneEngine: e.target.value as VoiceCloneEngine,
-                      })
-                    }
-                  >
-                    <option value="cosyvoice">CosyVoice</option>
-                    <option value="gpt-sovits">GPT-SoVITS</option>
-                  </select>
-                  <input
-                    className="sc-input"
-                    value={settings.voiceCloneUrl}
-                    onChange={(e) =>
-                      setSettings({ ...settings, voiceCloneUrl: e.target.value })
-                    }
-                  />
-                </div>
-              </label>
-            </div>
-          </>
-        ) : null}
-      </ModalDialog>
-
-      {/* Export Modal Slot (M5) */}
-      <ModalDialog
+      {/* M5 Exporters Modal (FCPXML v1.9 + JianYing 5.9 Draft + Hardware Rough-Cut MP4) */}
+      <ExportModal
         open={exportModalOpen}
-        title={t('modalExportTitle')}
         onClose={() => setExportModalOpen(false)}
-        closeLabel={t('btnClose')}
-      >
-        <div className="sc-prompt-box" data-slot="m5-export-modal">
-          FCPXML v1.9 / JianYing 5.9 Plain-Text Draft / FFmpeg Hardware Subtitled Rough-Cut MP4
-          exporters attach to this modular slot in M5.
-        </div>
-      </ModalDialog>
+        project={activeProject}
+        episodeId={activeEpisodeId}
+        aspectRatio={activeProject?.aspectRatio}
+        storyboard={storyboard}
+        hardware={hardware}
+        settings={settings}
+        onNotify={showToast}
+      />
 
-      {/* Script Workshop Modal Slot (M5) */}
-      <ModalDialog
+      {/* M5 Dual-Entry Script Workshop Modal (Idea2Drama & Novel2Drama) */}
+      <ScriptWorkshopModal
         open={workshopModalOpen}
-        title={t('modalWorkshopTitle')}
         onClose={() => setWorkshopModalOpen(false)}
-        closeLabel={t('btnClose')}
-      >
-        <div className="sc-prompt-box" data-slot="m5-script-workshop-modal">
-          Idea2Drama (One-Sentence Original) &amp; Novel2Drama (Chapter Adaptation) dual-entry
-          workshop attaches to this modular slot in M5.
-        </div>
-      </ModalDialog>
+        project={activeProject}
+        episodeId={activeEpisodeId}
+        onNotify={showToast}
+        onWorkshopCompleted={async (res) => {
+          const updatedProjects = await fetchProjects();
+          setProjects(updatedProjects);
+          setActiveEpisodeId(res.episodeId);
+          await loadProjectBundle(res.projectId, res.episodeId);
+          setActiveTab('storyboard');
+        }}
+        onSelectEpisode={async (epId) => {
+          setWorkshopModalOpen(false);
+          await handleSelectEpisode(epId);
+          setActiveTab('storyboard');
+        }}
+      />
     </div>
   );
 };

@@ -3,19 +3,21 @@ import {
   Box,
   Clapperboard,
   Cpu,
+  Crosshair,
   Download,
   FolderPlus,
   Globe,
   Inbox,
   Settings,
   Sparkles,
+  X,
 } from 'lucide-react';
 import React from 'react';
 import { ASPECT_SPECS } from '../../shared/presets';
-import type { HardwareProfile, ProjectMeta } from '../../shared/types';
+import type { AspectRatio, HardwareProfile, ProjectMeta } from '../../shared/types';
 import { useI18n } from '../i18n';
 
-export type WorkspaceTab = 'bible' | 'storyboard' | 'stage3d' | 'queue';
+export type WorkspaceTab = 'storyboard' | 'bible' | 'stage3d' | 'queue';
 
 export interface HeaderBarProps {
   projects: readonly ProjectMeta[];
@@ -23,10 +25,13 @@ export interface HeaderBarProps {
   activeEpisodeId: string;
   activeTab: WorkspaceTab;
   pendingQueueCount: number;
+  focusedShotId?: string | null;
   hardware: HardwareProfile | null;
   onSelectProject: (projectId: string) => void;
   onSelectEpisode: (episodeId: string) => void;
+  onChangeAspectRatio?: (aspectRatio: AspectRatio) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onClearFocusShot?: () => void;
   onOpenNewProject: () => void;
   onOpenWorkshop: () => void;
   onOpenExport: () => void;
@@ -40,10 +45,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   activeEpisodeId,
   activeTab,
   pendingQueueCount,
+  focusedShotId = null,
   hardware,
   onSelectProject,
   onSelectEpisode,
+  onChangeAspectRatio,
   onSelectTab,
+  onClearFocusShot,
   onOpenNewProject,
   onOpenWorkshop,
   onOpenExport,
@@ -76,7 +84,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <select
           className="sc-select"
-          style={{ width: 250 }}
+          style={{ width: 235 }}
           aria-label="Active Project"
           value={activeProject?.id ?? ''}
           onChange={(e) => onSelectProject(e.target.value)}
@@ -91,7 +99,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         {activeProject && activeProject.episodes.length > 0 ? (
           <select
             className="sc-select"
-            style={{ width: 155 }}
+            style={{ width: 145 }}
             aria-label="Active Episode"
             value={activeEpisodeId}
             onChange={(e) => onSelectEpisode(e.target.value)}
@@ -104,10 +112,30 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </select>
         ) : null}
 
-        {aspectSpec ? (
-          <span className="sc-badge" title={lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}>
-            {aspectSpec.ratio} · {aspectSpec.width}×{aspectSpec.height}
-          </span>
+        {activeProject && aspectSpec ? (
+          onChangeAspectRatio ? (
+            <select
+              className="sc-select"
+              style={{ width: 148 }}
+              aria-label="Project Aspect Ratio"
+              title={lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}
+              value={activeProject.aspectRatio}
+              onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)}
+            >
+              {Object.values(ASPECT_SPECS).map((spec) => (
+                <option key={spec.ratio} value={spec.ratio}>
+                  {spec.ratio} ({spec.width}×{spec.height})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span
+              className="sc-badge"
+              title={lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}
+            >
+              {aspectSpec.ratio} · {aspectSpec.width}×{aspectSpec.height}
+            </span>
+          )
         ) : null}
 
         <button type="button" className="sc-btn sc-btn--sm" onClick={onOpenNewProject}>
@@ -119,20 +147,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       <nav className="sc-header__nav" aria-label="Studio Workspace">
         <button
           type="button"
-          className={`sc-tab${activeTab === 'bible' ? ' sc-tab--active' : ''}`}
-          onClick={() => onSelectTab('bible')}
-        >
-          <BookOpen size={15} />
-          <span>{t('tabBible')}</span>
-        </button>
-
-        <button
-          type="button"
           className={`sc-tab${activeTab === 'storyboard' ? ' sc-tab--active' : ''}`}
           onClick={() => onSelectTab('storyboard')}
         >
           <Clapperboard size={15} />
           <span>{t('tabStoryboard')}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`sc-tab${activeTab === 'bible' ? ' sc-tab--active' : ''}`}
+          onClick={() => onSelectTab('bible')}
+        >
+          <BookOpen size={15} />
+          <span>{t('tabBible')}</span>
         </button>
 
         <button
@@ -158,6 +186,40 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       </nav>
 
       <div className="sc-header__right">
+        {focusedShotId ? (
+          <span
+            className="sc-badge sc-badge--ready"
+            style={{ gap: 6, padding: '4px 9px' }}
+            title={
+              lang === 'zh'
+                ? '下载夹焦点自动吸片已激活：新下载的 MP4 将自动入库至此镜头'
+                : 'Downloads Focus Auto-Ingest armed for this shot'
+            }
+          >
+            <Crosshair size={12} />
+            <span>
+              {lang === 'zh' ? `吸片: ${focusedShotId}` : `Focus: ${focusedShotId}`}
+            </span>
+            {onClearFocusShot ? (
+              <button
+                type="button"
+                onClick={onClearFocusShot}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  color: 'inherit',
+                }}
+                aria-label="Clear Focus Auto-Ingest"
+              >
+                <X size={12} />
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+
         <button
           type="button"
           className={tierBadgeClass}

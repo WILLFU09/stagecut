@@ -1,0 +1,441 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  EncoderOverride,
+  ExportResult,
+  HardwareProfile,
+  LocalComputeSettings,
+  ProjectMeta,
+  SeriesBible,
+  Storyboard,
+  VideoEncoderId,
+} from '../../shared/types';
+import { sanitizeSlug } from '../services/projectStore';
+import {
+  buildSrtFromTimeline,
+  fileExistsNonEmpty,
+  getEpisodeExportDir,
+  resolveEpisodeTimeline,
+  type ResolvedShotTimelineItem,
+} from './exportHelpers';
+
+export interface ExportRoughCutParams {
+  project: ProjectMeta;
+  storyboard: Storyboard;
+  bible: SeriesBible;
+  hardware: HardwareProfile;
+  settings: LocalComputeSettings;
+  encoderOverride?: EncoderOverride;
+  onProgress?: (progress: number, message: string) => void;
+}
+
+interface FfmpegRunOutcome {
+  ok: boolean;
+  stderr: string;
+}
+
+function runFfmpegInCwd(
+  args: readonly string[],
+  cwd: string,
+  timeoutMs = 120_000,
+): Promise<FfmpegRunOutcome> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stderrBuf = '';
+
+    const child = spawn('ffmpeg', [...args], {
+      cwd,
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderrBuf.length < 8192) {
+        stderrBuf += chunk.toString('utf8');
+      }
+    });
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill();
+        resolve({ ok: false, stderr: `${stderrBuf}\nFFmpeg timed out after ${timeoutMs}ms` });
+      }
+    }, timeoutMs);
+
+    child.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false, stderr: err.message });
+      }
+    });
+
+    child.on('close', (code) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: code === 0, stderr: stderrBuf.trim() });
+      }
+    });
+  });
+}
+
+function probeHasAudioStream(mediaAbsPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let out = '';
+    const child = spawn(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'a:0',
+        '-show_entries',
+        'stream=codec_type',
+        '-of',
+        'csv=p=0',
+        mediaAbsPath,
+      ],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+    });
+    child.on('error', () => resolve(false));
+    child.on('close', (code) => {
+      resolve(code === 0 && out.trim().includes('audio'));
+    });
+  });
+}
+
+function buildVideoEncoderArgs(encoder: VideoEncoderId): string[] {
+  switch (encoder) {
+    case 'h264_nvenc':
+      return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '23', '-pix_fmt', 'yuv420p'];
+    case 'h264_videotoolbox':
+      return ['-c:v', 'h264_videotoolbox', '-b:v', '6M', '-pix_fmt', 'yuv420p'];
+    case 'h264_amf':
+      return ['-c:v', 'h264_amf', '-quality', 'balanced', '-pix_fmt', 'yuv420p'];
+    case 'h264_qsv':
+      return ['-c:v', 'h264_qsv', '-global_quality', '23', '-pix_fmt', 'yuv420p'];
+    case 'libx264':
+    default:
+      return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p'];
+  }
+}
+
+function toSafeExporterInputArg(exportDir: string, targetAbsPath: string): string {
+  const rel = path.relative(exportDir, targetAbsPath);
+  if (rel && !path.isAbsolute(rel)) {
+    return rel.replace(/\\/g, '/');
+  }
+  return targetAbsPath;
+}
+
+async function renderNormalizedSegment(params: {
+  item: ResolvedShotTimelineItem;
+  segFileName: string;
+  exportDir: string;
+  width: number;
+  height: number;
+  encoder: VideoEncoderId;
+}): Promise<{ ok: boolean; encoderUsed: VideoEncoderId; stderr: string }> {
+  const { item, segFileName, exportDir, width, height, encoder } = params;
+  const durStr = item.durationSec.toFixed(3);
+  const trimInStr = item.trimInSec.toFixed(3);
+
+  const vFilter = [
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x080c14`,
+    'setsar=1',
+    'fps=24',
+    'format=yuv420p',
+  ].join(',');
+
+  const visualInputArg = toSafeExporterInputArg(exportDir, item.visualAbsPath);
+  const inputArgs: string[] = [];
+
+  if (item.visualKind === 'video') {
+    if (item.trimInSec > 0) {
+      inputArgs.push('-ss', trimInStr);
+    }
+    inputArgs.push('-stream_loop', '-1', '-t', durStr, '-i', visualInputArg);
+  } else {
+    inputArgs.push('-loop', '1', '-framerate', '24', '-t', durStr, '-i', visualInputArg);
+  }
+
+  let audioMapArgs: string[] = [];
+
+  if (item.dialogueAbsPath && item.ambienceAbsPath) {
+    // Dialogue (1.0 gain) + Ducked Ambience (0.45 gain).
+    // Because both padded stereo streams stay active across the whole duration, `amix=inputs=2`
+    // divides sum by 2 on every FFmpeg version (4.x–7.x), so 2.0/2 = 1.0 and 0.90/2 = 0.45!
+    const dlgArg = toSafeExporterInputArg(exportDir, item.dialogueAbsPath);
+    const ambArg = toSafeExporterInputArg(exportDir, item.ambienceAbsPath);
+    inputArgs.push('-i', dlgArg, '-stream_loop', '-1', '-t', durStr, '-i', ambArg);
+
+    const filterComplex = [
+      `[0:v]${vFilter}[vout]`,
+      `[1:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${durStr},atrim=0:${durStr},asetpts=PTS-STARTPTS,volume=2.0[dlg]`,
+      `[2:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${durStr},atrim=0:${durStr},asetpts=PTS-STARTPTS,volume=0.90[amb]`,
+      `[dlg][amb]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.96[aout]`,
+    ].join(';');
+
+    audioMapArgs = ['-filter_complex', filterComplex, '-map', '[vout]', '-map', '[aout]'];
+  } else if (item.dialogueAbsPath) {
+    const dlgArg = toSafeExporterInputArg(exportDir, item.dialogueAbsPath);
+    inputArgs.push('-i', dlgArg);
+    const filterComplex = [
+      `[0:v]${vFilter}[vout]`,
+      `[1:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${durStr},atrim=0:${durStr},asetpts=PTS-STARTPTS,volume=1.0[aout]`,
+    ].join(';');
+    audioMapArgs = ['-filter_complex', filterComplex, '-map', '[vout]', '-map', '[aout]'];
+  } else if (item.ambienceAbsPath) {
+    const ambArg = toSafeExporterInputArg(exportDir, item.ambienceAbsPath);
+    inputArgs.push('-stream_loop', '-1', '-t', durStr, '-i', ambArg);
+    const filterComplex = [
+      `[0:v]${vFilter}[vout]`,
+      `[1:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${durStr},atrim=0:${durStr},asetpts=PTS-STARTPTS,volume=0.85[aout]`,
+    ].join(';');
+    audioMapArgs = ['-filter_complex', filterComplex, '-map', '[vout]', '-map', '[aout]'];
+  } else if (
+    item.visualKind === 'video' &&
+    item.visualHasEmbeddedAudio &&
+    (await probeHasAudioStream(item.visualAbsPath))
+  ) {
+    const filterComplex = [
+      `[0:v]${vFilter}[vout]`,
+      `[0:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${durStr},atrim=0:${durStr},asetpts=PTS-STARTPTS[aout]`,
+    ].join(';');
+    audioMapArgs = ['-filter_complex', filterComplex, '-map', '[vout]', '-map', '[aout]'];
+  } else {
+    inputArgs.push(
+      '-f',
+      'lavfi',
+      '-t',
+      durStr,
+      '-i',
+      'anullsrc=channel_layout=stereo:sample_rate=48000',
+    );
+    audioMapArgs = ['-vf', vFilter, '-map', '0:v:0', '-map', '1:a:0'];
+  }
+
+  const buildFullArgs = (enc: VideoEncoderId): string[] => [
+    '-y',
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    ...inputArgs,
+    ...audioMapArgs,
+    '-t',
+    durStr,
+    ...buildVideoEncoderArgs(enc),
+    '-c:a',
+    'aac',
+    '-ar',
+    '48000',
+    '-ac',
+    '2',
+    '-b:a',
+    '160k',
+    segFileName,
+  ];
+
+  const primaryRes = await runFfmpegInCwd(buildFullArgs(encoder), exportDir);
+  if (primaryRes.ok && (await fileExistsNonEmpty(path.join(exportDir, segFileName)))) {
+    return { ok: true, encoderUsed: encoder, stderr: '' };
+  }
+
+  if (encoder !== 'libx264') {
+    const fallbackRes = await runFfmpegInCwd(buildFullArgs('libx264'), exportDir);
+    if (fallbackRes.ok && (await fileExistsNonEmpty(path.join(exportDir, segFileName)))) {
+      return { ok: true, encoderUsed: 'libx264', stderr: primaryRes.stderr };
+    }
+    return { ok: false, encoderUsed: 'libx264', stderr: fallbackRes.stderr || primaryRes.stderr };
+  }
+
+  return { ok: false, encoderUsed: encoder, stderr: primaryRes.stderr };
+}
+
+/**
+ * Renders a hardware-accelerated subtitled H.264 `.mp4` rough cut:
+ * - Per-shot normalization to `24fps` `yuv420p` `48000Hz` stereo AAC at exact `ASPECT_SPECS` even dimensions
+ * - Mixes dialogue (`1.0` gain) + ducked ambience (`0.45` gain) or embedded/silent stereo fallback
+ * - Writes `concat_list.txt` & `roughcut_subs.srt` directly inside `exports/` and runs `ffmpeg`
+ *   with `cwd: exportDir` + pure ASCII relative filenames so Windows drive colons (`C:`) and
+ *   Chinese directory names (`综合`) never break `libass`!
+ */
+export async function exportEpisodeRoughCutMp4(
+  params: ExportRoughCutParams,
+): Promise<ExportResult> {
+  const { project, storyboard, bible, hardware, settings, encoderOverride, onProgress } = params;
+
+  if (!hardware.ffmpegAvailable) {
+    throw new Error('FFmpeg executable is not available on PATH; cannot render rough-cut MP4.');
+  }
+
+  const safeProjectId = sanitizeSlug(project.id);
+  const safeEpisodeId = sanitizeSlug(storyboard.episodeId, 'ep01');
+  const exportDir = getEpisodeExportDir(safeProjectId, safeEpisodeId);
+  const warnings: string[] = [];
+
+  await fs.mkdir(exportDir, { recursive: true });
+
+  const timeline = await resolveEpisodeTimeline({
+    project,
+    storyboard,
+    bible,
+    exportDir,
+    warnings,
+  });
+
+  const { aspectSpec, items, totalDurationSec } = timeline;
+  if (items.length === 0) {
+    throw new Error(`Episode ${safeEpisodeId} has 0 shots to render.`);
+  }
+
+  const effectiveOverride = encoderOverride ?? settings.preferredEncoderOverride;
+  let activeEncoder: VideoEncoderId =
+    effectiveOverride !== 'auto' ? effectiveOverride : hardware.preferredEncoder;
+  let downgradedToSoftware = false;
+
+  const segFileNames: string[] = [];
+
+  try {
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const item = items[idx]!;
+      const segName = `_seg_${String(idx + 1).padStart(3, '0')}.mp4`;
+      onProgress?.(
+        Math.round(((idx + 0.2) / (items.length + 1)) * 100),
+        `Normalizing shot #${item.shot.index} (${aspectSpec.width}x${aspectSpec.height})...`,
+      );
+
+      const segRes = await renderNormalizedSegment({
+        item,
+        segFileName: segName,
+        exportDir,
+        width: aspectSpec.width,
+        height: aspectSpec.height,
+        encoder: activeEncoder,
+      });
+
+      if (!segRes.ok) {
+        throw new Error(
+          `Failed normalizing shot #${item.shot.index} (${item.shot.id}): ${segRes.stderr}`,
+        );
+      }
+
+      if (segRes.encoderUsed !== activeEncoder) {
+        warnings.push(
+          `Hardware encoder ${activeEncoder} returned non-zero on shot #${item.shot.index}; automatically fell back to libx264.`,
+        );
+        activeEncoder = 'libx264';
+        downgradedToSoftware = true;
+      }
+
+      segFileNames.push(segName);
+    }
+
+    // Write pure ASCII relative filenames inside `exportDir`
+    const concatFileName = 'concat_list.txt';
+    const srtFileName = 'roughcut_subs.srt';
+    const outputFileName = `${safeProjectId}_${safeEpisodeId}_roughcut.mp4`;
+
+    const concatContent = `${segFileNames.map((f) => `file '${f}'`).join('\n')}\n`;
+    const { srtContent, cueCount } = buildSrtFromTimeline(items);
+
+    const concatAbsPath = path.join(exportDir, concatFileName);
+    const srtAbsPath = path.join(exportDir, srtFileName);
+    const outputAbsPath = path.join(exportDir, outputFileName);
+
+    await Promise.all([
+      fs.writeFile(concatAbsPath, concatContent, 'utf8'),
+      fs.writeFile(srtAbsPath, srtContent, 'utf8'),
+    ]);
+
+    onProgress?.(85, `Concatenating & burning subtitles via ${activeEncoder}...`);
+
+    const subtitleVf = "subtitles=roughcut_subs.srt:force_style='FontSize=18,Outline=2,MarginV=28'";
+
+    const buildFinalArgs = (enc: VideoEncoderId, burnSubtitles: boolean): string[] => {
+      const vfArgs =
+        burnSubtitles && cueCount > 0 ? ['-vf', subtitleVf] : ['-vf', 'format=yuv420p'];
+      return [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        concatFileName,
+        ...vfArgs,
+        ...buildVideoEncoderArgs(enc),
+        '-c:a',
+        'aac',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-b:a',
+        '160k',
+        '-movflags',
+        '+faststart',
+        outputFileName,
+      ];
+    };
+
+    let finalRes = await runFfmpegInCwd(buildFinalArgs(activeEncoder, true), exportDir);
+
+    if (!finalRes.ok && activeEncoder !== 'libx264') {
+      if (!downgradedToSoftware) {
+        warnings.push(
+          `Hardware encoder ${activeEncoder} failed during final rough-cut pass; automatically retried with libx264.`,
+        );
+      }
+      activeEncoder = 'libx264';
+      finalRes = await runFfmpegInCwd(buildFinalArgs('libx264', true), exportDir);
+    }
+
+    // Secondary resilience fallback if stripped FFmpeg binary lacks `libass` subtitles filter
+    if (!finalRes.ok && cueCount > 0) {
+      const noSubRes = await runFfmpegInCwd(buildFinalArgs(activeEncoder, false), exportDir);
+      if (noSubRes.ok) {
+        warnings.push(
+          'Host FFmpeg build does not include libass subtitles filter; rendered rough-cut MP4 with companion roughcut_subs.srt alongside.',
+        );
+        finalRes = noSubRes;
+      }
+    }
+
+    if (!finalRes.ok || !(await fileExistsNonEmpty(outputAbsPath))) {
+      throw new Error(`Rough-cut MP4 render failed: ${finalRes.stderr}`);
+    }
+
+    onProgress?.(100, 'Rough-cut MP4 export complete.');
+
+    return {
+      format: 'ffmpeg_mp4',
+      projectId: safeProjectId,
+      episodeId: safeEpisodeId,
+      outputPath: outputAbsPath,
+      relativeUrl: `/media/${safeProjectId}/episodes/${safeEpisodeId}/exports/${outputFileName}`,
+      subtitlePath: srtAbsPath,
+      encoderUsed: activeEncoder,
+      durationSec: totalDurationSec,
+      shotCount: items.length,
+      createdAt: new Date().toISOString(),
+      warnings,
+    };
+  } finally {
+    // Clean up temporary per-shot segment files while preserving concat_list.txt & roughcut_subs.srt
+    await Promise.all(
+      segFileNames.map((seg) => fs.rm(path.join(exportDir, seg), { force: true }).catch(() => {})),
+    );
+  }
+}
