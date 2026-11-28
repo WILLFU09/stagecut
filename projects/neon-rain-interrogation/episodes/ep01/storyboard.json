@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep01",
+  "title": "第 1 集 · 《霓虹雨夜：第零号审讯》样板场",
+  "scenes": [
+    {
+      "id": "sc01",
+      "index": 1,
+      "title": "第一场 · 第零号审讯室正反打对峙",
+      "locationId": "loc_interrogation",
+      "timeOfDay": "雨夜 02:17 / Rainy Night",
+      "summary": "重案组审讯官林默就“零号记忆棱镜芯”与黑客证人苏晚展开高压正反打交锋，全程严守南侧 180° 安全机位轴线。"
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot_01",
+      "sceneId": "sc01",
+      "index": 1,
+      "title": "双人对峙全景主镜 (Master)",
+      "shotSize": "WS",
+      "focalLengthMm": 35,
+      "cameraPreset": "master",
+      "interpolationMode": "single",
+      "durationSec": 4,
+      "characterIds": [
+        "char_lin",
+        "char_su"
+      ],
+      "variantMap": {
+        "char_lin": "var_lin_shirt",
+        "char_su": "var_su_jacket"
+      },
+      "locationId": "loc_interrogation",
+      "propIds": [
+        "prop_recorder"
+      ],
+      "actionSummary": "冷白顶光笼罩金属审讯桌，林默端坐画面左侧按下磁带录音机，苏晚倚靠画面右侧铁椅冷眼相向。",
+      "motionDescription": "Subtle slow dolly forward from south safe zone, overhead fluorescent hum, tape reels spinning.",
+      "speakerCharacterId": "char_lin",
+      "dialogue": "凌晨两点十七分，零号审讯开始。苏晚，昨晚咖啡馆停电那三分钟，你在哪？",
+      "veoPrompt": "35mm wide master shot from south camera zone inside dark brutalist interrogation room, north one-way mirror glowing faint cyan in background, detective Lin Mo in rolled white shirt sitting screen-left, hacker Su Wan in black techwear jacket sitting screen-right, steel tape recorder with red LED on metal table.",
+      "cameraRigA": {
+        "id": "cam_master",
+        "name": "Master 35mm 全景主镜",
+        "preset": "master",
+        "focalLengthMm": 35,
+        "position": [
+          0,
+          1.274,
+          3.036
+        ],
+        "target": [
+          0,
+          1.134,
+          0
+        ]
+      },
+      "blockoutAPath": "episodes/ep01/blockouts/shot_01_A.png",
+      "keyframeACandidates": [
+        {
+          "id": "kf_s01_a1",
+          "path": "episodes/ep01/blockouts/shot_01_A.png",
+          "source": "demo",
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "notes": "35mm Master 构图预览帧"
+        }
+      ],
+      "keyframeBCandidates": [],
+      "activeKeyframeAId": "kf_s01_a1",
+      "videoCandidates": [
+        {
+          "id": "vid_s01_t1",
+          "path": "episodes/ep01/videos/shot_01_take1.mp4",
+          "source": "demo",
+          "durationSec": 4,
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "width": 1280,
+          "height": 720,
+          "hasEmbeddedAudio": true,
+          "notes": "预置合成样片 Take 1"
+        }
+      ],
+      "activeVideoId": "vid_s01_t1",
+      "audioTracks": {
+        "dialogueTtsPath": "episodes/ep01/audio/shot_01_dialogue.wav",
+        "dialogueDurationSec": 4,
+        "dialogueEngine": "demo",
+        "vocalsStemPath": "episodes/ep01/audio/shot_01_vocals.wav",
+        "ambienceStemPath": "episodes/ep01/audio/shot_01_ambience.wav",
+        "ambienceGainDb": -6,
+        "stemMode": "demo"
+      },
+      "continuityAudit": {
+        "passed": true,
+        "score": 98,
+        "checkedAt": "2026-11-28T06:31:50.685Z",
+        "issues": []
+      },
+      "status": "video_ready"
+    },
+    {
+      "id": "shot_02",
+      "sceneId": "sc01",
+      "index": 2,
+      "title": "过林默肩正打苏晚 (OTS-A)",
+      "shotSize": "MCU",
+      "focalLengthMm": 50,
+      "cameraPreset": "ots_a",
+      "interpolationMode": "single",
+      "durationSec": 4,
+      "characterIds": [
+        "char_lin",
+        "char_su"
+      ],
+      "variantMap": {
+        "char_lin": "var_lin_shirt",
+        "char_su": "var_su_jacket"
+      },
+      "locationId": "loc_interrogation",
+      "propIds": [
+        "prop_recorder"
+      ],
+      "actionSummary": "摄影机位于林默右后方（左前景保留林默虚化肩颈），画面右侧苏晚微微抬眸看向左侧，嘴角浮现冷笑。",
+      "motionDescription": "50mm shallow depth-of-field OTS shot, Su Wan slightly tilts head up and smirks toward screen-left.",
+      "speakerCharacterId": "char_su",
+      "dialogue": "林警官，你们单向镜后面的老式磁带，装得下真正的零号记忆吗？",
+      "veoPrompt": "50mm over-the-shoulder medium close-up, blurred white shirt shoulder of Lin Mo on screen-left foreground, sharp focus on Su Wan on screen-right looking screen-left, amber eyes reflecting cold fluorescent light, tiny silver temple port.",
+      "cameraRigA": {
+        "id": "cam_ots_a",
+        "name": "OTS-A 50mm 过肩拍 苏晚 (Su Wan)",
+        "preset": "ots_a",
+        "focalLengthMm": 50,
+        "position": [
+          -1.83,
+          1.343,
+          0.44
+        ],
+        "target": [
+          1.15,
+          1.096,
+          -0.06
+        ]
+      },
+      "blockoutAPath": "episodes/ep01/blockouts/shot_02_A.png",
+      "keyframeACandidates": [
+        {
+          "id": "kf_s02_a1",
+          "path": "episodes/ep01/blockouts/shot_02_A.png",
+          "source": "demo",
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "notes": "50mm OTS-A 过肩正打预览帧"
+        }
+      ],
+      "keyframeBCandidates": [],
+      "activeKeyframeAId": "kf_s02_a1",
+      "videoCandidates": [
+        {
+          "id": "vid_s02_t1",
+          "path": "episodes/ep01/videos/shot_02_take1.mp4",
+          "source": "demo",
+          "durationSec": 4,
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "width": 1280,
+          "height": 720,
+          "hasEmbeddedAudio": true,
+          "notes": "预置合成样片 Take 1"
+        }
+      ],
+      "activeVideoId": "vid_s02_t1",
+      "audioTracks": {
+        "dialogueTtsPath": "episodes/ep01/audio/shot_02_dialogue.wav",
+        "dialogueDurationSec": 4,
+        "dialogueEngine": "demo",
+        "vocalsStemPath": "episodes/ep01/audio/shot_02_vocals.wav",
+        "ambienceStemPath": "episodes/ep01/audio/shot_02_ambience.wav",
+        "ambienceGainDb": -6,
+        "stemMode": "demo"
+      },
+      "continuityAudit": {
+        "passed": true,
+        "score": 97,
+        "checkedAt": "2026-11-28T06:31:50.685Z",
+        "issues": []
+      },
+      "status": "video_ready"
+    },
+    {
+      "id": "shot_03",
+      "sceneId": "sc01",
+      "index": 3,
+      "title": "过苏晚肩反打林默撑桌施压 (OTS-B A➔B)",
+      "shotSize": "MCU",
+      "focalLengthMm": 50,
+      "cameraPreset": "ots_b",
+      "interpolationMode": "start_end",
+      "durationSec": 4,
+      "characterIds": [
+        "char_lin",
+        "char_su"
+      ],
+      "variantMap": {
+        "char_lin": "var_lin_shirt",
+        "char_su": "var_su_jacket"
+      },
+      "locationId": "loc_interrogation",
+      "propIds": [
+        "prop_chip",
+        "prop_recorder"
+      ],
+      "actionSummary": "同侧安全轴线反打：右前景虚化苏晚肩廓，左侧林默由端坐猛然前倾双手撑桌（A➔B 首尾双帧插值），将棱镜芯片推至桌心。",
+      "motionDescription": "Start-to-end keyframe interpolation: camera subtly pushes in as Lin Mo leans forward planting both hands on steel table.",
+      "speakerCharacterId": "char_lin",
+      "dialogue": "别绕圈子。这枚棱镜存储芯，是在咖啡馆后巷积水里找到的。",
+      "veoPrompt": "50mm reverse over-the-shoulder shot from south safe axis, blurred black jacket shoulder of Su Wan on screen-right, sharp focus on detective Lin Mo screen-left leaning forward pressing hands onto metal table, intense gaze toward screen-right.",
+      "cameraRigA": {
+        "id": "cam_ots_b",
+        "name": "OTS-B 50mm 过肩拍 林默 (Lin Mo)",
+        "preset": "ots_b",
+        "focalLengthMm": 50,
+        "position": [
+          1.83,
+          1.166,
+          0.44
+        ],
+        "target": [
+          -1.15,
+          1.273,
+          -0.06
+        ]
+      },
+      "cameraRigB": {
+        "id": "cam_ots_b_push",
+        "name": "OTS-B 50mm 推近林默撑桌施压 (Frame B)",
+        "preset": "ots_b",
+        "focalLengthMm": 50,
+        "position": [
+          1.55,
+          1.226,
+          0.3
+        ],
+        "target": [
+          -0.95,
+          1.34,
+          0
+        ]
+      },
+      "blockoutAPath": "episodes/ep01/blockouts/shot_03_A.png",
+      "blockoutBPath": "episodes/ep01/blockouts/shot_03_B.png",
+      "keyframeACandidates": [
+        {
+          "id": "kf_s03_a1",
+          "path": "episodes/ep01/blockouts/shot_03_A.png",
+          "source": "demo",
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "notes": "Frame A: 林默端坐起幅"
+        }
+      ],
+      "keyframeBCandidates": [
+        {
+          "id": "kf_s03_b1",
+          "path": "episodes/ep01/blockouts/shot_03_B.png",
+          "source": "demo",
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "notes": "Frame B: 林默撑桌前倾落幅"
+        }
+      ],
+      "activeKeyframeAId": "kf_s03_a1",
+      "activeKeyframeBId": "kf_s03_b1",
+      "videoCandidates": [
+        {
+          "id": "vid_s03_t1",
+          "path": "episodes/ep01/videos/shot_03_take1.mp4",
+          "source": "demo",
+          "durationSec": 4,
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "width": 1280,
+          "height": 720,
+          "hasEmbeddedAudio": true,
+          "notes": "A➔B 双帧插值样片 Take 1"
+        }
+      ],
+      "activeVideoId": "vid_s03_t1",
+      "audioTracks": {
+        "dialogueTtsPath": "episodes/ep01/audio/shot_03_dialogue.wav",
+        "dialogueDurationSec": 4,
+        "dialogueEngine": "demo",
+        "vocalsStemPath": "episodes/ep01/audio/shot_03_vocals.wav",
+        "ambienceStemPath": "episodes/ep01/audio/shot_03_ambience.wav",
+        "ambienceGainDb": -6,
+        "stemMode": "demo"
+      },
+      "continuityAudit": {
+        "passed": true,
+        "score": 99,
+        "checkedAt": "2026-11-28T06:31:50.685Z",
+        "issues": []
+      },
+      "status": "video_ready"
+    },
+    {
+      "id": "shot_04",
+      "sceneId": "sc01",
+      "index": 4,
+      "title": "85mm 棱镜存储芯与指尖特写 (CU)",
+      "shotSize": "CU",
+      "focalLengthMm": 85,
+      "cameraPreset": "closeup_b",
+      "interpolationMode": "single",
+      "durationSec": 4,
+      "characterIds": [
+        "char_su"
+      ],
+      "variantMap": {
+        "char_su": "var_su_jacket"
+      },
+      "locationId": "loc_interrogation",
+      "propIds": [
+        "prop_chip"
+      ],
+      "actionSummary": "85mm 极浅景深特写：金属桌面上的六棱透明存储芯泛起幽青微光，苏晚戴战术半指手套的指尖缓缓按住芯片顶端。",
+      "motionDescription": "85mm macro close-up, glowing cyan hexagonal crystal chip on brushed steel table, gloved fingertips gently pressing down.",
+      "speakerCharacterId": "char_su",
+      "dialogue": "一旦在这里读取它，整座城市的霓虹都会熄灭。",
+      "veoPrompt": "85mm macro cinema close-up, hexagonal translucent quartz memory chip glowing cyan on dark brushed steel table, female hand in black fingerless tactical glove entering from screen-right to press the crystal core, shallow bokeh red REC LED in background.",
+      "cameraRigA": {
+        "id": "cam_cu_chip",
+        "name": "CU 85mm 桌面证物与苏晚手部特写",
+        "preset": "closeup_b",
+        "focalLengthMm": 85,
+        "position": [
+          -0.25,
+          1.12,
+          1.18
+        ],
+        "target": [
+          0.32,
+          0.82,
+          0.02
+        ]
+      },
+      "blockoutAPath": "episodes/ep01/blockouts/shot_04_A.png",
+      "keyframeACandidates": [
+        {
+          "id": "kf_s04_a1",
+          "path": "episodes/ep01/blockouts/shot_04_A.png",
+          "source": "demo",
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "notes": "85mm 关键道具特写预览帧"
+        }
+      ],
+      "keyframeBCandidates": [],
+      "activeKeyframeAId": "kf_s04_a1",
+      "videoCandidates": [
+        {
+          "id": "vid_s04_t1",
+          "path": "episodes/ep01/videos/shot_04_take1.mp4",
+          "source": "demo",
+          "durationSec": 4,
+          "createdAt": "2026-11-28T06:31:50.685Z",
+          "width": 1280,
+          "height": 720,
+          "hasEmbeddedAudio": true,
+          "notes": "预置合成样片 Take 1"
+        }
+      ],
+      "activeVideoId": "vid_s04_t1",
+      "audioTracks": {
+        "dialogueTtsPath": "episodes/ep01/audio/shot_04_dialogue.wav",
+        "dialogueDurationSec": 4,
+        "dialogueEngine": "demo",
+        "vocalsStemPath": "episodes/ep01/audio/shot_04_vocals.wav",
+        "ambienceStemPath": "episodes/ep01/audio/shot_04_ambience.wav",
+        "ambienceGainDb": -6,
+        "stemMode": "demo"
+      },
+      "continuityAudit": {
+        "passed": true,
+        "score": 96,
+        "checkedAt": "2026-11-28T06:31:50.685Z",
+        "issues": []
+      },
+      "status": "video_ready"
+    }
+  ]
+}

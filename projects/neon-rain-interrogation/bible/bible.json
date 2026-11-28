@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "characters": [
+    {
+      "id": "char_lin",
+      "name": "林默 (Lin Mo)",
+      "role": "重案组首席审讯官",
+      "boneStructurePrompt": "32-year-old East Asian male detective, sharp jawline, deep-set calm dark eyes, subtle thin scar across left eyebrow, damp short black hair, realistic pores",
+      "mannequinColor": "#38bdf8",
+      "heightCm": 181,
+      "defaultVoice": "zh-CN-YunxiNeural",
+      "masterImage": "bible/characters/char_lin_master.svg",
+      "variants": [
+        {
+          "id": "var_lin_shirt",
+          "name": "审讯室卷袖白衬衫",
+          "wardrobePrompt": "rolled-up crisp off-white dress shirt, loosened dark tie, shoulder holster straps, silver wristwatch",
+          "gridImage2x2": "bible/characters/char_lin_shirt_2x2.svg",
+          "status": "ready"
+        },
+        {
+          "id": "var_lin_trench",
+          "name": "雨夜深灰风衣",
+          "wardrobePrompt": "rain-soaked charcoal trench coat over dark turtleneck, water droplets on wool collar",
+          "gridImage2x2": "bible/characters/char_lin_trench_2x2.svg",
+          "status": "ready"
+        }
+      ]
+    },
+    {
+      "id": "char_su",
+      "name": "苏晚 (Su Wan)",
+      "role": "记忆黑客 · 零号证人",
+      "boneStructurePrompt": "26-year-old East Asian female hacker, high cheekbones, piercing cool amber-brown eyes, asymmetric short black bob cut, tiny silver neural port on right temple",
+      "mannequinColor": "#f472b6",
+      "heightCm": 168,
+      "defaultVoice": "zh-CN-XiaoyiNeural",
+      "masterImage": "bible/characters/char_su_master.svg",
+      "variants": [
+        {
+          "id": "var_su_jacket",
+          "name": "赛博机能黑夹克",
+          "wardrobePrompt": "matte black cropped techwear jacket with subtle cyan reflective piping, fingerless tactical gloves",
+          "gridImage2x2": "bible/characters/char_su_jacket_2x2.svg",
+          "status": "ready"
+        },
+        {
+          "id": "var_su_injured",
+          "name": "雨夜战损染血外套",
+          "wardrobePrompt": "torn damp techwear jacket with rain streaks and dark graze mark on left sleeve, pale tense expression",
+          "gridImage2x2": "bible/characters/char_su_injured_2x2.svg",
+          "status": "ready"
+        }
+      ]
+    }
+  ],
+  "locations": [
+    {
+      "id": "loc_interrogation",
+      "name": "第零号地下审讯室",
+      "roomPreset": "interrogation_room",
+      "compassNotes": "北墙（-Z）为宽幅单向观察玻璃，东墙（+X）为重型铁门，中央横置金属审讯桌；林默固定坐西侧（面向东），苏晚固定坐东侧（面向西），所有机位严格驻留南侧（+Z）180° 安全半区。",
+      "lightingMood": "顶置孤立冷白荧光灯管直打桌面，单向镜反射幽蓝冷光，背景深灰高反差暗部",
+      "environmentPrompt": "brutalist underground interrogation room, cold overhead fluorescent tube, dark concrete walls, one-way mirror on north wall, brushed steel table in center",
+      "conceptImage": "bible/locations/loc_interrogation.svg",
+      "status": "ready"
+    },
+    {
+      "id": "loc_neon_cafe",
+      "name": "街角霓虹雨夜咖啡馆",
+      "roomPreset": "neon_cafe_booth",
+      "compassNotes": "西墙（-X）为整面雨水滑落的落地玻璃窗，北侧（-Z）为意式浓缩吧台，中轴线红棕色皮质双人卡座。",
+      "lightingMood": "窗外洋红与青色赛博霓虹侧逆光，桌面暖琥珀色复古小台灯",
+      "environmentPrompt": "retro cyberpunk diner booth at night, heavy rain streaking neon magenta and cyan reflections across west window, warm amber table lamp",
+      "conceptImage": "bible/locations/loc_neon_cafe.svg",
+      "status": "ready"
+    }
+  ],
+  "props": [
+    {
+      "id": "prop_chip",
+      "name": "“零号记忆”棱镜存储芯",
+      "category": "token",
+      "anchorPrompt": "hexagonal translucent quartz memory drive core, faint internal cyan bioluminescent circuitry, brushed titanium cap, thumb-sized",
+      "referenceImage": "bible/props/prop_prism_chip.svg",
+      "ownerCharacterId": "char_su",
+      "status": "ready"
+    },
+    {
+      "id": "prop_recorder",
+      "name": "双盘磁带审讯录音机",
+      "category": "device",
+      "anchorPrompt": "vintage heavy-duty brushed steel dual-reel analog police tape recorder, glowing red REC indicator LED, spinning magnetic tape reels",
+      "referenceImage": "bible/props/prop_reel_recorder.svg",
+      "ownerCharacterId": "char_lin",
+      "status": "ready"
+    }
+  ]
+}

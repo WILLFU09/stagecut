@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <rect x="32" y="32" width="896" height="476" rx="16" fill="none" stroke="#0ea5e9" stroke-opacity="0.5" stroke-width="2"/>
+  <circle cx="480" cy="220" r="88" fill="#0ea5e9" fill-opacity="0.22" stroke="#0ea5e9" stroke-width="3"/>
+  <circle cx="480" cy="198" r="38" fill="#0ea5e9" fill-opacity="0.85"/>
+  <path d="M412 284 C412 242, 548 242, 548 284" fill="#0ea5e9" fill-opacity="0.65"/>
+  <text x="480" y="376" text-anchor="middle" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="30" font-weight="700">第零号地下审讯室</text>
+  <text x="480" y="416" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="18">绑定 3D 白模: interrogation_room · 北侧单向观察镜 / 南侧安全机位区</text>
+</svg>
