@@ -17,10 +17,12 @@ import {
   type EncoderOverride,
   type HardwareProfile,
   type LocalComputeSettings,
+  type ProjectMeta,
   type VoiceCloneEngine,
 } from '../../../shared/types';
 import { fetchHardware, fetchSettings, updateSettings } from '../../api';
 import { useI18n } from '../../i18n';
+import { ConfirmDangerButton } from '../ConfirmDangerButton';
 import { ModalDialog } from '../ModalDialog';
 import './pipeline.css';
 import {
@@ -34,6 +36,8 @@ export interface SettingsModalProps {
   onClose: () => void;
   hardware: HardwareProfile | null;
   settings: LocalComputeSettings | null;
+  activeProject?: ProjectMeta | null;
+  onDeleteProject?: (projectId: string) => Promise<void> | void;
   onSaveSettings?: (next: LocalComputeSettings) => Promise<void> | void;
   onRefreshHardware?: () => Promise<void> | void;
   onNotify?: (msg: string) => void;
@@ -57,6 +61,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   hardware,
   settings,
+  activeProject,
+  onDeleteProject,
   onSaveSettings,
   onRefreshHardware,
   onNotify,
@@ -570,6 +576,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 5. Isolated Project Danger Zone (Only shown when an active project is open) */}
+      {activeProject && onDeleteProject ? (
+        <div className="sc-settings-section">
+          <div className="sc-settings-section__header">
+            <div>
+              <h3 className="sc-settings-section__title" style={{ marginBottom: 4 }}>
+                <span>
+                  {isZh ? '当前剧集工程管理' : 'Active Project Management'}
+                </span>
+              </h3>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {isZh
+                  ? `删除《${activeProject.title}》将一并移除本地目录 projects/${activeProject.id}，操作不可恢复。`
+                  : `Deleting "${activeProject.title}" permanently removes projects/${activeProject.id} from disk.`}
+              </span>
+            </div>
+
+            <ConfirmDangerButton
+              label={isZh ? '删除当前剧集' : 'Delete Project'}
+              confirmLabel={isZh ? '确认永久删除' : 'Confirm Delete'}
+              cancelLabel={isZh ? '取消' : 'Cancel'}
+              title={isZh ? '删除当前剧集工程' : 'Delete Active Project'}
+              onConfirm={async () => {
+                await onDeleteProject(activeProject.id);
+                onClose();
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </ModalDialog>
   );
 };

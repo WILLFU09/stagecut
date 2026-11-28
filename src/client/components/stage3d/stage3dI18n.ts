@@ -126,14 +126,14 @@ const STAGE3D_TEXT: Record<Locale, Stage3DText> = {
     roomPresetLabel: '拍摄场地',
     roomNames: {
       interrogation_room: '审讯室',
-      neon_cafe_booth: '霓虹咖啡馆',
+      neon_cafe_booth: '街角咖啡馆',
       executive_office: '总裁办公室',
       rainy_bedroom: '雨夜卧室',
       alleyway_corner: '暗巷街角',
     },
     roomSummaries: {
       interrogation_room: '北侧单向观察镜 · 东侧重型铁门 · 中央审讯桌',
-      neon_cafe_booth: '西侧霓虹雨窗 · 北侧复古吧台 · 双人卡座',
+      neon_cafe_booth: '西侧街景玻璃窗 · 北侧复古吧台 · 双人卡座',
       executive_office: '北侧天际线落地窗 · 老板台 · 西侧会客沙发',
       rainy_bedroom: '东侧雨夜飘窗 · 北侧双人床 · 西侧房门',
       alleyway_corner: '北端霓虹灯牌 · 东西砖墙掩体 · 潮湿路面',
@@ -257,14 +257,14 @@ const STAGE3D_TEXT: Record<Locale, Stage3DText> = {
     roomPresetLabel: 'Scene Set',
     roomNames: {
       interrogation_room: 'Interrogation Room',
-      neon_cafe_booth: 'Neon Cafe',
+      neon_cafe_booth: 'Corner Cafe',
       executive_office: 'Executive Office',
       rainy_bedroom: 'Rainy Bedroom',
       alleyway_corner: 'Wet Alleyway',
     },
     roomSummaries: {
       interrogation_room: 'North one-way mirror · East heavy steel door · Metal table',
-      neon_cafe_booth: 'West neon rain window · North counter · Leather booth',
+      neon_cafe_booth: 'West street window · North counter · Leather booth',
       executive_office: 'North skyline window · Walnut desk · West lounge sofa',
       rainy_bedroom: 'East rain bay window · North bed · West door',
       alleyway_corner: 'North neon sign · Brick canyon walls · Wet asphalt',

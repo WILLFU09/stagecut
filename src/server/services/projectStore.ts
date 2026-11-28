@@ -254,7 +254,7 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     locations: [
       {
         id: 'loc_main',
-        name: '主场景 · 霓虹咖啡卡座',
+        name: '主场景 · 街角咖啡馆卡座',
         roomPreset: 'neon_cafe_booth',
         compassNotes: ROOM_PRESETS.neon_cafe_booth.compassSummaryZh,
         lightingMood: ROOM_PRESETS.neon_cafe_booth.lightingDefaultZh,
@@ -332,12 +332,12 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
         },
         locationId: 'loc_main',
         propIds: [],
-        actionSummary: '雨夜霓虹透过玻璃窗洒在桌面，两人隔桌相对而坐。',
-        motionDescription: 'Slow dolly in toward booth table, rain droplets sliding down glass.',
+        actionSummary: '街景冷暖光影透过落地窗洒在桌面，两人隔桌相对而坐。',
+        motionDescription: 'Slow dolly in toward booth table, warm table lamp reflections on glass.',
         speakerCharacterId: 'char_lead_a',
         dialogue: '你比约定的时间早到了十分钟。',
         veoPrompt:
-          '35mm cinematic medium establishing shot inside a neon rainy night cafe booth, two leads sitting across a wooden table, magenta and cyan rain reflections on glass window, atmospheric film grain.',
+          '35mm cinematic medium establishing shot inside a corner cafe booth, two leads sitting across a wooden table, warm amber lamp and street light reflections on glass window, atmospheric film grain.',
         cameraRigA: rig.master,
         keyframeACandidates: [],
         keyframeBCandidates: [],

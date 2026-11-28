@@ -23,6 +23,7 @@ import type {
   FocalLengthMm,
   InterpolationMode,
   MasterSopStep,
+  ProjectMeta,
   PropCategory,
   RoomPresetId,
   SeriesBible,
@@ -62,6 +63,7 @@ import {
 import {
   buildAntigravityCoDirectorPrompt,
   buildGeminiWebMasterPrompt,
+  extractTitleHintFromGeminiPaste,
   FILM_STOCK_PRESETS,
   formatBeatKindBadge,
   formatPlainCameraPreset,
@@ -70,6 +72,8 @@ import {
   getDisplayFilmStockLabel,
   getEffectiveSopSteps,
   getPhaseMeta,
+  inferProjectTitleFromPremise,
+  LAUNCHPAD_ASPECT_OPTIONS,
   ROOM_SHORT_LABELS,
   STORY_GENRE_OPTIONS,
   STORY_INSPIRATIONS,
@@ -78,6 +82,7 @@ import {
 import './storyStudio.css';
 
 export interface StoryStudioViewProps {
+  isLaunchpad?: boolean;
   projectId: string;
   episodeId: string;
   aspectRatio: AspectRatio;
@@ -89,6 +94,13 @@ export interface StoryStudioViewProps {
   stageLayout: StageLayout | null;
   queue: AgentQueueFile | null;
   focusedShotId: string | null;
+  onCreateProjectFromLaunchpad?: (params: {
+    title: string;
+    synopsis: string;
+    aspectRatio: AspectRatio;
+    stylePrompt: string;
+  }) => Promise<ProjectMeta>;
+  onLaunchpadReady?: (project: ProjectMeta, blueprint: StoryBlueprint) => Promise<void>;
   onBlueprintChange: (next: StoryBlueprint) => void;
   onAdvanceCompleted: (res: {
     blueprint: StoryBlueprint;
@@ -166,6 +178,7 @@ function renderInlineCodeText(text: string): React.ReactNode {
 }
 
 export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
+  isLaunchpad = false,
   projectId,
   episodeId,
   aspectRatio,
@@ -176,6 +189,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   storyboard,
   queue,
   focusedShotId,
+  onCreateProjectFromLaunchpad,
+  onLaunchpadReady,
   onBlueprintChange,
   onAdvanceCompleted,
   onSyncBeatCompleted,
@@ -191,7 +206,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   const { lang } = useI18n();
   const isZh = lang === 'zh';
 
-  // Composer state
+  // Composer & Zero-Project Launchpad state
+  const [launchpadTitle, setLaunchpadTitle] = useState<string>('');
+  const [launchpadAspect, setLaunchpadAspect] = useState<AspectRatio>(aspectRatio || '9:16');
   const [premiseInput, setPremiseInput] = useState<string>('');
   const [selectedGenre, setSelectedGenre] = useState<string>(STORY_GENRE_OPTIONS[0].id);
   const [selectedShotCount, setSelectedShotCount] = useState<number>(6);
@@ -203,6 +220,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   const [advancing, setAdvancing] = useState<boolean>(false);
   const [savingDraft, setSavingDraft] = useState<boolean>(false);
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatusResponse | null>(null);
+
+  const effectiveAspect: AspectRatio = isLaunchpad ? launchpadAspect : aspectRatio;
 
   // Local editable blueprint mirror
   const [draftBp, setDraftBp] = useState<StoryBlueprint | null>(blueprint);
@@ -292,6 +311,18 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     }
   }, [blueprint]);
 
+  // Reset cleanly when returning to Zero-Project Launchpad (e.g., last project deleted)
+  useEffect(() => {
+    if (isLaunchpad) {
+      lastBpSyncSignature.current = '';
+      setDraftBp(null);
+      setIsDirty(false);
+      setComposerExpanded(true);
+      setViewingPhase('outline');
+      setLaunchpadTitle('');
+    }
+  }, [isLaunchpad]);
+
   // Notify App.tsx when viewingPhase changes (controls docked TimelineDock visibility)
   useEffect(() => {
     onViewingPhaseChange?.(viewingPhase);
@@ -336,8 +367,26 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
     setGenerating(true);
     try {
-      const created = await generateStoryBlueprintApi(projectId, {
-        episodeId,
+      let targetProjectId = projectId;
+      let targetEpisodeId = episodeId;
+      let newlyCreatedProject: ProjectMeta | null = null;
+
+      if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
+        const inferredTitle =
+          launchpadTitle.trim() ||
+          inferProjectTitleFromPremise(cleanPremise, selectedGenre, isZh);
+        newlyCreatedProject = await onCreateProjectFromLaunchpad({
+          title: inferredTitle,
+          synopsis: cleanPremise.slice(0, 140),
+          aspectRatio: launchpadAspect,
+          stylePrompt: selectedFilmStock.trim(),
+        });
+        targetProjectId = newlyCreatedProject.id;
+        targetEpisodeId = newlyCreatedProject.defaultEpisodeId;
+      }
+
+      const created = await generateStoryBlueprintApi(targetProjectId, {
+        episodeId: targetEpisodeId,
         rawPremise: cleanPremise,
         genre: selectedGenre,
         tone: isZh ? activeGenreSpec.toneZh : activeGenreSpec.toneEn,
@@ -352,12 +401,22 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setViewingPhase('outline');
       setSopCollapsed(false);
       setComposerExpanded(false);
-      onBlueprintChange(created);
-      onNotify(
-        isZh
-          ? '✓ 已为你拆解 4 大阶段与 12 步制片流程，请从第 1 步开始对齐'
-          : '✓ 4-stage & 12-step production blueprint ready — align Step 1 below',
-      );
+      if (newlyCreatedProject && onLaunchpadReady) {
+        setLaunchpadTitle('');
+        await onLaunchpadReady(newlyCreatedProject, created);
+        onNotify(
+          isZh
+            ? `✓ 已为你建好《${newlyCreatedProject.title}》并铺开 12 步制片手册`
+            : `✓ Created "${newlyCreatedProject.title}" and mapped your 12-step production playbook`,
+        );
+      } else {
+        onBlueprintChange(created);
+        onNotify(
+          isZh
+            ? '✓ 已为你拆解 4 大阶段与 12 步制片流程，请从第 1 步开始对齐'
+            : '✓ 4-stage & 12-step production blueprint ready — align Step 1 below',
+        );
+      }
     } catch (err) {
       onNotify(
         isZh
@@ -377,7 +436,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       selectedGenre,
       selectedFilmStock,
       selectedShotCount,
-      aspectRatio,
+      effectiveAspect,
       isZh,
     );
     if (navigator.clipboard?.writeText) {
@@ -396,7 +455,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       premise: premiseInput || draftBp?.rawPremise || '',
       genre: selectedGenre,
       filmStockPrompt: selectedFilmStock,
-      aspectRatio,
+      aspectRatio: effectiveAspect,
       shotCount: selectedShotCount,
       targetDurationSec: activePace.targetDurationSec,
       isZh,
@@ -419,8 +478,28 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     if (!geminiPasteText.trim()) return;
     setGeminiImporting(true);
     try {
-      const imported = await importGeminiBlueprintApi(projectId, {
-        episodeId,
+      let targetProjectId = projectId;
+      let targetEpisodeId = episodeId;
+      let newlyCreatedProject: ProjectMeta | null = null;
+
+      if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
+        const hintText =
+          premiseInput.trim() || extractTitleHintFromGeminiPaste(geminiPasteText.trim());
+        const inferredTitle =
+          launchpadTitle.trim() ||
+          inferProjectTitleFromPremise(hintText, selectedGenre, isZh);
+        newlyCreatedProject = await onCreateProjectFromLaunchpad({
+          title: inferredTitle,
+          synopsis: hintText.slice(0, 140),
+          aspectRatio: launchpadAspect,
+          stylePrompt: selectedFilmStock.trim(),
+        });
+        targetProjectId = newlyCreatedProject.id;
+        targetEpisodeId = newlyCreatedProject.defaultEpisodeId;
+      }
+
+      const imported = await importGeminiBlueprintApi(targetProjectId, {
+        episodeId: targetEpisodeId,
         rawText: geminiPasteText.trim(),
         markdown: geminiPasteText.trim(),
         rawMarkdownOrJson: geminiPasteText.trim(),
@@ -436,12 +515,22 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setComposerExpanded(false);
       setGeminiModalOpen(false);
       setGeminiPasteText('');
-      onBlueprintChange(imported);
-      onNotify(
-        isZh
-          ? '✓ 已成功解析 Gemini 定制方案并生成可交互制片流程'
-          : '✓ Imported Gemini blueprint into interactive Story Studio',
-      );
+      if (newlyCreatedProject && onLaunchpadReady) {
+        setLaunchpadTitle('');
+        await onLaunchpadReady(newlyCreatedProject, imported);
+        onNotify(
+          isZh
+            ? `✓ 已为你建好《${newlyCreatedProject.title}》并导入 Gemini 定制方案`
+            : `✓ Created "${newlyCreatedProject.title}" and imported Gemini blueprint`,
+        );
+      } else {
+        onBlueprintChange(imported);
+        onNotify(
+          isZh
+            ? '✓ 已成功解析 Gemini 定制方案并生成可交互制片流程'
+            : '✓ Imported Gemini blueprint into interactive Story Studio',
+        );
+      }
     } catch (err) {
       onNotify(
         isZh
@@ -805,15 +894,25 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   // ==========================================================================
 
   return (
-    <div className="sc-story-wrap">
+    <div className={`sc-story-wrap${isLaunchpad ? ' sc-story-wrap--launchpad' : ''}`}>
       {/* ====================================================================
-          Section A · 灵感与剧情输入舱 (Story Input Composer)
+          Section A · 灵感与剧情输入舱 / 零工程剧情启动台 (Apple Story Launchpad)
           ==================================================================== */}
       <section
-        className="sc-story-composer-shell"
-        aria-label={isZh ? '剧情灵感与制片规格输入舱' : 'Story Input Composer'}
+        className={`sc-story-composer-shell${
+          isLaunchpad ? ' sc-story-composer-shell--launchpad' : ''
+        }`}
+        aria-label={
+          isLaunchpad
+            ? isZh
+              ? 'StageCut 剧情启动台'
+              : 'StageCut Story Launchpad'
+            : isZh
+              ? '剧情灵感与制片规格输入舱'
+              : 'Story Input Composer'
+        }
       >
-        {!composerExpanded && draftBp ? (
+        {!isLaunchpad && !composerExpanded && draftBp ? (
           <div className="sc-story-pill-summary">
             <div className="sc-story-pill-summary__left">
               <span className="sc-badge sc-badge--tier1">
@@ -854,22 +953,34 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
         <div
           className={`sc-story-collapse${
-            !composerExpanded && draftBp ? ' sc-story-collapse--closed' : ''
+            !isLaunchpad && !composerExpanded && draftBp ? ' sc-story-collapse--closed' : ''
           }`}
         >
           <div className="sc-story-collapse__inner">
-            <div className="sc-story-composer">
+            <div className={`sc-story-composer${isLaunchpad ? ' sc-story-composer--launchpad' : ''}`}>
               <div className="sc-story-composer__top">
                 <div>
-                  <h1 className="sc-story-composer__headline">
-                    {isZh
-                      ? '想拍一段什么故事？直接说剧情，剩下的流程交给我。'
-                      : 'Tell your story idea—StageCut maps out every step with you.'}
+                  <h1
+                    className={`sc-story-composer__headline${
+                      isLaunchpad ? ' sc-story-composer__headline--launchpad' : ''
+                    }`}
+                  >
+                    {isLaunchpad
+                      ? isZh
+                        ? '今天想拍一段什么故事？'
+                        : 'What story do you want to tell today?'
+                      : isZh
+                        ? '想拍一段什么故事？直接说剧情，剩下的流程交给我。'
+                        : 'Tell your story idea—StageCut maps out every step with you.'}
                   </h1>
                   <p className="sc-story-composer__sub">
-                    {isZh
-                      ? '输入一句话冲突或小说段落，自动拆解「故事钩子 ➔ 演员定妆与场地 ➔ 180° 防跳轴分镜 ➔ 逐拍成片」完整工业管线。'
-                      : 'Enter a one-line premise or chapter excerpt to generate a step-by-step SOP driving Cast, 3D Stage, Storyboard, and Final Cut.'}
+                    {isLaunchpad
+                      ? isZh
+                        ? '直接输入一句话脑洞、粘贴小说片段，或从 Gemini 网页版导入方案——系统将自动为你建好工程并铺开 12 步制片手册。'
+                        : 'Enter a one-line idea, paste a novel excerpt, or import a plan from Gemini Web—StageCut automatically creates your project and opens a 12-step production playbook.'
+                      : isZh
+                        ? '输入一句话冲突或小说段落，自动拆解「故事钩子 ➔ 演员定妆与场地 ➔ 180° 防跳轴分镜 ➔ 逐拍成片」完整工业管线。'
+                        : 'Enter a one-line premise or chapter excerpt to generate a step-by-step SOP driving Cast, 3D Stage, Storyboard, and Final Cut.'}
                   </p>
                 </div>
 
@@ -886,7 +997,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     </span>
                   )}
 
-                  {draftBp && draftBp.logline.trim() ? (
+                  {!isLaunchpad && draftBp && draftBp.logline.trim() ? (
                     <button
                       type="button"
                       className="sc-btn sc-btn--ghost sc-btn--sm"
@@ -901,13 +1012,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
               <textarea
                 className="sc-story-textarea"
-                rows={3}
+                rows={isLaunchpad ? 4 : 3}
                 value={premiseInput}
                 onChange={(e) => setPremiseInput(e.target.value)}
                 placeholder={
                   isZh
-                    ? '例如：豪门真假千金在雨夜咖啡馆摊牌，假千金打翻咖啡露出手腕旧疤……（也可直接粘贴一整段小说剧情）'
-                    : 'e.g., True and fake heiresses confront each other in a rainy neon cafe; spilled coffee reveals an old wrist scar...'
+                    ? '例如：豪门真假千金在深夜街角咖啡馆摊牌，假千金失手打翻热咖啡露出手腕旧疤……（也可直接粘贴一整段小说剧情）'
+                    : 'e.g., True and fake heiresses confront each other in a late-night corner cafe; spilled hot coffee exposes an old wrist scar...'
                 }
               />
 
@@ -930,8 +1041,54 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 ))}
               </div>
 
-              {/* Genre, Target Pace & Film Stock Selectors */}
+              {/* Optional Project Title + Aspect Ratio (Zero-State Launchpad) + Genre, Pace & Film Stock */}
               <div className="sc-story-selectors-grid">
+                {isLaunchpad ? (
+                  <>
+                    <div className="sc-story-selector-group">
+                      <span className="sc-story-selector-label">
+                        {isZh ? '剧集名称（选填）' : 'Project Title (Optional)'}
+                      </span>
+                      <input
+                        className="sc-input"
+                        value={launchpadTitle}
+                        onChange={(e) => setLaunchpadTitle(e.target.value)}
+                        placeholder={
+                          isZh
+                            ? '剧集名称（留空将根据剧情自动命名）'
+                            : 'Project title (leave blank to auto-name from story)'
+                        }
+                      />
+                    </div>
+
+                    <div className="sc-story-selector-group">
+                      <span className="sc-story-selector-label">
+                        {isZh ? '画面比例' : 'Aspect Ratio'}
+                      </span>
+                      <div
+                        className="sc-story-pills-wrap"
+                        role="radiogroup"
+                        aria-label={isZh ? '画面比例' : 'Aspect Ratio'}
+                      >
+                        {LAUNCHPAD_ASPECT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.ratio}
+                            type="button"
+                            role="radio"
+                            aria-checked={launchpadAspect === opt.ratio}
+                            className={`sc-story-option-pill sc-tabular${
+                              launchpadAspect === opt.ratio ? ' sc-story-option-pill--active' : ''
+                            }`}
+                            onClick={() => setLaunchpadAspect(opt.ratio)}
+                          >
+                            {isZh ? opt.labelZh : opt.labelEn}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : null}
+
                 <div className="sc-story-selector-group">
                   <span className="sc-story-selector-label">
                     {isZh ? '题材氛围' : 'Genre & Atmosphere'}
@@ -1031,12 +1188,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   >
                     <span>
                       {generating
-                        ? isZh
-                          ? '⏳ 正在拆解制片流程…'
-                          : '⏳ Mapping Production Flow…'
-                        : isZh
-                          ? '✨ 生成超详细制片流程'
-                          : '✨ Generate Detailed Production Flow'}
+                        ? isLaunchpad
+                          ? isZh
+                            ? '⏳ 正在建剧并拆解制片流程…'
+                            : '⏳ Creating Project & Mapping Playbook…'
+                          : isZh
+                            ? '⏳ 正在拆解制片流程…'
+                            : '⏳ Mapping Production Flow…'
+                        : isLaunchpad
+                          ? isZh
+                            ? '✨ 一键建剧并生成超详细制片流程'
+                            : '✨ Create Project & Generate 12-Step Playbook'
+                          : isZh
+                            ? '✨ 生成超详细制片流程'
+                            : '✨ Generate Detailed Production Flow'}
                     </span>
                   </button>
 
@@ -1053,23 +1218,25 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className={`sc-btn sc-btn--ghost sc-btn--sm${
-                    flashKey === 'antigravity_copy' ? ' sc-btn--success' : ''
-                  }`}
-                  onClick={() => void handleCopyAntigravityPrompt()}
-                >
-                  <span>
-                    {flashKey === 'antigravity_copy'
-                      ? isZh
-                        ? '✓ 已复制共创口令'
-                        : '✓ Co-Director Prompt Copied'
-                      : isZh
-                        ? '复制口令由 Antigravity 深度共创'
-                        : 'Copy Prompt for Antigravity Co-Creation'}
-                  </span>
-                </button>
+                {!isLaunchpad ? (
+                  <button
+                    type="button"
+                    className={`sc-btn sc-btn--ghost sc-btn--sm${
+                      flashKey === 'antigravity_copy' ? ' sc-btn--success' : ''
+                    }`}
+                    onClick={() => void handleCopyAntigravityPrompt()}
+                  >
+                    <span>
+                      {flashKey === 'antigravity_copy'
+                        ? isZh
+                          ? '✓ 已复制共创口令'
+                          : '✓ Co-Director Prompt Copied'
+                        : isZh
+                          ? '复制口令由 Antigravity 深度共创'
+                          : 'Copy Prompt for Antigravity Co-Creation'}
+                    </span>
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>
@@ -3054,7 +3221,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               onChange={(e) => setPremiseInput(e.target.value)}
               placeholder={
                 isZh
-                  ? '例如：豪门真假千金在雨夜咖啡馆摊牌，打翻咖啡露出手腕旧疤'
+                  ? '例如：豪门真假千金在深夜街角咖啡馆摊牌，打翻热咖啡露出手腕旧疤'
                   : 'Enter your story concept...'
               }
             />

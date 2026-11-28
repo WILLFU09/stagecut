@@ -32,7 +32,7 @@ Inspect every target shot (and its immediate predecessor `shot[i - 1]` + success
 
 ### 4. `lighting` — Compass Background & Color Temperature Lock
 - Cross-check camera viewing direction (`target - position`) against `location.compassNotes` and `ROOM_PRESETS[location.roomPreset]`:
-  - Example: In `neon_cafe_booth`, the neon rain window is on the **West (`-X`)** wall; a camera looking East (`+X`) should see booth/interior lighting with neon **front/side** light, not the West window behind the subject.
+  - Example: In `neon_cafe_booth`, the street-facing glass window is on the **West (`-X`)** wall; a camera looking East (`+X`) should see booth/interior lighting with window **front/side** light, not the West window behind the subject.
 - Flag sudden unmotivated `timeOfDay` or color-temperature shifts within the same scene.
 
 ### 5. `framing` — Lens, Aspect Ratio & Duration Sanity

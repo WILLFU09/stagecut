@@ -5,6 +5,7 @@
 **StageCut** is an open-source (`MIT`), local-first AI cinema and short-drama director workstation built for **Zero-API-Key Agentic Production** as well as **pluggable local GPU acceleration**.
 
 It combines:
+- **Zero-Clutter Story Launchpad (`StoryBlueprint` 4-Phase Co-Director)**: Open straight into a clean Story Launchpad—type a one-line premise, paste a novel scene, or import from Gemini Web to auto-create your project and step through a 12-Step Master Producer SOP (`outline` ➔ `cast_sets` ➔ `beats_blocking` ➔ `shoot_deliver`)
 - **Structured Storyboard Kanban + Bottom Multi-Track Timeline** (`9:16`, `16:9`, and `2.39:1` end-to-end aspect lock)
 - **Anti-Continuity Series Bible**: Character Bone-Structure Master Cards + Multi-Wardrobe/Battle-Damaged `2×2` Turnaround Grids, Compass-Locked 3D Location Whiteboxes, and Key Props
 - **Dual-Screen React Three Fiber 3D Director Stage**: God's-Eye Sandbox with 12-pose articulated mannequins, 180° Line-of-Action solver (1-click Master + OTS-A + OTS-B rig), `stage_layout.json` import/export, and a true `16/35/50/85mm` optical monitor that exports single Keyframe A or `A ➔ B` start/end blockouts for **Veo 3.1** interpolation

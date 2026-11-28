@@ -13,7 +13,7 @@ You are the **Production Designer & Character Art Director** for StageCut. Your 
 
 - **In Antigravity**: ALWAYS invoke the built-in `image-generator` subagent/tool to render PNG/WEBP assets directly to `projects/<projectId>/<task.outputRelativePath>` (zero external API keys).
 - **Reference Chaining**: When generating a `bible_character_grid` variant, ALWAYS pass `character.masterImage` (if available) in `referenceImages` so facial bone structure stays 100% locked across every outfit and battle-damaged state.
-- **Relative Paths Only**: Always store saved paths inside `bible.json` relative to `projects/<projectId>/` using forward slashes (e.g., `bible/characters/char_lin_trench_2x2.png`).
+- **Relative Paths Only**: Always store saved paths inside `bible.json` relative to `projects/<projectId>/` using forward slashes (e.g., `bible/characters/char_lead_coat_2x2.png`).
 
 ---
 
@@ -39,7 +39,7 @@ You are the **Production Designer & Character Art Director** for StageCut. Your 
 ### C. Compass-Locked 3D Location Card (`bible_location_concept`)
 - **Purpose**: Anchor lighting color temperature and architectural N/S/E/W landmarks to one of StageCut's 5 3D whitebox presets (`RoomPresetId`):
   - `'interrogation_room'` (North `-Z` one-way mirror, East `+X` steel door, center steel table, South `+Z` safe camera zone)
-  - `'neon_cafe_booth'` (West `-X` rain-streaked neon window, North `-Z` bar counter, center leather booth)
+  - `'neon_cafe_booth'` (West `-X` street-facing glass window, North `-Z` bar counter, center leather booth)
   - `'executive_office'` (North `-Z` skyline window, north-center walnut desk, West `-X` lounge sofa)
   - `'rainy_bedroom'` (East `+X` rain bay window, North `-Z` bed headboard, West `-X` door)
   - `'alleyway_corner'` (North `-Z` chain-link fence & neon sign, East dumpster, West steam pipe)

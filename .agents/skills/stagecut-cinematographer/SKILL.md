@@ -59,7 +59,7 @@ Construct `shot.veoPrompt` in crisp cinematic English (80–150 words) combining
 1. **Camera & Lens Spec**: e.g. `50mm anamorphic medium close-up (MCU), over-the-shoulder from left foreground...`
 2. **Camera Movement**:
    - For `single`: subtle motivated motion (`locked tripod with gentle breathing`, `slow 15cm dolly push-in`).
-   - For `start_end`: explicit continuous trajectory bridging Frame A (`cameraRigA`) to Frame B (`cameraRigB`), e.g. `continuous smooth push-in from medium two-shot (Frame A) into tight 85mm close-up on Lin Mo's eyes (Frame B)`.
+   - For `start_end`: explicit continuous trajectory bridging Frame A (`cameraRigA`) to Frame B (`cameraRigB`), e.g. `continuous smooth push-in from medium two-shot (Frame A) into tight 85mm close-up on the lead's eyes (Frame B)`.
 3. **Subject & Wardrobe Lock**: Full `boneStructurePrompt` + active `wardrobePrompt` + physical gesture (`actionSummary`).
 4. **Compass Set & Lighting**: Mention background landmarks matching the camera's compass viewing vector (e.g., when shooting from South `+Z` toward North `-Z` in `interrogation_room`, the **North one-way mirror** is in the background—never the South wall!) + `lightingMood`.
 5. **Clean Frame Guardrails**: Append `no on-screen subtitles, no watermarks, natural motion blur, 24fps film cadence` (and populate `shot.negativePrompt` with `subtitles, text overlay, extra limbs, face morphing, sudden jump cut, 180-degree axis flip`).

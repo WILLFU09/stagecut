@@ -1077,7 +1077,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   autoFocus
                   value={editingChar.name}
                   onChange={(e) => setEditingChar({ ...editingChar, name: e.target.value })}
-                  placeholder={isZh ? '例如：林默' : 'e.g., Lin Mo'}
+                  placeholder={isZh ? '例如：沈知意' : 'e.g., Shen Zhiyi'}
                 />
               </label>
               <label className="sc-field">
@@ -1086,7 +1086,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   className="sc-input"
                   value={editingChar.role ?? ''}
                   onChange={(e) => setEditingChar({ ...editingChar, role: e.target.value })}
-                  placeholder={isZh ? '例如：重案组审讯官' : 'e.g., Lead Detective'}
+                  placeholder={isZh ? '例如：归来继承人 / 首席调查官' : 'e.g., Lead Investigator'}
                 />
               </label>
             </div>
@@ -1283,7 +1283,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   autoFocus
                   value={editingLoc.name}
                   onChange={(e) => setEditingLoc({ ...editingLoc, name: e.target.value })}
-                  placeholder={isZh ? '例如：第零号地下审讯室' : 'e.g., Basement Interrogation Room'}
+                  placeholder={isZh ? '例如：街角咖啡馆卡座 / 顶层会议室' : 'e.g., Corner Cafe Booth'}
                 />
               </label>
 
@@ -1371,7 +1371,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 autoFocus
                 value={editingProp.name}
                 onChange={(e) => setEditingProp({ ...editingProp, name: e.target.value })}
-                placeholder={isZh ? '例如：“零号记忆”棱镜存储芯' : 'e.g., Prism Memory Core #0'}
+                placeholder={isZh ? '例如：停在 23:47 的黄铜怀表' : 'e.g., Brass Pocket Watch at 23:47'}
               />
             </label>
 

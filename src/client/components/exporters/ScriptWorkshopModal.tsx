@@ -32,9 +32,9 @@ export interface ScriptWorkshopModalProps {
 
 const SAMPLE_IDEAS_ZH: ReadonlyArray<{ label: string; genre: string; text: string }> = [
   {
-    label: '赛博失忆证人',
-    genre: '赛博悬疑反转 / Cyberpunk Noir',
-    text: '重案组审讯官发现对面的零号黑客证人，脑中竟然备份着自己昨晚亲手销毁的案发现场记忆。',
+    label: '午夜电梯怀表',
+    genre: '高能悬疑反转 / Mystery Twist',
+    text: '失忆调查员在停摆的午夜电梯里捡起停在 23:47 的染血怀表，轿厢镜面映出自己正是按下急停的人。',
   },
   {
     label: '顶楼董事会摊牌',
@@ -43,12 +43,11 @@ const SAMPLE_IDEAS_ZH: ReadonlyArray<{ label: string; genre: string; text: strin
   },
 ];
 
-const SAMPLE_NOVEL_ZH = `雨夜的街角咖啡馆空无一人，霓虹灯牌在落地窗上投下斑驳的紫红色水影。
-林默推门走入卡座，将那枚泛着微光的六棱存储芯按在木桌上。
-坐在对面的苏晚没有抬头，指尖轻轻摩挲着滚烫的咖啡杯沿。
-林默沉声道：“整座城都在找这枚零号芯片，你故意留线索让我先找到你，到底想换什么？”
-苏晚缓缓抬眼，琥珀色瞳孔里映出窗外闪烁的警灯，嘴角勾起一丝冷笑：“不是我想换什么，林警官——是你昨晚删掉的那三分钟监控里，藏着第二个人的影子。”
-话音未落，咖啡馆的暖黄台灯骤然熄灭，门外暗巷传来急促的脚步声。`;
+const SAMPLE_NOVEL_ZH = `深夜的街角咖啡馆空无一人，暖黄台灯在木纹桌面上投下清晰的明暗边界。
+沈知意推门走入卡座，将那份泛黄的火灾鉴定档案袋轻轻推到桌面中央。
+坐在对面的沈明珠没有抬头，指尖却下意识攥紧了遮住右手腕的丝绸长袖口。
+沈知意沉声道：“顶着我的名字在沈家住了二十年，今晚这杯咖啡喝完，该物归原主了。”
+沈明珠猛地抬头欲要反驳，手肘却失手撞翻滚烫的热美式——深褐咖啡浸湿白袖，她本能缩手擦拭的刹那，腕间那道月牙形旧疤赫然暴露在灯光下。`;
 
 export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
   open,

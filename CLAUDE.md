@@ -12,7 +12,7 @@ On Windows PowerShell, `.ps1` shims are blocked by default — **always invoke `
 npm.cmd run dev          # Start single-port Express + WS + Vite dev studio on http://127.0.0.1:3210
 npm.cmd run typecheck    # Mandatory strict TypeScript gate (tsc --noEmit)
 npm.cmd run build        # Build production frontend bundle to dist/client
-npm.cmd run test:smoke   # Run end-to-end hardware, demo, pipeline & 3-exporter smoke test
+npm.cmd run test:smoke   # Run self-contained ephemeral 8-check full-stack smoke test
 ```
 
 ---

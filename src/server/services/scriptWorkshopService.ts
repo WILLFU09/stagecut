@@ -146,7 +146,7 @@ function extractNovelCharactersAndLocations(rawText: string): {
 } {
   const charCounts = new Map<string, number>();
 
-  // Pattern 1: Dialogue script prefix e.g. `林默：“...”` or `苏晚: ...`
+  // Pattern 1: Dialogue script prefix e.g. `沈知意：“...”` or `顾沉舟: ...`
   const colonRegex = /(?:^|\n)\s*([\u4e00-\u9fa5]{2,4}|[A-Z][a-zA-Z]{2,14})\s*[：:]\s*[“"「']?/g;
   for (const m of rawText.matchAll(colonRegex)) {
     const candidate = (m[1] ?? '').trim();
@@ -155,7 +155,7 @@ function extractNovelCharactersAndLocations(rawText: string): {
     }
   }
 
-  // Pattern 2: Narrative speech verbs e.g. `林默冷笑一声：“...”` / `苏晚低声道`
+  // Pattern 2: Narrative speech verbs e.g. `沈知意冷笑一声：“...”` / `顾沉舟低声道`
   const speechVerbRegex =
     /([\u4e00-\u9fa5]{2,3})(?:冷笑|低声|沉声|轻声|缓缓|猛地|抬头|转身|皱眉|咬牙|微微笑|淡淡)?(?:说道|问道|喝道|答道|开口|低语|冷冷道|道|说)[：:，“"「]/g;
   for (const m of rawText.matchAll(speechVerbRegex)) {
@@ -173,7 +173,7 @@ function extractNovelCharactersAndLocations(rawText: string): {
   const locationMap = new Map<RoomPresetId, string>();
   const locMatchers: Array<{ regex: RegExp; preset: RoomPresetId; label: string }> = [
     { regex: /(审讯室|问询室|重案组|拘留室)/, preset: 'interrogation_room', label: '地下审讯室' },
-    { regex: /(咖啡馆|咖啡厅|卡座|酒吧|茶馆)/, preset: 'neon_cafe_booth', label: '霓虹雨夜咖啡馆' },
+    { regex: /(咖啡馆|咖啡厅|卡座|酒吧|茶馆)/, preset: 'neon_cafe_booth', label: '街角咖啡馆' },
     { regex: /(总裁办|办公室|会议室|顶层大厦|书房)/, preset: 'executive_office', label: '高空摩天楼办公室' },
     { regex: /(卧室|公寓|房间|床边|客厅)/, preset: 'rainy_bedroom', label: '雨夜公寓卧房' },
     { regex: /(后巷|暗巷|巷口|街头|胡同|弄堂)/, preset: 'alleyway_corner', label: '潮湿霓虹后巷' },

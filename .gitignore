@@ -2,7 +2,8 @@ node_modules/
 dist/
 .uv-cache/
 tools/python/.venv/
-projects/*/episodes/*/exports/*.mp4
+/projects/*
+!/projects/.gitkeep
 *.log
 .DS_Store
 Thumbs.db

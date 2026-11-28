@@ -23,35 +23,142 @@ export interface InspirationPreset {
 export const STORY_INSPIRATIONS: readonly InspirationPreset[] = [
   {
     id: 'heiress_cafe',
-    chipZh: '💡 豪门真假千金在雨夜咖啡馆摊牌，打翻咖啡露出手腕旧疤',
-    chipEn: '💡 True & fake heiresses confront in a rainy cafe, spilled coffee reveals an old wrist scar',
-    premiseZh: '豪门真假千金在雨夜咖啡馆摊牌，假千金打翻咖啡露出手腕旧疤',
+    chipZh: '💡 豪门真假千金在街角咖啡馆摊牌，打翻热咖啡露出手腕旧疤',
+    chipEn: '💡 True & fake heiresses confront in a corner cafe; spilled coffee reveals a wrist scar',
+    premiseZh: '豪门真假千金在深夜街角咖啡馆摊牌，假千金失手打翻热咖啡露出手腕旧疤',
     premiseEn:
-      'True and fake heiresses confront each other in a rain-drenched neon cafe; spilled hot coffee exposes an old wrist scar that flips their identities.',
+      'True and fake heiresses confront each other in a late-night corner cafe; spilled hot coffee exposes an old wrist scar that flips their identities.',
     genreId: '悬疑反转',
     filmStockId: 'kodak_500t',
   },
   {
     id: 'amnesia_watch',
-    chipZh: '💡 失忆调查员在午夜电梯发现停在23:47的染血怀表',
-    chipEn: '💡 Amnesiac investigator finds a blood-stained pocket watch stopped at 23:47 in a midnight lift',
-    premiseZh: '失忆调查员在午夜电梯发现停在23:47的染血怀表，镜面映出自己正是按下紧急停止的人',
+    chipZh: '💡 失忆调查员在午夜电梯捡起停在 23:47 的染血怀表',
+    chipEn: '💡 Amnesiac investigator finds a blood-stained pocket watch stopped at 23:47 in a lift',
+    premiseZh: '失忆调查员在停摆的午夜电梯里捡起停在 23:47 的染血怀表，轿厢镜面映出自己正是按下急停的人',
     premiseEn:
       'An amnesiac investigator finds a blood-stained brass pocket watch stopped at 23:47 inside a stalled midnight elevator.',
     genreId: '悬疑反转',
     filmStockId: 'arri_cold',
   },
   {
-    id: 'cyber_prism',
-    chipZh: '💡 赛博黑客在审讯室用一枚棱镜芯片反将警探一军',
-    chipEn: '💡 Cyber hacker turns the tables on a detective in interrogation using a prism chip',
-    premiseZh: '赛博黑客在审讯室用一枚棱镜芯片反将警探一军，单向玻璃瞬间倒映出幕后买家的监控画面',
+    id: 'boardroom_heir',
+    chipZh: '💡 失踪三年的继承人推开顶楼董事会大门，亮出夺权录音笔',
+    chipEn: '💡 Missing heir enters the rooftop boardroom and slides a live voice recorder onto the desk',
+    premiseZh: '被宣告失踪三年的集团继承人推开摩天楼总裁办大门，将一支亮着红灯的录音笔推到副总签字笔前',
     premiseEn:
-      'In a cold interrogation room, a cornered cyber hacker slides a glowing prism chip across the steel table to turn the tables on the lead detective.',
-    genreId: '科幻暗黑',
-    filmStockId: 'wkw_neon',
+      'Presumed missing for three years, the rightful heir walks into the skyscraper boardroom and slides a live voice recorder right beside the VP’s fountain pen.',
+    genreId: '都市爽剧',
+    filmStockId: 'vertical_drama',
   },
 ] as const;
+
+export const LAUNCHPAD_ASPECT_OPTIONS: ReadonlyArray<{
+  ratio: AspectRatio;
+  labelZh: string;
+  labelEn: string;
+}> = [
+  { ratio: '9:16', labelZh: '9:16 竖屏短剧', labelEn: '9:16 Vertical Drama' },
+  { ratio: '16:9', labelZh: '16:9 横屏短片', labelEn: '16:9 Widescreen HD' },
+  { ratio: '2.39:1', labelZh: '2.39:1 电影宽银幕', labelEn: '2.39:1 Cinema Scope' },
+] as const;
+
+export function extractTitleHintFromGeminiPaste(rawText: string): string {
+  const loglineMatch = rawText.match(/"logline"\s*:\s*"([^"]{4,120})"/);
+  if (loglineMatch?.[1]) {
+    return loglineMatch[1].trim();
+  }
+  const lines = rawText
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[#*>-]+\s*/, '').trim())
+    .filter((line) => line.length >= 6 && !/^Step\s*\d+/i.test(line) && !line.startsWith('|'));
+  return lines[0] ?? '';
+}
+
+/**
+ * Auto-infers a crisp 6–14 character drama title (or clean English short title)
+ * from the user's raw story premise when the optional title input is left blank.
+ */
+export function inferProjectTitleFromPremise(
+  rawText: string,
+  genre: string,
+  isZh: boolean,
+): string {
+  const cleaned = rawText
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*>`"“”‘’]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) {
+    return isZh ? `${genre.trim().slice(0, 4) || '原创'}短剧企划` : 'Untitled Story Project';
+  }
+
+  const bracketMatch = cleaned.match(/《([^》]{2,16})》/);
+  if (bracketMatch?.[1]) {
+    const inside = bracketMatch[1].trim();
+    if (inside.length >= 4) {
+      return inside.slice(0, 14);
+    }
+  }
+
+  const hasCjk = /[\u4e00-\u9fa5]/.test(cleaned);
+  if (!hasCjk) {
+    const firstClauseEn =
+      cleaned
+        .split(/[,.;:!?\n—-]+/)[0]
+        ?.replace(/^(?:a|an|the|in|inside|when|after)\s+/i, '')
+        .trim() ?? cleaned;
+    const words = firstClauseEn.split(/\s+/).filter(Boolean).slice(0, 5);
+    const titled = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    return (titled || 'Cinema Story Project').slice(0, 36);
+  }
+
+  const clauses = cleaned
+    .split(/[，,。！!？?；;\n—]+/)
+    .map((c) =>
+      c
+        .replace(
+          /^(?:我想拍一段|我想拍一个|我想拍|想拍一段|想拍一个|想拍|故事讲述|剧情是|故事是|关于|例如|比如)[：:\s]*/,
+          '',
+        )
+        .trim(),
+    )
+    .filter(Boolean);
+
+  let candidate = (clauses[0] ?? cleaned)
+    .replace(/被宣告(?:坠海|失踪)?[0-9一二三四五六七八九十]+年的/g, '')
+    .replace(/在(?:深夜|雨夜|停摆的|空无一人的|昏暗的)/g, '于')
+    .replace(/(?:突然|猛地|失手|意外|竟然|居然)/g, '');
+
+  if (candidate.length > 14) {
+    const pairMatch = candidate.match(
+      /^([\u4e00-\u9fa5]{2,6}?)(?:在|于|推开|闯入|回到)([\u4e00-\u9fa5]{2,6}?)(?:里|中|内|大门)?(?:发现|捡起|亮出|撞见|摊牌|收到|揭开)/,
+    );
+    if (pairMatch?.[1] && pairMatch[2]) {
+      candidate = `${pairMatch[1]}·${pairMatch[2]}`;
+    }
+  }
+
+  if (candidate.length > 14) {
+    candidate = Array.from(candidate).slice(0, 13).join('');
+    candidate = candidate.replace(/[的在了与和将把向于着过里中一幅一枚一支一份一个]$/u, '');
+  }
+
+  if (candidate.length < 6 && clauses[1]) {
+    const combined = `${candidate}·${clauses[1]}`;
+    candidate = Array.from(combined).slice(0, 13).join('');
+    candidate = candidate.replace(/[的在了与和将把向于着过里中·]$/u, '');
+  }
+
+  if (candidate.length < 6) {
+    const suffix = genre.trim().slice(0, 4) || '短剧企划';
+    candidate = `${candidate}·${suffix}`.slice(0, 14);
+  }
+
+  return candidate;
+}
 
 export interface GenreOption {
   id: string;
@@ -169,7 +276,7 @@ export const FILM_STOCK_PRESETS: readonly FilmStockPreset[] = [
 
 export const ROOM_SHORT_LABELS: Record<RoomPresetId, { zh: string; en: string }> = {
   interrogation_room: { zh: '审讯室', en: 'Interrogation Room' },
-  neon_cafe_booth: { zh: '霓虹咖啡馆', en: 'Neon Cafe' },
+  neon_cafe_booth: { zh: '街角咖啡馆', en: 'Corner Cafe' },
   executive_office: { zh: '总裁办公室', en: 'Executive Office' },
   rainy_bedroom: { zh: '雨夜卧室', en: 'Rainy Bedroom' },
   alleyway_corner: { zh: '暗巷街角', en: 'Wet Alleyway' },
@@ -492,8 +599,8 @@ export function buildAntigravityCoDirectorPrompt(
   const cleanPremise =
     premise.trim() ||
     (isZh
-      ? '豪门真假千金在雨夜咖啡馆摊牌，假千金打翻咖啡露出手腕旧疤'
-      : 'Two rivals confront each other in a rainy neon cafe');
+      ? '豪门真假千金在深夜街角咖啡馆摊牌，假千金打翻热咖啡露出手腕旧疤'
+      : 'Two rivals confront each other in a late-night corner cafe');
   if (isZh) {
     return [
       `请作为 StageCut 首席导演编剧，围绕以下剧情灵感为项目 \`${projectId}\`（分集 \`${episodeId}\`）深度共创完整的四阶段制片蓝图：`,
@@ -528,8 +635,8 @@ export function buildGeminiWebMasterPrompt(opts: {
   const premise =
     opts.premise.trim() ||
     (opts.isZh
-      ? '豪门真假千金在雨夜咖啡馆摊牌，假千金打翻咖啡露出手腕旧疤'
-      : 'Rivals confront each other in a rain-lit neon cafe');
+      ? '豪门真假千金在深夜街角咖啡馆摊牌，假千金打翻热咖啡露出手腕旧疤'
+      : 'Rivals confront each other in a late-night corner cafe');
 
   if (opts.isZh) {
     return [

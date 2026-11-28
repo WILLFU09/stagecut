@@ -38,7 +38,6 @@ import {
   type StoryPropDraft,
   type StorySopSpecRow,
 } from '../../shared/types';
-import { DEMO_PROJECT_ID } from './demoGenerator';
 import * as projectStore from './projectStore';
 
 export const DEFAULT_OLLAMA_URL = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
@@ -590,7 +589,7 @@ function detectGenreAndTone(rawPremise: string, explicitGenre?: string, explicit
   if (/千金|豪门|婚约|前妻|总裁|契约|继承|替身|revenge|heiress/.test(text)) {
     return {
       genre: explicitGenre?.trim() || '豪门悬疑反转短剧',
-      tone: explicitTone?.trim() || '王家卫式雨夜霓虹冷暖反差 · 压抑克制下的骤然失控',
+      tone: explicitTone?.trim() || '暖金台灯与冷青街景反差 · 压抑克制下的骤然失控',
     };
   }
   if (/审讯|警局|刑警|黑客|凶手|证物|卧底|记忆|detective|noir|cyber/.test(text)) {
@@ -621,9 +620,9 @@ function detectRoomPresetFromPlot(rawPremise: string, genre = ''): {
   if (/咖啡馆|咖啡厅|咖啡|卡座|茶馆|甜品|酒馆|酒吧|cafe|coffee|diner|booth/.test(text)) {
     return {
       preset: 'neon_cafe_booth',
-      customName: /雨夜|暴雨|rain/.test(text) ? '雨夜街角霓虹咖啡馆卡座' : '复古霓虹皮质咖啡卡座',
+      customName: /雨夜|暴雨|rain/.test(text) ? '深夜街角咖啡馆卡座' : '街角复古皮质咖啡卡座',
       dramaticFunction:
-        '半封闭双人对坐桌面构成天然谈判对峙擂台；西侧雨水滑落的霓虹玻璃窗提供情绪侧逆光，狭小桌面放大打翻杯盏与手部细节。',
+        '半封闭双人对坐桌面构成天然谈判对峙擂台；西侧落地玻璃窗提供情绪侧逆光，狭小桌面放大打翻杯盏与手部细节。',
     };
   }
   if (/审讯|问询|警局|重案|拘留|单向镜|铁门|interrogation|police|detective/.test(text)) {
@@ -653,15 +652,15 @@ function detectRoomPresetFromPlot(rawPremise: string, genre = ''): {
   if (/后巷|小巷|暗巷|街头|巷口|天台|码头|追逐|alley|street|rooftop|chase/.test(text)) {
     return {
       preset: 'alleyway_corner',
-      customName: '雨夜潮湿霓虹暗巷拐角',
+      customName: '潮湿暗巷拐角',
       dramaticFunction:
-        '逼仄高墙与地面雨水镜面反光压缩逃生退路，强化悬念追击与身份揭晓张力。',
+        '逼仄高墙与地面积水镜面反光压缩逃生退路，强化悬念追击与身份揭晓张力。',
     };
   }
   if (/雨夜|rain/.test(text)) {
     return {
       preset: 'neon_cafe_booth',
-      customName: '雨夜霓虹临窗卡座',
+      customName: '深夜街角临窗卡座',
       dramaticFunction: '雨水玻璃幕墙与室内暖灯形成内外隔绝的对峙场域。',
     };
   }
@@ -1308,7 +1307,7 @@ function buildLocalDramaturgyBlueprint(params: {
 }
 
 // ============================================================================
-// Seed Synthesis for Existing Projects (incl. `neon-rain-interrogation`)
+// Seed Synthesis for Existing Projects
 // ============================================================================
 
 function synthesizeSeedBlueprintFromExisting(params: {
@@ -1318,21 +1317,13 @@ function synthesizeSeedBlueprintFromExisting(params: {
   storyboard: Storyboard;
 }): StoryBlueprint {
   const { project, episodeId, bible, storyboard } = params;
-  const isDemo = project.id === DEMO_PROJECT_ID;
-  const filmStockPrompt = isDemo
-    ? 'Kodak Vision3 500T 5219 胶片颗粒质感 (ARRI Alexa Mini LF 新黑色赛博高反差暗房冲印)'
-    : DEFAULT_FILM_STOCK;
+  const filmStockPrompt = project.stylePrompt?.trim() || DEFAULT_FILM_STOCK;
 
   const castDrafts: StoryCastDraft[] = bible.characters.map((c, idx) => ({
     id: c.id,
     name: c.name,
     role: c.role ?? (idx === 0 ? '第一主角' : '核心对手角色'),
-    personalityAndArc:
-      isDemo && c.id === 'char_lin'
-        ? '沉稳老练的重案组首席审讯官；善用模拟磁带与物证细节施压，从端坐试探推进至撑桌正面交锋。'
-        : isDemo && c.id === 'char_su'
-          ? '智商极高的零号记忆黑客；看穿单向镜监听布局，最终按住棱镜芯片抛出足以令全城断电的底牌。'
-          : `${c.name}在主场景冲突中承担核心叙事推进任务。`,
+    personalityAndArc: `${c.name}在主场景冲突中承担核心叙事推进任务。`,
     boneStructurePrompt: c.boneStructurePrompt,
     wardrobeVariants: c.variants.map((v) => ({
       id: v.id,
@@ -1350,10 +1341,7 @@ function synthesizeSeedBlueprintFromExisting(params: {
     roomPreset: l.roomPreset,
     lightingMood: l.lightingMood,
     compassNotes: l.compassNotes,
-    dramaticFunction:
-      isDemo && l.id === 'loc_interrogation'
-        ? '封闭混凝土审讯空间与北侧单向观察镜锁定高压心理战，南侧 180° 安全区支撑零跳轴正反打。'
-        : `${l.name}承载核心戏剧交锋与空间光影叙事。`,
+    dramaticFunction: `${l.name}承载核心戏剧交锋与空间光影叙事。`,
   }));
 
   const propDrafts: StoryPropDraft[] = bible.props.map((p) => ({
@@ -1361,12 +1349,7 @@ function synthesizeSeedBlueprintFromExisting(params: {
     name: p.name,
     category: p.category,
     anchorPrompt: p.anchorPrompt,
-    storySignificance:
-      isDemo && p.id === 'prop_chip'
-        ? '后巷积水中拾获的六棱透明存储芯，承载“零号记忆”终极悬念。'
-        : isDemo && p.id === 'prop_recorder'
-          ? '审讯桌上的模拟双盘磁带录音机，红色 REC 指示灯构成视觉计时器。'
-          : `${p.name}作为跨镜头视线与特写锚点。`,
+    storySignificance: `${p.name}作为跨镜头视线与特写锚点。`,
   }));
 
   const charById = new Map(bible.characters.map((c) => [c.id, c]));
@@ -1394,16 +1377,7 @@ function synthesizeSeedBlueprintFromExisting(params: {
       speakerName: spk ? cleanDisplayCharName(spk.name) : undefined,
       narrativeText: shot.actionSummary,
       dialogue: shot.dialogue,
-      subtextAndEmotion:
-        isDemo && idx === 0
-          ? '用精确到分钟的审讯开场白直接封堵时间不在场证明。'
-          : isDemo && idx === 1
-            ? '不答反问，点破单向镜后的模拟录音设备，夺回心理主动权。'
-            : isDemo && idx === 2
-              ? '林默前倾撑桌亮出后巷拾获的物理铁证，攻防态势骤变。'
-              : isDemo && idx === 3
-                ? '指尖按住发光晶体，抛出全城熄灭警告，悬念拉满。'
-                : shot.motionDescription,
+      subtextAndEmotion: shot.motionDescription,
       shotSize: shot.shotSize,
       focalLengthMm: shot.focalLengthMm,
       cameraPreset: shot.cameraPreset,
@@ -1411,24 +1385,19 @@ function synthesizeSeedBlueprintFromExisting(params: {
       durationSec: shot.durationSec,
       blockingSuggestion:
         shot.cameraPreset === 'master'
-          ? '35mm 南侧安全区全景主镜（Master），左林默右苏晚轴线锁死。'
+          ? '35mm 安全半区全景主镜（Master），左右人物视线轴线锁死。'
           : shot.cameraPreset === 'ots_a'
             ? '50mm 过左前景肩正打右侧角色（OTS-A），浅景深聚焦面部微表情。'
             : shot.cameraPreset === 'ots_b'
               ? '50mm 同侧过右前景肩反打左侧角色（OTS-B A➔B 前倾推轨）。'
               : '85mm 微距浅景深特写聚焦桌面核心信物与指尖动作。',
-      soundAndFoley:
-        isDemo && idx === 0
-          ? '顶置冷白灯管电流声 + 双盘磁带按下机械咔哒声。'
-          : isDemo && idx === 3
-            ? '棱镜芯片高频幽青蜂鸣 + 战术手套轻触晶体声。'
-            : '室内低频空调底噪与衣料细微摩擦声。',
+      soundAndFoley: '室内环境底噪与动作同步细微拟音。',
       linkedShotId: shot.id,
       needsSync: false,
     };
   });
 
-  const allReady = isDemo || storyboard.shots.length >= 2;
+  const allReady = storyboard.shots.length >= 2;
   const sop = buildMasterProducerSop({
     projectId: project.id,
     episodeId,
@@ -1444,11 +1413,9 @@ function synthesizeSeedBlueprintFromExisting(params: {
     schemaVersion: SCHEMA_VERSION,
     projectId: project.id,
     episodeId,
-    rawPremise: isDemo
-      ? '凌晨两点十七分，第零号地下审讯室。重案组首席审讯官林默就咖啡馆停电三分钟与后巷遗落的“零号记忆棱镜芯”，对记忆黑客苏晚展开高压正反打审讯，揭开足以令整座霓虹都市断电的真相。'
-      : project.synopsis || project.title,
-    genre: isDemo ? '赛博悬疑刑侦短片' : '电影感叙事短剧',
-    tone: isDemo ? '冷白审讯顶光 × 幽青记忆晶体微光 · 180° 高压正反打' : '电影级冷暖反差光影',
+    rawPremise: project.synopsis || project.title,
+    genre: '电影感叙事短剧',
+    tone: '电影级冷暖反差光影',
     filmStockPrompt,
     targetDurationSec: beats.reduce((acc, b) => acc + b.durationSec, 0) || 16,
     currentPhase: allReady ? 'shoot_deliver' : 'outline',
@@ -1465,24 +1432,12 @@ function synthesizeSeedBlueprintFromExisting(params: {
           beats_blocking: 'locked',
           shoot_deliver: 'locked',
         },
-    logline: isDemo
-      ? '雨夜凌晨两点十七分，重案组审讯官林默在第零号地下审讯室审问记忆黑客苏晚；一枚从咖啡馆后巷积水拾获的棱镜存储芯，牵出足以令整座城市霓虹熄灭的零号记忆风暴。'
-      : project.synopsis || `围绕《${project.title}》核心冲突展开的电影化叙事篇章。`,
-    openingHook3s: isDemo
-      ? '【0–3s 视觉钩子】冷白荧光灯管打亮金属审讯桌，双盘磁带录音机红灯亮起，林默直指昨晚咖啡馆停电三分钟的空白行踪！'
-      : beats[0]?.narrativeText || '主场景高反差光影切入，主角亮出核心矛盾。',
-    coreConflict: isDemo
-      ? '林默步步紧逼试图撬开零号证人口供，而苏晚一眼识破单向观察镜后的旧式监听磁带，双方隔桌展开心理攻防。'
-      : '双方围绕核心秘密与桌面信物展开高密度正反打交锋。',
-    midpointReversal: isDemo
-      ? '林默由端坐猛然双手撑桌前倾（A➔B 起止帧推轨），将泛着幽青微光的六棱存储芯推至桌心正中央！'
-      : beats[Math.floor(beats.length / 2)]?.narrativeText || '中段关键证物亮出，攻守态势瞬间反转。',
-    endingCliffhanger: isDemo
-      ? '苏晚戴战术半指手套的指尖轻轻按住棱镜芯片顶端：“一旦在这里读取它，整座城市的霓虹都会熄灭。”'
-      : beats[beats.length - 1]?.narrativeText || '集尾高潮推至极近景特写，留下未解悬念。',
-    directorNotes: isDemo
-      ? `全片采用「StageCut 本地母版中枢 + 3D 防跳轴预演 + Google Flow (Veo 3.1) 动态表演」工业化管线，锁定 ${project.aspectRatio} @ 24fps 与「${filmStockPrompt}」。林默锁死画面左侧（西），苏晚锁死画面右侧（东），全程驻留审讯室南侧（+Z）180° 安全摄影区。`
-      : sop.sopMarkdown.split('\n')[0] ?? '',
+    logline: project.synopsis || `围绕《${project.title}》核心冲突展开的电影化叙事篇章。`,
+    openingHook3s: beats[0]?.narrativeText || '主场景高反差光影切入，主角亮出核心矛盾。',
+    coreConflict: '双方围绕核心秘密与桌面信物展开高密度正反打交锋。',
+    midpointReversal: beats[Math.floor(beats.length / 2)]?.narrativeText || '中段关键证物亮出，攻守态势瞬间反转。',
+    endingCliffhanger: beats[beats.length - 1]?.narrativeText || '集尾高潮推至极近景特写，留下未解悬念。',
+    directorNotes: sop.sopMarkdown.split('\n')[0] ?? '',
     sopMarkdown: sop.sopMarkdown,
     masterSopSteps: sop.masterSopSteps,
     generatedBy: 'seed',

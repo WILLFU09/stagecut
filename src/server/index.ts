@@ -15,10 +15,8 @@ import {
 import { registerM4Pipeline } from './extensions/m4PipelineExtension';
 import { registerM5Exporters } from './extensions/m5ExportersExtension';
 import { registerM6Story } from './extensions/m6StoryExtension';
-import { DEMO_PROJECT_ID, ensureDemoProject } from './services/demoGenerator';
 import { getCachedHardwareProfile, probeHardware } from './services/hardwareProfiler';
 import * as projectStore from './services/projectStore';
-import { getStoryBlueprint } from './services/storyDirectorService';
 
 export interface ServerContext {
   app: Express;
@@ -50,7 +48,6 @@ const uploadMiddleware = multer({
 
 export interface CreateServerOptions {
   isProd?: boolean;
-  skipDemoInit?: boolean;
 }
 
 export async function createStageCutServer(
@@ -99,13 +96,9 @@ export async function createStageCutServer(
   app.use(cors());
   app.use(express.json({ limit: '30mb' }));
 
-  // Ensure projects root, settings & demo project are initialized
+  // Ensure projects root & settings are initialized
   await projectStore.ensureProjectsRoot();
   await projectStore.getSettings();
-  if (!options.skipDemoInit) {
-    await ensureDemoProject();
-    await getStoryBlueprint(DEMO_PROJECT_ID, 'ep01').catch(() => undefined);
-  }
 
   // Static mount `/media` -> `projects/` with CORS-clean headers for WebGL canvas & <video>
   app.use(

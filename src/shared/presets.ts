@@ -77,8 +77,8 @@ export interface RoomPresetSpec {
 export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetSpec> = {
   interrogation_room: {
     id: 'interrogation_room',
-    nameZh: '0号审讯室（冷光单向镜）',
-    nameEn: 'Interrogation Room #0 (One-Way Mirror)',
+    nameZh: '审讯室（冷光单向镜）',
+    nameEn: 'Interrogation Room (One-Way Mirror)',
     compassSummaryZh: '北墙单向观察镜（-Z），东侧重型铁门（+X），中央金属审讯长桌，南侧摄影安全区（+Z）',
     compassSummaryEn: 'North (-Z) one-way mirror, East (+X) steel door, center metal table, South (+Z) camera zone',
     lightingDefaultZh: '顶置孤立冷白荧光灯管 + 观察镜边缘幽蓝反光',
@@ -150,12 +150,12 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetSpec> = {
   },
   neon_cafe_booth: {
     id: 'neon_cafe_booth',
-    nameZh: '霓虹雨夜咖啡卡座',
-    nameEn: 'Neon Rain Cafe Booth',
-    compassSummaryZh: '西侧落地雨窗透入洋红/青色街景霓虹（-X），北侧吧台（-Z），中轴双人对坐皮质卡座',
-    compassSummaryEn: 'West (-X) rain-streaked neon window, North (-Z) counter, center leather diner booth',
-    lightingDefaultZh: '窗外赛博洋红与青色霓虹侧逆光 + 桌面暖黄小台灯',
-    lightingDefaultEn: 'Cyberpunk magenta/cyan window rim light + warm amber table lamp',
+    nameZh: '街角咖啡馆卡座',
+    nameEn: 'Corner Cafe Booth',
+    compassSummaryZh: '西侧落地玻璃窗透入冷暖街景光影（-X），北侧吧台（-Z），中轴双人对坐皮质卡座',
+    compassSummaryEn: 'West (-X) street-facing glass window, North (-Z) counter, center leather diner booth',
+    lightingDefaultZh: '窗外街景冷暖侧逆光 + 桌面暖黄小台灯',
+    lightingDefaultEn: 'Street window warm/cool rim light + warm amber table lamp',
     dimensions: [6.4, 3.2, 5.8],
     floorColor: '#1f1726',
     wallColor: '#2d1f36',
@@ -165,8 +165,8 @@ export const ROOM_PRESETS: Record<RoomPresetId, RoomPresetSpec> = {
     fixtures: [
       {
         id: 'cafe_west_window',
-        labelZh: '西侧霓虹落地雨窗',
-        labelEn: 'West Rain Window',
+        labelZh: '西侧街景落地窗',
+        labelEn: 'West Street Window',
         kind: 'window',
         position: [-3.14, 1.5, 0],
         size: [0.08, 2.0, 3.6],

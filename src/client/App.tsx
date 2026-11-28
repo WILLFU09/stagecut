@@ -18,6 +18,7 @@ import {
 } from '../shared/types';
 import {
   createProjectApi,
+  deleteProjectApi,
   enqueueTasksApi,
   fetchBible,
   fetchHardware,
@@ -127,6 +128,22 @@ const StudioShell: React.FC = () => {
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
+  const resetToZeroState = useCallback(() => {
+    setActiveProjectId('');
+    setActiveEpisodeId('ep01');
+    setActiveTab('story');
+    setStoryBlueprint(null);
+    setStoryViewingPhase('outline');
+    setBible(EMPTY_BIBLE);
+    setStoryboard(null);
+    setStageLayout(null);
+    setActiveSceneId('sc01');
+    setSelectedShotId(null);
+    setFocusedShotId(null);
+    setQueue(null);
+    setCabinShotId(null);
+  }, []);
+
   const refreshFocusStatus = useCallback(async (currentProjectId?: string) => {
     try {
       const status = await fetchIngestFocusApi();
@@ -186,12 +203,13 @@ const StudioShell: React.FC = () => {
         setSettings(cfg);
         setProjects(projList);
 
-        const preferred =
-          projList.find((p) => p.id === 'neon-rain-interrogation') ?? projList[0] ?? null;
+        const preferred = projList[0] ?? null;
         if (preferred) {
           setActiveProjectId(preferred.id);
           setActiveEpisodeId(preferred.defaultEpisodeId);
           await loadProjectBundle(preferred.id, preferred.defaultEpisodeId);
+        } else {
+          resetToZeroState();
         }
       } catch (err) {
         console.error('[StageCut] Bootstrap failed:', err);
@@ -200,7 +218,7 @@ const StudioShell: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [loadProjectBundle]);
+  }, [loadProjectBundle, resetToZeroState]);
 
   // Keep stageLayout synced when user selects a shot in another scene
   useEffect(() => {
@@ -240,7 +258,17 @@ const StudioShell: React.FC = () => {
           const { projectId, episodeId, sceneId } = activeRef.current;
 
           if (msg.type === 'project:updated') {
-            void fetchProjects().then(setProjects);
+            void fetchProjects().then((nextList) => {
+              setProjects(nextList);
+              if (nextList.length === 0) {
+                resetToZeroState();
+              } else if (projectId && !nextList.some((p) => p.id === projectId)) {
+                const nextProj = nextList[0]!;
+                setActiveProjectId(nextProj.id);
+                setActiveEpisodeId(nextProj.defaultEpisodeId);
+                void loadProjectBundle(nextProj.id, nextProj.defaultEpisodeId);
+              }
+            });
           } else if (
             msg.type === 'bible:updated' &&
             (!msg.projectId || msg.projectId === projectId)
@@ -305,7 +333,7 @@ const StudioShell: React.FC = () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [refreshFocusStatus]);
+  }, [loadProjectBundle, refreshFocusStatus, resetToZeroState]);
 
   const handleSelectProject = async (nextProjectId: string): Promise<void> => {
     const found = projects.find((p) => p.id === nextProjectId);
@@ -351,7 +379,28 @@ const StudioShell: React.FC = () => {
     setNewProjTitle('');
     setNewProjSynopsis('');
     setNewProjOpen(false);
+    setActiveTab('story');
     showToast(t('toastProjectCreated'));
+  };
+
+  const handleDeleteProject = async (targetProjectId: string): Promise<void> => {
+    const target = projects.find((p) => p.id === targetProjectId);
+    await deleteProjectApi(targetProjectId);
+    const nextList = await fetchProjects();
+    setProjects(nextList);
+    if (nextList.length === 0) {
+      resetToZeroState();
+    } else if (targetProjectId === activeProjectId) {
+      const nextProj = nextList[0]!;
+      setActiveProjectId(nextProj.id);
+      setActiveEpisodeId(nextProj.defaultEpisodeId);
+      await loadProjectBundle(nextProj.id, nextProj.defaultEpisodeId);
+    }
+    showToast(
+      isZh
+        ? `✓ 已删除剧集《${target?.title ?? targetProjectId}》`
+        : `✓ Deleted project "${target?.title ?? targetProjectId}"`,
+    );
   };
 
   const handleSaveBible = async (nextBible: SeriesBible): Promise<void> => {
@@ -499,7 +548,7 @@ const StudioShell: React.FC = () => {
 
       <main className="sc-main">
         {/* Contextual Return Breadcrumb on Secondary Tabs (UX Rule 2 & 8: never get lost) */}
-        {activeTab !== 'story' ? (
+        {activeProject && activeTab !== 'story' ? (
           <section
             className="sc-context-crumb"
             aria-label={isZh ? '剧情主线导航提示' : 'Story Context Breadcrumb'}
@@ -532,21 +581,48 @@ const StudioShell: React.FC = () => {
           </section>
         ) : null}
 
-        {/* #1 Default Centerpiece View: Story-Driven 4-Stage Workstation */}
-        {activeTab === 'story' && activeProject ? (
+        {/* #1 Default Centerpiece View: Zero-Project Apple Story Launchpad OR 4-Stage Story Studio */}
+        {activeTab === 'story' || !activeProject ? (
           <>
             <StoryStudioView
-              projectId={activeProject.id}
+              isLaunchpad={!activeProject}
+              projectId={activeProject?.id ?? ''}
               episodeId={activeEpisodeId}
-              aspectRatio={activeProject.aspectRatio}
-              fps={activeProject.fps}
-              stylePrompt={activeProject.stylePrompt}
-              blueprint={storyBlueprint}
+              aspectRatio={activeProject?.aspectRatio ?? '9:16'}
+              fps={activeProject?.fps ?? 24}
+              stylePrompt={activeProject?.stylePrompt ?? ''}
+              blueprint={activeProject ? storyBlueprint : null}
               bible={bible}
               storyboard={storyboard}
               stageLayout={stageLayout}
               queue={queue}
               focusedShotId={focusedShotId}
+              onCreateProjectFromLaunchpad={async (params) => createProjectApi(params)}
+              onLaunchpadReady={async (createdProj, createdBp) => {
+                const epId = createdProj.defaultEpisodeId;
+                const [projList, bibleData, sbData, queueData] = await Promise.all([
+                  fetchProjects(),
+                  fetchBible(createdProj.id),
+                  fetchStoryboard(createdProj.id, epId),
+                  fetchQueue(createdProj.id),
+                ]);
+                const firstShot = sbData.shots[0] ?? null;
+                const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
+                const layoutData = await fetchStageLayout(createdProj.id, epId, scId);
+
+                setProjects(projList);
+                setActiveProjectId(createdProj.id);
+                setActiveEpisodeId(epId);
+                setActiveTab('story');
+                setBible(bibleData);
+                setStoryboard(sbData);
+                setQueue(queueData);
+                setStageLayout(layoutData);
+                setActiveSceneId(scId);
+                setSelectedShotId(firstShot?.id ?? null);
+                setStoryBlueprint(createdBp);
+                setStoryViewingPhase(createdBp.currentPhase);
+              }}
               onBlueprintChange={setStoryBlueprint}
               onAdvanceCompleted={(res) => {
                 setStoryBlueprint(res.blueprint);
@@ -587,7 +663,8 @@ const StudioShell: React.FC = () => {
               onNotify={showToast}
             />
 
-            {storyViewingPhase === 'shoot_deliver' &&
+            {activeProject &&
+            storyViewingPhase === 'shoot_deliver' &&
             storyboard &&
             storyboard.shots.length > 0 ? (
               <TimelineDock
@@ -931,6 +1008,8 @@ const StudioShell: React.FC = () => {
         onClose={() => setSettingsModalOpen(false)}
         hardware={hardware}
         settings={settings}
+        activeProject={activeProject}
+        onDeleteProject={(id) => handleDeleteProject(id)}
         onSaveSettings={(saved) => setSettings(saved)}
         onRefreshHardware={handleRefreshHardware}
         onNotify={showToast}
