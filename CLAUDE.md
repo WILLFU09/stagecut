@@ -35,8 +35,9 @@ npm.cmd run test:smoke   # Run end-to-end hardware, demo, pipeline & 3-exporter 
 
 ## Specialized Film Crew Skills
 
-When asked to write scripts, build Series Bibles, block 3D cameras, craft `Veo 3.1` prompts, or audit shot continuity, read and follow the corresponding skill:
+When asked to plan a story-driven production, write scripts, build Series Bibles, block 3D cameras, craft `Veo 3.1` prompts, or audit shot continuity, read and follow the corresponding skill:
 
+- `.agents/skills/stagecut-story-director/SKILL.md` (`episodes/<epId>/story_blueprint.json` 4-phase alignment: `outline` ➔ `cast_sets` ➔ `beats_blocking` ➔ `shoot_deliver` + 12-Step Master Producer SOP)
 - `.agents/skills/stagecut-screenwriter/SKILL.md` (`script_idea2drama`, `script_novel2drama`)
 - `.agents/skills/stagecut-art-director/SKILL.md` (`bible_character_master`, `bible_character_grid`, `bible_location_concept`, `bible_prop_ref`)
 - `.agents/skills/stagecut-cinematographer/SKILL.md` (`shot_keyframe_a`, `shot_keyframe_b`, `shot_video_veo`)

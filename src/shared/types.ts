@@ -428,12 +428,117 @@ export interface ExportResult {
   warnings: string[];
 }
 
+export type StoryPhaseId = 'outline' | 'cast_sets' | 'beats_blocking' | 'shoot_deliver';
+export type StoryPhaseStatus = 'locked' | 'active' | 'approved';
+export type StoryBeatKind = 'opening_hook' | 'escalation' | 'turn' | 'climax' | 'cliffhanger';
+
+export interface StoryCastDraft {
+  id: string;
+  name: string;
+  role: string;
+  personalityAndArc: string;
+  boneStructurePrompt: string;
+  wardrobeVariants: Array<{
+    id: string;
+    name: string;
+    wardrobePrompt: string;
+  }>;
+  mannequinColor: string;
+  heightCm: number;
+  defaultVoice: string;
+}
+
+export interface StoryLocationDraft {
+  id: string;
+  name: string;
+  roomPreset: RoomPresetId;
+  lightingMood: string;
+  compassNotes: string;
+  dramaticFunction: string;
+}
+
+export interface StoryPropDraft {
+  id: string;
+  name: string;
+  category: PropCategory;
+  anchorPrompt: string;
+  storySignificance: string;
+}
+
+export interface StoryBeatItem {
+  id: string;
+  index: number;
+  beatType: StoryBeatKind;
+  sceneTitle: string;
+  locationDraftId: string;
+  characterDraftIds: string[];
+  speakerName?: string;
+  narrativeText: string;
+  dialogue: string;
+  subtextAndEmotion: string;
+  shotSize: ShotSize;
+  focalLengthMm: FocalLengthMm;
+  cameraPreset: CameraPresetType;
+  interpolationMode: InterpolationMode;
+  durationSec: number;
+  blockingSuggestion: string;
+  soundAndFoley: string;
+  linkedShotId?: string;
+  needsSync?: boolean;
+}
+
+export interface StorySopSpecRow {
+  folderOrKey: string;
+  purpose: string;
+  namingExample: string;
+}
+
+export interface MasterSopStep {
+  stepNumber: number;
+  phase: StoryPhaseId;
+  title: string;
+  whyExplanation: string;
+  actionLabel: string;
+  specRows?: StorySopSpecRow[];
+  completed?: boolean;
+}
+
+export interface StoryBlueprint {
+  schemaVersion: number;
+  projectId: string;
+  episodeId: string;
+  rawPremise: string;
+  genre: string;
+  tone: string;
+  filmStockPrompt?: string;
+  targetDurationSec: number;
+  currentPhase: StoryPhaseId;
+  phaseStatuses: Record<StoryPhaseId, StoryPhaseStatus>;
+  logline: string;
+  openingHook3s: string;
+  coreConflict: string;
+  midpointReversal: string;
+  endingCliffhanger: string;
+  directorNotes: string;
+  sopMarkdown?: string;
+  masterSopSteps?: MasterSopStep[];
+  generatedBy: 'local_dramaturgy' | 'local_ollama' | 'agent_co_director' | 'gemini_import' | 'seed';
+  ollamaAvailable?: boolean;
+  ollamaModel?: string;
+  castDrafts: StoryCastDraft[];
+  locationDrafts: StoryLocationDraft[];
+  propDrafts: StoryPropDraft[];
+  beats: StoryBeatItem[];
+  updatedAt: string;
+}
+
 export type WsEventType =
   | 'connected'
   | 'project:updated'
   | 'bible:updated'
   | 'storyboard:updated'
   | 'stage_layout:updated'
+  | 'blueprint:updated'
   | 'queue:updated'
   | 'media:ingested'
   | 'audio:processed'
@@ -1099,5 +1204,264 @@ export function normalizeSettings(
     voiceCloneEngine: rec.voiceCloneEngine === 'gpt-sovits' ? 'gpt-sovits' : 'cosyvoice',
     voiceCloneUrl: asString(rec.voiceCloneUrl, 'http://127.0.0.1:9880'),
     voiceCloneEnabled: asBoolean(rec.voiceCloneEnabled, false),
+  };
+}
+
+export function isStoryPhaseId(val: unknown): val is StoryPhaseId {
+  return (
+    val === 'outline' ||
+    val === 'cast_sets' ||
+    val === 'beats_blocking' ||
+    val === 'shoot_deliver'
+  );
+}
+
+export function isStoryPhaseStatus(val: unknown): val is StoryPhaseStatus {
+  return val === 'locked' || val === 'active' || val === 'approved';
+}
+
+export function isStoryBeatKind(val: unknown): val is StoryBeatKind {
+  return (
+    val === 'opening_hook' ||
+    val === 'escalation' ||
+    val === 'turn' ||
+    val === 'climax' ||
+    val === 'cliffhanger'
+  );
+}
+
+export function normalizeStoryBlueprint(
+  raw: unknown,
+  projectId = 'untitled-project',
+  episodeId = 'ep01',
+): StoryBlueprint {
+  const rec = isRecord(raw) ? raw : {};
+  const nowIso = new Date().toISOString();
+
+  const currentPhase: StoryPhaseId = isStoryPhaseId(rec.currentPhase)
+    ? rec.currentPhase
+    : 'outline';
+
+  const statusesRaw = isRecord(rec.phaseStatuses) ? rec.phaseStatuses : {};
+  const phaseStatuses: Record<StoryPhaseId, StoryPhaseStatus> = {
+    outline: isStoryPhaseStatus(statusesRaw.outline) ? statusesRaw.outline : 'active',
+    cast_sets: isStoryPhaseStatus(statusesRaw.cast_sets) ? statusesRaw.cast_sets : 'locked',
+    beats_blocking: isStoryPhaseStatus(statusesRaw.beats_blocking)
+      ? statusesRaw.beats_blocking
+      : 'locked',
+    shoot_deliver: isStoryPhaseStatus(statusesRaw.shoot_deliver)
+      ? statusesRaw.shoot_deliver
+      : 'locked',
+  };
+
+  const validGeneratedBy: readonly StoryBlueprint['generatedBy'][] = [
+    'local_dramaturgy',
+    'local_ollama',
+    'agent_co_director',
+    'gemini_import',
+    'seed',
+  ];
+  const generatedBy: StoryBlueprint['generatedBy'] =
+    typeof rec.generatedBy === 'string' &&
+    (validGeneratedBy as readonly string[]).includes(rec.generatedBy)
+      ? (rec.generatedBy as StoryBlueprint['generatedBy'])
+      : 'local_dramaturgy';
+
+  const sopStepsRaw = Array.isArray(rec.masterSopSteps) ? rec.masterSopSteps : undefined;
+  const masterSopSteps: MasterSopStep[] | undefined = sopStepsRaw
+    ? sopStepsRaw.map((sItem, idx) => {
+        const s = isRecord(sItem) ? sItem : {};
+        const rowsRaw = Array.isArray(s.specRows) ? s.specRows : undefined;
+        const specRows: StorySopSpecRow[] | undefined = rowsRaw
+          ? rowsRaw.map((rItem) => {
+              const r = isRecord(rItem) ? rItem : {};
+              return {
+                folderOrKey: asString(r.folderOrKey, ''),
+                purpose: asString(r.purpose, ''),
+                namingExample: asString(r.namingExample, ''),
+              };
+            })
+          : undefined;
+        const rawStepTitle = asString(s.title, '工业化标准执行步')
+          .replace(/^(?:Step\s*\d+|第\s*\d+\s*步)\s*[：:.\-—]\s*/i, '')
+          .trim();
+        return {
+          stepNumber: asNumber(s.stepNumber, idx + 1),
+          phase: isStoryPhaseId(s.phase) ? s.phase : 'outline',
+          title: rawStepTitle || '工业化标准执行步',
+          whyExplanation: asString(s.whyExplanation, ''),
+          actionLabel: asString(s.actionLabel, '一键执行本步'),
+          specRows,
+          completed: typeof s.completed === 'boolean' ? s.completed : undefined,
+        };
+      })
+    : undefined;
+
+  const castRaw = Array.isArray(rec.castDrafts) ? rec.castDrafts : [];
+  const castDrafts: StoryCastDraft[] = castRaw.map((cItem, idx) => {
+    const c = isRecord(cItem) ? cItem : {};
+    const charId = asString(c.id, `cast_${idx + 1}`);
+    const varsRaw = Array.isArray(c.wardrobeVariants) ? c.wardrobeVariants : [];
+    const wardrobeVariants =
+      varsRaw.length > 0
+        ? varsRaw.map((vItem, vIdx) => {
+            const v = isRecord(vItem) ? vItem : {};
+            return {
+              id: asString(v.id, `${charId}_var_${vIdx + 1}`),
+              name: asString(v.name, vIdx === 0 ? '日常主造型' : `剧情变体造型 ${vIdx + 1}`),
+              wardrobePrompt: asString(
+                v.wardrobePrompt,
+                'tailored cinematic contemporary wardrobe, clean silhouette',
+              ),
+            };
+          })
+        : [
+            {
+              id: `${charId}_var_1`,
+              name: '日常主造型',
+              wardrobePrompt: 'tailored cinematic contemporary wardrobe, clean silhouette',
+            },
+          ];
+
+    return {
+      id: charId,
+      name: asString(c.name, `角色 ${idx + 1}`),
+      role: asString(c.role, idx === 0 ? '核心主角' : '对手戏角色'),
+      personalityAndArc: asString(c.personalityAndArc, ''),
+      boneStructurePrompt: asString(c.boneStructurePrompt, ''),
+      wardrobeVariants,
+      mannequinColor: asString(c.mannequinColor, idx % 2 === 0 ? '#38bdf8' : '#f472b6'),
+      heightCm: asNumber(c.heightCm, idx % 2 === 0 ? 178 : 168),
+      defaultVoice: asString(
+        c.defaultVoice,
+        idx % 2 === 0 ? 'zh-CN-YunxiNeural' : 'zh-CN-XiaoxiaoNeural',
+      ),
+    };
+  });
+
+  const locRaw = Array.isArray(rec.locationDrafts) ? rec.locationDrafts : [];
+  const locationDrafts: StoryLocationDraft[] = locRaw.map((lItem, idx) => {
+    const l = isRecord(lItem) ? lItem : {};
+    return {
+      id: asString(l.id, `loc_draft_${idx + 1}`),
+      name: asString(l.name, `主场景 ${idx + 1}`),
+      roomPreset: isRoomPresetId(l.roomPreset) ? l.roomPreset : 'neon_cafe_booth',
+      lightingMood: asString(l.lightingMood, '高反差电影感冷暖对比光影'),
+      compassNotes: asString(l.compassNotes, '北侧主景背景墙，南侧 180° 安全摄影区'),
+      dramaticFunction: asString(l.dramaticFunction, ''),
+    };
+  });
+
+  const validPropCategories: readonly PropCategory[] = [
+    'weapon',
+    'token',
+    'document',
+    'device',
+    'vehicle',
+    'other',
+  ];
+  const propRaw = Array.isArray(rec.propDrafts) ? rec.propDrafts : [];
+  const propDrafts: StoryPropDraft[] = propRaw.map((pItem, idx) => {
+    const p = isRecord(pItem) ? pItem : {};
+    const category: PropCategory =
+      typeof p.category === 'string' && (validPropCategories as readonly string[]).includes(p.category)
+        ? (p.category as PropCategory)
+        : 'token';
+    return {
+      id: asString(p.id, `prop_draft_${idx + 1}`),
+      name: asString(p.name, `关键道具 ${idx + 1}`),
+      category,
+      anchorPrompt: asString(p.anchorPrompt, ''),
+      storySignificance: asString(p.storySignificance, ''),
+    };
+  });
+
+  const validShotSizes: readonly ShotSize[] = ['EWS', 'WS', 'MS', 'MCU', 'CU', 'ECU'];
+  const validCameraPresets: readonly CameraPresetType[] = [
+    'master',
+    'ots_a',
+    'ots_b',
+    'closeup_a',
+    'closeup_b',
+    'low_angle',
+    'high_angle',
+    'tracking',
+    'custom',
+  ];
+
+  const beatsRaw = Array.isArray(rec.beats) ? rec.beats : [];
+  const beats: StoryBeatItem[] = beatsRaw.map((bItem, idx) => {
+    const b = isRecord(bItem) ? bItem : {};
+    const defaultBeatKind: StoryBeatKind =
+      idx === 0
+        ? 'opening_hook'
+        : idx === beatsRaw.length - 1
+          ? 'cliffhanger'
+          : idx === Math.floor(beatsRaw.length / 2)
+            ? 'turn'
+            : 'escalation';
+
+    const shotSize: ShotSize =
+      typeof b.shotSize === 'string' && (validShotSizes as readonly string[]).includes(b.shotSize)
+        ? (b.shotSize as ShotSize)
+        : 'MCU';
+    const cameraPreset: CameraPresetType =
+      typeof b.cameraPreset === 'string' &&
+      (validCameraPresets as readonly string[]).includes(b.cameraPreset)
+        ? (b.cameraPreset as CameraPresetType)
+        : 'master';
+
+    return {
+      id: asString(b.id, `beat_${String(idx + 1).padStart(2, '0')}`),
+      index: asNumber(b.index, idx + 1),
+      beatType: isStoryBeatKind(b.beatType) ? b.beatType : defaultBeatKind,
+      sceneTitle: asString(b.sceneTitle, locationDrafts[0]?.name ?? '第一场 · 主空间交锋'),
+      locationDraftId: asString(b.locationDraftId, locationDrafts[0]?.id ?? 'loc_draft_1'),
+      characterDraftIds: Array.isArray(b.characterDraftIds)
+        ? b.characterDraftIds.filter((x): x is string => typeof x === 'string')
+        : castDrafts.slice(0, 2).map((c) => c.id),
+      speakerName: asOptionalString(b.speakerName),
+      narrativeText: asString(b.narrativeText, ''),
+      dialogue: asString(b.dialogue, ''),
+      subtextAndEmotion: asString(b.subtextAndEmotion, ''),
+      shotSize,
+      focalLengthMm: isFocalLengthMm(b.focalLengthMm) ? b.focalLengthMm : 50,
+      cameraPreset,
+      interpolationMode: b.interpolationMode === 'start_end' ? 'start_end' : 'single',
+      durationSec: Math.max(1, Math.min(30, asNumber(b.durationSec, 4))),
+      blockingSuggestion: asString(b.blockingSuggestion, ''),
+      soundAndFoley: asString(b.soundAndFoley, ''),
+      linkedShotId: asOptionalString(b.linkedShotId),
+      needsSync: typeof b.needsSync === 'boolean' ? b.needsSync : undefined,
+    };
+  });
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: asString(rec.projectId, projectId),
+    episodeId: asString(rec.episodeId, episodeId),
+    rawPremise: asString(rec.rawPremise, ''),
+    genre: asString(rec.genre, '悬疑反转短剧'),
+    tone: asString(rec.tone, '电影感高反差冷暖光影'),
+    filmStockPrompt: asOptionalString(rec.filmStockPrompt),
+    targetDurationSec: Math.max(4, Math.min(600, asNumber(rec.targetDurationSec, 24))),
+    currentPhase,
+    phaseStatuses,
+    logline: asString(rec.logline, ''),
+    openingHook3s: asString(rec.openingHook3s, ''),
+    coreConflict: asString(rec.coreConflict, ''),
+    midpointReversal: asString(rec.midpointReversal, ''),
+    endingCliffhanger: asString(rec.endingCliffhanger, ''),
+    directorNotes: asString(rec.directorNotes, ''),
+    sopMarkdown: asOptionalString(rec.sopMarkdown),
+    masterSopSteps,
+    generatedBy,
+    ollamaAvailable: typeof rec.ollamaAvailable === 'boolean' ? rec.ollamaAvailable : undefined,
+    ollamaModel: asOptionalString(rec.ollamaModel),
+    castDrafts,
+    locationDrafts,
+    propDrafts,
+    beats,
+    updatedAt: asString(rec.updatedAt, nowIso),
   };
 }

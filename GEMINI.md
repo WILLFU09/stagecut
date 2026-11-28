@@ -11,7 +11,10 @@ You are operating inside **StageCut**, an open-source (`MIT`), local-first AI ci
    - Whenever you process ANY visual generation task in `projects/<projectId>/agent_queue.json` (`bible_character_master`, `bible_character_grid`, `bible_location_concept`, `bible_prop_ref`, `shot_keyframe_a`, `shot_keyframe_b`) or when the user asks you to generate/redraw Bible cards or shot keyframes:
    - **ALWAYS invoke Antigravity's built-in `image-generator` capability** directly (passing `referenceImages` resolved under `projects/<projectId>/` whenever present) and save the resulting PNG/WEBP image to `projects/<projectId>/<task.outputRelativePath>`.
    - Tier 2 local `ComfyUI` (`http://127.0.0.1:8188`) is strictly an optional local HTTP plugin toggled by the user in `config/settings.json` (`comfyuiEnabled: true`).
-3. **Hot-Reload Sync**: StageCut's Chokidar `syncHub` watches `projects/` and pushes live WebSocket updates (`bible:updated`, `storyboard:updated`, `queue:updated`) to the web UI the instant you save JSON or image files to disk.
+3. **Hot-Reload Sync**: StageCut's Chokidar `syncHub` watches `projects/` and pushes live WebSocket updates (`blueprint:updated`, `bible:updated`, `storyboard:updated`, `stage_layout:updated`, `queue:updated`) to the web UI the instant you save JSON or image files to disk.
+4. **Story-Driven 4-Phase Co-Director Protocol (`story_blueprint.json`)**:
+   - StageCut opens directly in **`★ 剧情导引` (`Story Studio`)**, backed by `projects/<projectId>/episodes/<epId>/story_blueprint.json` (`.agents/skills/stagecut-story-director/SKILL.md`).
+   - Whenever the user pitches a story idea, film genre/stock texture (e.g. `Kodak Vision3 500T`), or pastes a Gemini SOP in chat, write ultra-detailed dramatic spine, `masterSopSteps` (`Step 1..12`), `castDrafts`, compass `locationDrafts`, `propDrafts`, and `beats` into `episodes/<epId>/story_blueprint.json` and step through Phases 1 ➔ 4 (`outline` ➔ `cast_sets` ➔ `beats_blocking` ➔ `shoot_deliver` via `POST /api/projects/:id/story-blueprint/advance`), automatically materializing `bible.json`, 180°-safe `stage_layout.json`, `script.md`, and `storyboard.json`!
 
 ---
 

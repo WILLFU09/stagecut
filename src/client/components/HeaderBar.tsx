@@ -13,7 +13,7 @@ import type { AspectRatio, HardwareProfile, ProjectMeta } from '../../shared/typ
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
 
-export type WorkspaceTab = 'storyboard' | 'bible' | 'stage3d' | 'queue';
+export type WorkspaceTab = 'story' | 'bible' | 'storyboard' | 'stage3d' | 'queue';
 
 export interface HeaderBarProps {
   projects: readonly ProjectMeta[];
@@ -145,9 +145,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Center: 1 -> 2 -> 3 -> 4 Self-Explanatory Apple Segmented Workflow Bar */}
+      {/* Center: Story-Driven Segmented Workflow Bar */}
       <nav className="sc-header__nav" aria-label={isZh ? '创作流程导航' : 'Studio Workflow'}>
         <div className="sc-segmented" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'story'}
+            className={`sc-segmented__btn sc-segmented__btn--story${
+              activeTab === 'story' ? ' sc-segmented__btn--active' : ''
+            }`}
+            onClick={() => onSelectTab('story')}
+          >
+            <span>{t('tabStory')}</span>
+          </button>
+
           <button
             type="button"
             role="tab"

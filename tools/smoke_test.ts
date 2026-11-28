@@ -16,6 +16,8 @@ import type {
   ProjectMeta,
   SeriesBible,
   StageLayout,
+  StoryBeatItem,
+  StoryBlueprint,
   Storyboard,
 } from '../src/shared/types';
 
@@ -84,6 +86,11 @@ async function main(): Promise<void> {
     path.join(demoDir, 'episodes', 'ep01', 'storyboard.json'),
   );
   const origQueueRaw = await readIfExists(path.join(demoDir, 'agent_queue.json'));
+  const origEpBlueprintRaw = await readIfExists(
+    path.join(demoDir, 'episodes', 'ep01', 'story_blueprint.json'),
+  );
+  const origRootBlueprintRaw = await readIfExists(path.join(demoDir, 'story_blueprint.json'));
+  const smokeStoryProjectId = 'smoke-story-blueprint-e2e';
 
   const tempWatchDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stagecut-smoke-watch-'));
 
@@ -119,7 +126,7 @@ async function main(): Promise<void> {
     assert.equal(hw.ffmpegAvailable, true, 'FFmpeg must be detected on host');
     assert.ok(hw.availableEncoders.length > 0, 'At least one verified H.264 encoder');
     console.log(
-      `[SmokeTest] 1/7 Hardware OK -> tier=${hw.tier}, gpu="${hw.gpuName}", vram=${hw.vramMb}MiB, encoder=${hw.preferredEncoder}, uv=${hw.uvAvailable}`,
+      `[SmokeTest] 1/8 Hardware OK -> tier=${hw.tier}, gpu="${hw.gpuName}", vram=${hw.vramMb}MiB, encoder=${hw.preferredEncoder}, uv=${hw.uvAvailable}`,
     );
 
     // 2. Demo Project & Bible / Storyboard / 3D Stage Layout Check
@@ -144,7 +151,7 @@ async function main(): Promise<void> {
     );
     assert.equal(stageLayout.actors.length, 2, 'Stage layout has 2 actors');
     assert.ok(stageLayout.cameras.length >= 3, 'Stage layout has 180-degree cameras');
-    console.log('[SmokeTest] 2/7 Demo Project, Bible, 4-Shot Storyboard & 3D Stage Layout OK');
+    console.log('[SmokeTest] 2/8 Demo Project, Bible, 4-Shot Storyboard & 3D Stage Layout OK');
 
     // 3. Aspect Ratio End-to-End Lock Switch (16:9 -> 9:16 -> 2.39:1 -> 16:9)
     const ratioCycle: readonly AspectRatio[] = ['9:16', '2.39:1', '16:9'];
@@ -160,7 +167,7 @@ async function main(): Promise<void> {
       assert.equal(spec.previewWidth % 2, 0, `${ratio} previewWidth must be even`);
       assert.equal(spec.previewHeight % 2, 0, `${ratio} previewHeight must be even`);
     }
-    console.log('[SmokeTest] 3/7 Aspect Ratio cycle (16:9 -> 9:16 -> 2.39:1 -> 16:9) OK');
+    console.log('[SmokeTest] 3/8 Aspect Ratio cycle (16:9 -> 9:16 -> 2.39:1 -> 16:9) OK');
 
     // 4. Agent Queue Dispatch Check
     const queueUpdated = await jsonFetch<AgentQueueFile>(
@@ -189,7 +196,7 @@ async function main(): Promise<void> {
       queueUpdated.tasks.some((t) => t.title === 'Smoke Test Keyframe Task'),
       'Enqueued task persisted in agent_queue.json',
     );
-    console.log('[SmokeTest] 4/7 agent_queue.json dispatch OK');
+    console.log('[SmokeTest] 4/8 agent_queue.json dispatch OK');
 
     // 5. Downloads Focus Auto-Ingest Check (temp watch folder + .crdownload ignore + real MP4 ingest)
     const jianyingMirrorDir = path.join(tempWatchDir, 'jianying_mirror');
@@ -262,7 +269,7 @@ async function main(): Promise<void> {
     assert.equal(ingestedFound, true, 'Focus Auto-Ingest automatically ingested dropped MP4 into shot_02');
 
     await jsonFetch('/api/ingest/focus', { method: 'DELETE' });
-    console.log('[SmokeTest] 5/7 Focus Auto-Ingest (.crdownload ignored + MP4 ingested & stem-split) OK');
+    console.log('[SmokeTest] 5/8 Focus Auto-Ingest (.crdownload ignored + MP4 ingested & stem-split) OK');
 
     // 6. Multi-Track Audio: Edge-TTS (or offline fallback) & Stem Split
     const ttsRes = await jsonFetch<{
@@ -289,7 +296,7 @@ async function main(): Promise<void> {
     const ambienceStat = await fs.stat(path.join(demoDir, ...stemRes.ambienceStemPath.split('/')));
     assert.ok(vocalsStat.size > 44 && ambienceStat.size > 44, 'Vocals & ambience WAV stems non-empty');
     console.log(
-      `[SmokeTest] 6/7 Audio TTS (${ttsRes.durationSec.toFixed(2)}s) & Stem Split (vocals + ambience) OK`,
+      `[SmokeTest] 6/8 Audio TTS (${ttsRes.durationSec.toFixed(2)}s) & Stem Split (vocals + ambience) OK`,
     );
 
     // 7. Three NLE & Rough-Cut Exporters (FCPXML v1.9, JianYing 5.9, FFmpeg Rough-Cut MP4)
@@ -344,7 +351,203 @@ async function main(): Promise<void> {
     assert.ok(vStream && vStream.width === 1920 && vStream.height === 1080, '1920x1080 video stream');
     assert.ok(aStream, 'Audio stream present in rough-cut MP4');
     console.log(
-      `[SmokeTest] 7/7 Exporters OK -> FCPXML v1.9 + JianYing 5.9 + Rough-Cut MP4 (encoder=${roughCutRes.encoderUsed})`,
+      `[SmokeTest] 7/8 Exporters OK -> FCPXML v1.9 + JianYing 5.9 + Rough-Cut MP4 (encoder=${roughCutRes.encoderUsed})`,
+    );
+
+    // 8. Story-Driven Workstation E2E: Premise -> 4-Phase Alignment -> Bible/3D Stage/Storyboard + Single-Beat Sync + Gemini Markdown Import
+    const ollamaStatus = await jsonFetch<{
+      available: boolean;
+      models: string[];
+      url: string;
+    }>('/api/local/ollama/status');
+    assert.equal(typeof ollamaStatus.available, 'boolean', 'Ollama status boolean');
+    assert.ok(Array.isArray(ollamaStatus.models), 'Ollama models array');
+
+    const demoBlueprint = await jsonFetch<StoryBlueprint>(
+      `/api/projects/${DEMO_PROJECT_ID}/story-blueprint?episodeId=ep01`,
+    );
+    assert.equal(demoBlueprint.beats.length, 4, 'Demo seed StoryBlueprint has 4 linked beats');
+    assert.equal(demoBlueprint.currentPhase, 'shoot_deliver');
+
+    // Ensure clean temporary story project
+    await fs
+      .rm(projectStore.getProjectDir(smokeStoryProjectId), { recursive: true, force: true })
+      .catch(() => undefined);
+
+    const createdStoryProj = await jsonFetch<ProjectMeta>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: smokeStoryProjectId,
+        title: '真假千金雨夜摊牌测试',
+        aspectRatio: '9:16',
+      }),
+    });
+    assert.equal(createdStoryProj.id, smokeStoryProjectId);
+
+    const generatedBp = await jsonFetch<StoryBlueprint>(
+      `/api/projects/${smokeStoryProjectId}/story-blueprint/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          episodeId: 'ep01',
+          rawPremise: '豪门真假千金在雨夜咖啡馆摊牌，假千金打翻咖啡露出手腕旧疤',
+          filmStockPrompt: 'Kodak Vision3 500T 胶片颗粒质感',
+          preferOllama: false,
+        }),
+      },
+    );
+    assert.equal(generatedBp.currentPhase, 'outline', 'Starts at Phase 1 outline');
+    assert.equal(generatedBp.phaseStatuses.outline, 'active');
+    assert.ok(generatedBp.castDrafts.length >= 2, 'Extracted at least 2 cast drafts');
+    assert.equal(
+      generatedBp.locationDrafts[0]?.roomPreset,
+      'neon_cafe_booth',
+      'Detected neon_cafe_booth from 雨夜咖啡馆',
+    );
+    assert.ok(generatedBp.propDrafts.length >= 1, 'Extracted plot prop drafts');
+    assert.ok(generatedBp.beats.length >= 5, 'Generated >= 5 detailed beats');
+    assert.ok(
+      (generatedBp.masterSopSteps?.length ?? 0) >= 12,
+      'Populated 12-step Master Producer SOP',
+    );
+    assert.equal(
+      /^Step\s*\d+/i.test(generatedBp.masterSopSteps?.[0]?.title ?? ''),
+      false,
+      'SOP step title must not contain duplicate Step X: prefix',
+    );
+    assert.equal(
+      generatedBp.masterSopSteps?.[0]?.specRows?.[0]?.namingExample.includes('CHAR_char_'),
+      false,
+      'SOP naming example must strip char_ prefix cleanly',
+    );
+    assert.ok(
+      generatedBp.filmStockPrompt?.includes('Kodak Vision3 500T'),
+      'Locked Kodak Vision3 500T film stock',
+    );
+
+    // Step 1 -> Step 2 (`outline` -> `cast_sets`)
+    const advOutline = await jsonFetch<{
+      blueprint: StoryBlueprint;
+      bible: SeriesBible;
+      storyboard: Storyboard;
+      stageLayout: StageLayout;
+    }>(`/api/projects/${smokeStoryProjectId}/story-blueprint/advance`, {
+      method: 'POST',
+      body: JSON.stringify({ episodeId: 'ep01', approvePhase: 'outline' }),
+    });
+    assert.equal(advOutline.blueprint.phaseStatuses.outline, 'approved');
+    assert.equal(advOutline.blueprint.currentPhase, 'cast_sets');
+
+    // Step 2 -> Step 3 (`cast_sets` -> `beats_blocking`)
+    const advCast = await jsonFetch<{
+      blueprint: StoryBlueprint;
+      bible: SeriesBible;
+      storyboard: Storyboard;
+      stageLayout: StageLayout;
+    }>(`/api/projects/${smokeStoryProjectId}/story-blueprint/advance`, {
+      method: 'POST',
+      body: JSON.stringify({ episodeId: 'ep01', approvePhase: 'cast_sets' }),
+    });
+    assert.equal(advCast.blueprint.phaseStatuses.cast_sets, 'approved');
+    assert.equal(advCast.blueprint.currentPhase, 'beats_blocking');
+    assert.ok(advCast.bible.characters.length >= 2, 'Bible materialized characters');
+    assert.ok(
+      advCast.bible.locations.some((l) => l.roomPreset === 'neon_cafe_booth'),
+      'Bible materialized neon_cafe_booth room',
+    );
+
+    // Step 3 -> Step 4 (`beats_blocking` -> `shoot_deliver`)
+    const advBeats = await jsonFetch<{
+      blueprint: StoryBlueprint;
+      bible: SeriesBible;
+      storyboard: Storyboard;
+      stageLayout: StageLayout;
+    }>(`/api/projects/${smokeStoryProjectId}/story-blueprint/advance`, {
+      method: 'POST',
+      body: JSON.stringify({ episodeId: 'ep01', approvePhase: 'beats_blocking' }),
+    });
+    assert.equal(advBeats.blueprint.phaseStatuses.beats_blocking, 'approved');
+    assert.equal(advBeats.blueprint.currentPhase, 'shoot_deliver');
+    assert.equal(
+      advBeats.storyboard.shots.length,
+      advBeats.blueprint.beats.length,
+      'Storyboard shots materialized 1-to-1 from story beats',
+    );
+    assert.ok(
+      advBeats.storyboard.shots.every(
+        (s) => s.videoCandidates.length === 0 && s.status === 'planned',
+      ),
+      'Brand-new story shots must start clean without unrelated old video candidates',
+    );
+    assert.ok(
+      advBeats.blueprint.beats.every((b) => Boolean(b.linkedShotId)),
+      'Every beat linked via linkedShotId',
+    );
+    assert.equal(advBeats.stageLayout.roomPreset, 'neon_cafe_booth');
+    assert.ok(advBeats.stageLayout.actors.length >= 2, 'StageLayout placed >= 2 actors');
+    assert.ok(advBeats.stageLayout.cameras.length >= 3, 'StageLayout solved 180-degree cameras');
+    assert.ok(
+      advBeats.storyboard.shots[0]?.veoPrompt.includes('Kodak Vision3 500T'),
+      'Locked film stock injected into Veo 3.1 prompt',
+    );
+
+    const scriptMdStat = await fs.stat(
+      path.join(projectStore.getProjectDir(smokeStoryProjectId), 'episodes', 'ep01', 'script.md'),
+    );
+    assert.ok(scriptMdStat.size > 100, 'script.md generated from StoryBlueprint');
+
+    // Test Single-Beat Live Sync (`sync-beat`)
+    const firstBeat = advBeats.blueprint.beats[0]!;
+    const syncedDialogue = '沈明珠，现在把你右手丝绸袖口挽起来，敢吗？';
+    const syncRes = await jsonFetch<{
+      blueprint: StoryBlueprint;
+      storyboard: Storyboard;
+    }>(`/api/projects/${smokeStoryProjectId}/story-blueprint/sync-beat`, {
+      method: 'POST',
+      body: JSON.stringify({
+        episodeId: 'ep01',
+        beatId: firstBeat.id,
+        beatPatch: {
+          dialogue: syncedDialogue,
+          focalLengthMm: 50,
+        } satisfies Partial<StoryBeatItem>,
+      }),
+    });
+    const linkedShotAfterSync = syncRes.storyboard.shots.find(
+      (s) => s.id === firstBeat.linkedShotId,
+    );
+    assert.ok(linkedShotAfterSync, 'Linked shot exists in storyboard');
+    assert.equal(
+      linkedShotAfterSync.dialogue,
+      syncedDialogue,
+      'sync-beat propagated dialogue edit immediately to storyboard.json',
+    );
+    assert.equal(linkedShotAfterSync.focalLengthMm, 50, 'sync-beat propagated focalLengthMm');
+
+    // Test Gemini Web Markdown SOP Importer (`import-markdown`)
+    const importedBp = await jsonFetch<StoryBlueprint>(
+      `/api/projects/${smokeStoryProjectId}/story-blueprint/import-markdown`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          episodeId: 'ep01',
+          rawMarkdownOrJson: [
+            '全片采用工业化管线，色彩锚定 Kodak Vision3 500T 胶片颗粒质感。',
+            'Step 1: 建立本地工程目录',
+            '| 文件夹名称 | 用途说明 | 文件命名规范示例 |',
+            '| `bible/characters` | 存放人物四态母版 | `CHAR_Zhiyi_2x2.png` |',
+            'Step 2: 锁定咖啡馆雨夜对峙机位',
+            '高反差霓虹侧逆光锁死 180 度安全轴线。',
+          ].join('\n'),
+        }),
+      },
+    );
+    assert.equal(importedBp.generatedBy, 'gemini_import');
+    assert.ok((importedBp.masterSopSteps?.length ?? 0) >= 2, 'Parsed Gemini Markdown SOP steps');
+
+    await jsonFetch(`/api/projects/${smokeStoryProjectId}`, { method: 'DELETE' });
+    console.log(
+      '[SmokeTest] 8/8 StoryBlueprint Generate -> 4-Phase Advance -> Bible/Stage3D/Storyboard + Beat Sync + Gemini Import OK',
     );
   } finally {
     // Shut down server & file watchers cleanly
@@ -354,10 +557,13 @@ async function main(): Promise<void> {
     ctx.wss.close();
     ctx.httpServer.closeAllConnections?.();
     await new Promise<void>((resolve) => ctx.httpServer.close(() => resolve()));
-    await sleep(300);
+    await sleep(600);
 
     // Restore clean baseline files & remove temporary smoke test artifacts
     await fs.rm(tempWatchDir, { recursive: true, force: true }).catch(() => undefined);
+    await fs
+      .rm(projectStore.getProjectDir(smokeStoryProjectId), { recursive: true, force: true })
+      .catch(() => undefined);
 
     if (origSettingsRaw === null) {
       await fs.rm(projectStore.SETTINGS_FILE, { force: true }).catch(() => undefined);
@@ -379,6 +585,22 @@ async function main(): Promise<void> {
     if (origQueueRaw !== null) {
       await fs.writeFile(path.join(demoDir, 'agent_queue.json'), origQueueRaw, 'utf8');
     }
+    if (origEpBlueprintRaw === null) {
+      await fs
+        .rm(path.join(demoDir, 'episodes', 'ep01', 'story_blueprint.json'), { force: true })
+        .catch(() => undefined);
+    } else {
+      await fs.writeFile(
+        path.join(demoDir, 'episodes', 'ep01', 'story_blueprint.json'),
+        origEpBlueprintRaw,
+        'utf8',
+      );
+    }
+    if (origRootBlueprintRaw === null) {
+      await fs.rm(path.join(demoDir, 'story_blueprint.json'), { force: true }).catch(() => undefined);
+    } else {
+      await fs.writeFile(path.join(demoDir, 'story_blueprint.json'), origRootBlueprintRaw, 'utf8');
+    }
 
     // Clean ephemeral smoke outputs inside demo episode
     const ep01Dir = path.join(demoDir, 'episodes', 'ep01');
@@ -393,7 +615,7 @@ async function main(): Promise<void> {
     await fs.mkdir(path.join(ep01Dir, 'exports'), { recursive: true }).catch(() => undefined);
   }
 
-  console.log('[SmokeTest] ALL 7 END-TO-END CHECKS PASSED CLEANLY!');
+  console.log('[SmokeTest] ALL 8 END-TO-END CHECKS PASSED CLEANLY!');
   process.exit(0);
 }
 

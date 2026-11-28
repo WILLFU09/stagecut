@@ -1,4 +1,4 @@
-import { Check, Film, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, Check, Film, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../shared/presets';
 import {
@@ -11,7 +11,9 @@ import {
   type SeriesBible,
   type ShotItem,
   type StageLayout,
+  type StoryBlueprint,
   type Storyboard,
+  type StoryPhaseId,
   type WsMessage,
 } from '../shared/types';
 import {
@@ -54,6 +56,11 @@ import {
   StoryboardView,
   type CabinTab,
 } from './components/storyboard/StoryboardView';
+import {
+  fetchStoryBlueprintApi,
+  getPhaseMeta,
+  StoryStudioView,
+} from './components/story';
 import { TimelineDock } from './components/timeline/TimelineDock';
 import { I18nProvider, useI18n } from './i18n';
 import { ThemeProvider } from './theme';
@@ -65,8 +72,6 @@ const EMPTY_BIBLE: SeriesBible = {
   props: [],
 };
 
-const QUICKSTART_DISMISS_KEY = 'stagecut_quickstart_dismissed';
-
 const StudioShell: React.FC = () => {
   const { lang, t } = useI18n();
   const isZh = lang === 'zh';
@@ -76,8 +81,10 @@ const StudioShell: React.FC = () => {
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeEpisodeId, setActiveEpisodeId] = useState<string>('ep01');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('storyboard');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('story');
 
+  const [storyBlueprint, setStoryBlueprint] = useState<StoryBlueprint | null>(null);
+  const [storyViewingPhase, setStoryViewingPhase] = useState<StoryPhaseId>('outline');
   const [bible, setBible] = useState<SeriesBible>(EMPTY_BIBLE);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
   const [stageLayout, setStageLayout] = useState<StageLayout | null>(null);
@@ -85,18 +92,6 @@ const StudioShell: React.FC = () => {
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [queue, setQueue] = useState<AgentQueueFile | null>(null);
-
-  // Quick-start 3-step onboarding strip (persisted dismiss)
-  const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        return window.localStorage.getItem(QUICKSTART_DISMISS_KEY) === '1';
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  });
 
   // Shot Refinement Cabin modal state
   const [cabinShotId, setCabinShotId] = useState<string | null>(null);
@@ -130,15 +125,6 @@ const StudioShell: React.FC = () => {
     }, 2800);
   }, []);
 
-  const handleDismissQuickStart = (): void => {
-    setQuickStartDismissed(true);
-    try {
-      window.localStorage.setItem(QUICKSTART_DISMISS_KEY, '1');
-    } catch {
-      // Ignore storage error
-    }
-  };
-
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const refreshFocusStatus = useCallback(async (currentProjectId?: string) => {
@@ -157,14 +143,19 @@ const StudioShell: React.FC = () => {
   const loadProjectBundle = useCallback(
     async (projectId: string, episodeId: string) => {
       if (!projectId) return;
-      const [bibleData, sbData, queueData] = await Promise.all([
+      const [bibleData, sbData, queueData, bpData] = await Promise.all([
         fetchBible(projectId),
         fetchStoryboard(projectId, episodeId),
         fetchQueue(projectId),
+        fetchStoryBlueprintApi(projectId, episodeId).catch(() => null),
       ]);
       setBible(bibleData);
       setStoryboard(sbData);
       setQueue(queueData);
+      if (bpData) {
+        setStoryBlueprint(bpData);
+        setStoryViewingPhase(bpData.currentPhase);
+      }
 
       const firstShot = sbData.shots[0] ?? null;
       setSelectedShotId((prev) =>
@@ -273,6 +264,18 @@ const StudioShell: React.FC = () => {
               void fetchStageLayout(projectId, episodeId, msg.sceneId ?? sceneId).then(
                 setStageLayout,
               );
+            }
+          } else if (
+            msg.type === 'blueprint:updated' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
+            if (projectId) {
+              void fetchStoryBlueprintApi(projectId, msg.episodeId ?? episodeId)
+                .then((bp) => {
+                  setStoryBlueprint(bp);
+                  setStoryViewingPhase(bp.currentPhase);
+                })
+                .catch(() => undefined);
             }
           } else if (
             msg.type === 'queue:updated' &&
@@ -396,6 +399,15 @@ const StudioShell: React.FC = () => {
     setQueue(saved);
   };
 
+  const effectiveStylePrompt = (() => {
+    const stock = storyBlueprint?.filmStockPrompt?.trim() ?? '';
+    const base = activeProject?.stylePrompt?.trim() ?? '';
+    if (stock && base && !base.toLowerCase().includes(stock.toLowerCase())) {
+      return `${stock}, ${base}`;
+    }
+    return stock || base;
+  })();
+
   const handleQueueShotTaskFromCabin = async (
     shot: ShotItem,
     taskType: BatchShotTaskType,
@@ -406,7 +418,7 @@ const StudioShell: React.FC = () => {
       taskType,
       episodeId: activeEpisodeId,
       aspectRatio: activeProject.aspectRatio,
-      stylePrompt: activeProject.stylePrompt,
+      stylePrompt: effectiveStylePrompt,
       bible,
       existingQueue: queue,
     });
@@ -423,7 +435,7 @@ const StudioShell: React.FC = () => {
       shot,
       bible,
       activeProject.aspectRatio,
-      activeProject.stylePrompt,
+      effectiveStylePrompt,
     );
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(clipText).catch(() => undefined);
@@ -486,69 +498,117 @@ const StudioShell: React.FC = () => {
       />
 
       <main className="sc-main">
-        {/* Sleek, Non-Blocking, Dismissible 3-Step Quick Start Banner */}
-        {!quickStartDismissed ? (
+        {/* Contextual Return Breadcrumb on Secondary Tabs (UX Rule 2 & 8: never get lost) */}
+        {activeTab !== 'story' ? (
           <section
-            className="sc-quickstart"
-            aria-label={isZh ? '三步上手指引' : '3-Step Quick Start Guide'}
+            className="sc-context-crumb"
+            aria-label={isZh ? '剧情主线导航提示' : 'Story Context Breadcrumb'}
           >
-            <div className="sc-quickstart__steps">
-              <button
-                type="button"
-                className={`sc-quickstart__step${
-                  activeTab === 'bible' ? ' sc-quickstart__step--active' : ''
-                }`}
-                onClick={() => setActiveTab('bible')}
-              >
-                {isZh
-                  ? '① 先在「角色与布景」定好演员长相和房间'
-                  : '① Lock cast faces & rooms in "Cast & Sets"'}
-              </button>
-
-              <span className="sc-quickstart__arrow" aria-hidden="true">
-                ➔
-              </span>
-
-              <button
-                type="button"
-                className={`sc-quickstart__step${
-                  activeTab === 'storyboard' || activeTab === 'stage3d'
-                    ? ' sc-quickstart__step--active'
-                    : ''
-                }`}
-                onClick={() => setActiveTab('storyboard')}
-              >
-                {isZh
-                  ? '② 在「分镜与时间轴」排戏（点任意镜头可进 3D 摆机位）'
-                  : '② Arrange shots in "Storyboard" (click any shot for 3D Stage)'}
-              </button>
-
-              <span className="sc-quickstart__arrow" aria-hidden="true">
-                ➔
-              </span>
-
-              <button
-                type="button"
-                className="sc-quickstart__step"
-                onClick={() => setExportModalOpen(true)}
-              >
-                {isZh
-                  ? '③ 点「复制提示词去拍片」去 Google Flow 下载视频自动入库，最后「导出成片」'
-                  : '③ Copy prompt to shoot in Google Flow (auto-catches downloads), then "Export"'}
-              </button>
-            </div>
-
             <button
               type="button"
-              className="sc-icon-btn"
-              style={{ width: 26, height: 26 }}
-              title={isZh ? '不再显示上手指引' : 'Dismiss Quick Start'}
-              aria-label={isZh ? '关闭上手指引' : 'Dismiss Quick Start'}
-              onClick={handleDismissQuickStart}
+              className="sc-context-crumb__back"
+              onClick={() => setActiveTab('story')}
             >
-              <X size={13} />
+              <ArrowLeft size={13} />
+              <span>
+                {isZh ? '返回剧情导引继续对齐' : 'Back to Story Studio'}
+              </span>
             </button>
+
+            <div className="sc-context-crumb__meta">
+              {storyBlueprint ? (
+                <>
+                  <span className="sc-badge sc-badge--tier1">
+                    {getPhaseMeta(storyBlueprint.currentPhase, isZh).shortTitle}
+                  </span>
+                  <span>
+                    {isZh
+                      ? '在此页微调的设定、机位与素材均实时同步回剧情主线'
+                      : 'Changes made here stay synced with your active Story Blueprint'}
+                  </span>
+                </>
+              ) : null}
+            </div>
           </section>
+        ) : null}
+
+        {/* #1 Default Centerpiece View: Story-Driven 4-Stage Workstation */}
+        {activeTab === 'story' && activeProject ? (
+          <>
+            <StoryStudioView
+              projectId={activeProject.id}
+              episodeId={activeEpisodeId}
+              aspectRatio={activeProject.aspectRatio}
+              fps={activeProject.fps}
+              stylePrompt={activeProject.stylePrompt}
+              blueprint={storyBlueprint}
+              bible={bible}
+              storyboard={storyboard}
+              stageLayout={stageLayout}
+              queue={queue}
+              focusedShotId={focusedShotId}
+              onBlueprintChange={setStoryBlueprint}
+              onAdvanceCompleted={(res) => {
+                setStoryBlueprint(res.blueprint);
+                setStoryViewingPhase(res.blueprint.currentPhase);
+                setBible(res.bible);
+                setStoryboard(res.storyboard);
+                setStageLayout(res.stageLayout);
+                const firstShot = res.storyboard.shots[0] ?? null;
+                if (firstShot) {
+                  setSelectedShotId(firstShot.id);
+                  setActiveSceneId(firstShot.sceneId);
+                }
+              }}
+              onSyncBeatCompleted={(res) => {
+                setStoryBlueprint(res.blueprint);
+                setStoryboard(res.storyboard);
+              }}
+              onShotUpdated={(nextShot) => {
+                setStoryboard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        shots: prev.shots.map((s) => (s.id === nextShot.id ? nextShot : s)),
+                      }
+                    : prev,
+                );
+              }}
+              onQueueUpdated={setQueue}
+              onFocusShotChange={setFocusedShotId}
+              onOpenShotCabin={(shot, initialTab) => {
+                setSelectedShotId(shot.id);
+                setCabinInitialTab(initialTab);
+                setCabinShotId(shot.id);
+              }}
+              onJumpToTab={setActiveTab}
+              onOpenExportModal={() => setExportModalOpen(true)}
+              onViewingPhaseChange={setStoryViewingPhase}
+              onNotify={showToast}
+            />
+
+            {storyViewingPhase === 'shoot_deliver' &&
+            storyboard &&
+            storyboard.shots.length > 0 ? (
+              <TimelineDock
+                projectId={activeProject.id}
+                episodeId={activeEpisodeId}
+                aspectRatio={activeProject.aspectRatio}
+                fps={activeProject.fps}
+                bible={bible}
+                storyboard={storyboard}
+                selectedShotId={selectedShotId}
+                onSelectShot={setSelectedShotId}
+                onOpenShotCabin={(shot) => {
+                  setSelectedShotId(shot.id);
+                  setCabinInitialTab('candidates');
+                  setCabinShotId(shot.id);
+                }}
+                onSaveStoryboard={handleSaveStoryboard}
+                onNotify={showToast}
+              />
+            ) : null}
+          </>
         ) : null}
 
         {/* M2 Default Flagship View: Storyboard Kanban + Bottom Multi-Track Timeline Dock */}
@@ -558,7 +618,7 @@ const StudioShell: React.FC = () => {
               projectId={activeProject.id}
               episodeId={activeEpisodeId}
               aspectRatio={activeProject.aspectRatio}
-              stylePrompt={activeProject.stylePrompt}
+              stylePrompt={effectiveStylePrompt}
               episodes={activeProject.episodes}
               bible={bible}
               storyboard={storyboard}
@@ -611,7 +671,7 @@ const StudioShell: React.FC = () => {
           <SeriesBibleView
             projectId={activeProject.id}
             aspectRatio={activeProject.aspectRatio}
-            stylePrompt={activeProject.stylePrompt}
+            stylePrompt={effectiveStylePrompt}
             bible={bible}
             onSaveBible={handleSaveBible}
             onEnqueueTask={handleEnqueueTask}
@@ -691,7 +751,7 @@ const StudioShell: React.FC = () => {
           projectId={activeProject.id}
           episodeId={activeEpisodeId}
           aspectRatio={activeProject.aspectRatio}
-          stylePrompt={activeProject.stylePrompt}
+          stylePrompt={effectiveStylePrompt}
           bible={bible}
           shot={cabinShot}
           stageLayout={stageLayout}

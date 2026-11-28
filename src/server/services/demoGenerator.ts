@@ -347,10 +347,24 @@ export async function ensureDemoProject(): Promise<ProjectMeta> {
   const projectJsonPath = path.join(projectDir, 'project.json');
 
   try {
-    const existingRaw = await fs.readFile(projectJsonPath, 'utf8');
-    return JSON.parse(existingRaw) as ProjectMeta;
+    const [existingRaw, bibleRaw, sbRaw] = await Promise.all([
+      fs.readFile(projectJsonPath, 'utf8'),
+      fs.readFile(path.join(projectDir, 'bible', 'bible.json'), 'utf8'),
+      fs.readFile(path.join(projectDir, 'episodes', 'ep01', 'storyboard.json'), 'utf8'),
+    ]);
+    const parsedMeta = JSON.parse(existingRaw) as ProjectMeta;
+    const parsedBible = JSON.parse(bibleRaw) as { characters?: unknown[] };
+    const parsedSb = JSON.parse(sbRaw) as { shots?: unknown[] };
+    if (
+      Array.isArray(parsedBible.characters) &&
+      parsedBible.characters.length > 0 &&
+      Array.isArray(parsedSb.shots) &&
+      parsedSb.shots.length > 0
+    ) {
+      return parsedMeta;
+    }
   } catch {
-    // Proceed to generate demo project on first run
+    // Proceed to generate or self-heal demo project on first run
   }
 
   const hw = await probeHardware();

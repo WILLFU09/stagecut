@@ -684,6 +684,69 @@ dialog::backdrop {
   box-shadow: var(--shadow-pill);
 }
 
+.sc-segmented__btn--story:not(.sc-segmented__btn--active) {
+  color: var(--accent);
+}
+
+.sc-segmented__btn--story.sc-segmented__btn--active {
+  background: var(--accent-strong);
+  color: #ffffff;
+  box-shadow: 0 2px 10px var(--accent-soft);
+}
+
+.sc-context-crumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+  animation: sc-pop-in var(--dur-base) var(--ease-apple-spring);
+}
+
+.sc-context-crumb__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-apple-out),
+    color var(--dur-fast) var(--ease-apple-out),
+    transform var(--dur-fast) var(--ease-apple-press);
+}
+
+.sc-context-crumb__back:hover {
+  background: var(--accent-strong);
+  color: #ffffff;
+}
+
+.sc-context-crumb__back:active {
+  transform: scale(0.97);
+}
+
+.sc-context-crumb__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
 .sc-segmented__count {
   display: inline-flex;
   align-items: center;

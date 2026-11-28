@@ -68,6 +68,9 @@ function mapChangedPathToWsEvent(
     eventType = 'storyboard:updated';
   } else if (baseName === 'stage_layout.json') {
     eventType = 'stage_layout:updated';
+  } else if (baseName === 'story_blueprint.json') {
+    eventType = 'blueprint:updated';
+    episodeId = episodeId ?? 'ep01';
   } else if (baseName === 'agent_queue.json') {
     eventType = 'queue:updated';
   } else if (
@@ -94,7 +97,10 @@ function mapChangedPathToWsEvent(
     episodeId,
     sceneId,
     relativePath: projectSubPath,
-    dedupeKey: `${eventType}:${projectId}:${episodeId ?? ''}:${sceneId ?? ''}:${projectSubPath}`,
+    dedupeKey:
+      eventType === 'blueprint:updated'
+        ? `blueprint:updated:${projectId}:${episodeId ?? 'ep01'}`
+        : `${eventType}:${projectId}:${episodeId ?? ''}:${sceneId ?? ''}:${projectSubPath}`,
   };
 }
 
