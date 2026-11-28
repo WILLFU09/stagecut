@@ -1,5 +1,5 @@
 /* ============================================================================
-   M4 Pipeline Styles: AgentQueueView & SettingsModal (Dark & Light Ready)
+   M4 Pipeline Styles: AgentQueueView & SettingsModal (Cinema Dark & Light)
    ============================================================================ */
 
 .sc-pipeline-wrap {
@@ -17,16 +17,15 @@
   gap: 14px;
   padding: 18px 20px;
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--accent-soft), var(--bg-surface) 62%);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
 }
 
 .sc-pipeline-hero__info {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 720px;
+  max-width: 72ch;
 }
 
 .sc-pipeline-hero__title {
@@ -80,13 +79,14 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  box-shadow: var(--shadow-card);
-  transition: border-color var(--dur-base) var(--ease-apple-out);
+  transition:
+    background-color var(--dur-base) var(--ease-apple-out),
+    border-color var(--dur-base) var(--ease-apple-out);
 }
 
 .sc-focus-banner--armed {
   border-color: var(--success-border);
-  background: linear-gradient(135deg, var(--success-soft), var(--bg-surface) 65%);
+  background: var(--success-soft);
 }
 
 .sc-focus-banner__top {
@@ -103,7 +103,7 @@
   height: 8px;
   border-radius: 50%;
   background: var(--success);
-  box-shadow: 0 0 8px var(--success-border);
+  flex-shrink: 0;
 }
 
 .sc-focus-controls {
@@ -135,7 +135,6 @@
   cursor: pointer;
   min-height: 146px;
   min-width: 0;
-  box-shadow: var(--shadow-card);
   transition:
     background-color var(--dur-fast) var(--ease-apple-out),
     border-color var(--dur-fast) var(--ease-apple-out),
@@ -174,7 +173,6 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
 }
 
 .sc-filter-pills {
@@ -215,7 +213,7 @@
 
 .sc-pill-btn--active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   border-color: var(--border-strong);
 }
 
@@ -234,7 +232,6 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  box-shadow: var(--shadow-card);
   transition: border-color var(--dur-fast) var(--ease-apple-out);
 }
 
@@ -285,15 +282,15 @@
 }
 
 .sc-badge--processing {
-  color: var(--accent);
+  color: var(--accent-ink);
   border-color: var(--border-strong);
   background: var(--accent-soft);
 }
 
 .sc-badge--blackwell {
-  color: var(--success);
-  border-color: var(--success-border);
-  background: var(--success-soft);
+  color: var(--optical);
+  border-color: var(--optical-border);
+  background: var(--optical-soft);
 }
 
 /* ============================================================================

@@ -193,7 +193,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             disabled={saving}
             onClick={() => void handleSave()}
           >
-            {savedFlash ? <Check size={14} /> : <Save size={14} />}
+            {savedFlash ? (
+              <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Save size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>
               {savedFlash
                 ? isZh
@@ -213,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
-            <Cpu size={16} color="var(--accent)" />
+            <Cpu size={16} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
             <span>
               {isZh ? '本机显卡与视频导出加速' : 'GPU & Video Acceleration'}
             </span>
@@ -221,7 +225,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {localHw ? (
-              <span className="sc-badge sc-badge--ready">
+              <span className="sc-badge sc-badge--optical">
                 {isZh ? '显卡加速就绪' : 'GPU Ready'}
               </span>
             ) : null}
@@ -231,7 +235,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               disabled={probingHw}
               onClick={() => void handleReprobeHardware()}
             >
-              {probedOk ? <Check size={12} /> : <RefreshCw size={12} />}
+              {probedOk ? (
+                <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {probedOk ? (isZh ? '已刷新' : 'Updated') : t('btnRefreshHw')}
               </span>
@@ -257,7 +265,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="sc-hw-metric__label">
                   {isZh ? '可用显存' : 'Video Memory'}
                 </span>
-                <span className="sc-hw-metric__val">
+                <span className="sc-hw-metric__val sc-mono">
                   {localHw.vramMb > 0
                     ? `${(localHw.vramMb / 1024).toFixed(1)} GB (${localHw.vramMb} MiB)`
                     : isZh
@@ -269,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="sc-hw-metric__label">
                   {isZh ? '默认视频硬件编码' : 'Video Encoder'}
                 </span>
-                <span className="sc-hw-metric__val">
+                <span className="sc-hw-metric__val sc-mono">
                   {localHw.ffmpegAvailable
                     ? localHw.preferredEncoder
                     : isZh
@@ -300,7 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
-            <FolderDown size={16} color="var(--accent)" />
+            <FolderDown size={16} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
             <span>
               {isZh ? '下载视频自动入库' : 'Downloads Video Auto-Ingest'}
             </span>
@@ -339,7 +347,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
-            <Sliders size={16} color="var(--accent)" />
+            <Sliders size={16} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
             <span>
               {isZh ? '剪映草稿目录与导出加速方式' : 'JianYing Folder & Export Acceleration'}
             </span>
@@ -398,7 +406,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
-            <Server size={16} color="var(--magenta)" />
+            <Server size={16} strokeWidth={1.75} color="var(--optical)" aria-hidden="true" />
             <span>
               {isZh
                 ? '高级扩展：连接本机 ComfyUI 绘图或声音克隆（选填）'
@@ -443,7 +451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
-                      className="sc-input"
+                      className="sc-input sc-mono"
                       value={draft.comfyuiUrl}
                       onChange={(e) => setDraft({ ...draft, comfyuiUrl: e.target.value })}
                       placeholder="http://127.0.0.1:8188"
@@ -454,7 +462,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       disabled={testingComfy}
                       onClick={() => void handleTestComfy()}
                     >
-                      <Activity size={14} />
+                      <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
                       <span>
                         {testingComfy
                           ? isZh
@@ -474,7 +482,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       comfyTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
                     }`}
                   >
-                    {comfyTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                    {comfyTestRes.ok ? (
+                      <CheckCircle2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <XCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>{comfyTestRes.message}</span>
                   </div>
                 ) : null}
@@ -490,7 +502,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <div className="sc-compute-card__top">
               <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Mic size={14} />
+                <Mic size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>{isZh ? '本地角色声音克隆' : 'Local Voice Cloning'}</span>
               </strong>
               <label className="sc-toggle-row">
@@ -534,7 +546,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </select>
 
                     <input
-                      className="sc-input"
+                      className="sc-input sc-mono"
                       style={{ flex: 1, minWidth: 160 }}
                       value={draft.voiceCloneUrl}
                       onChange={(e) => setDraft({ ...draft, voiceCloneUrl: e.target.value })}
@@ -547,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       disabled={testingVoice}
                       onClick={() => void handleTestVoiceClone()}
                     >
-                      <Activity size={14} />
+                      <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
                       <span>
                         {testingVoice
                           ? isZh
@@ -567,7 +579,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       voiceTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
                     }`}
                   >
-                    {voiceTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                    {voiceTestRes.ok ? (
+                      <CheckCircle2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <XCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>{voiceTestRes.message}</span>
                   </div>
                 ) : null}

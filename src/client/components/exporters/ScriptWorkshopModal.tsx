@@ -160,7 +160,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
     <ModalDialog
       open={open}
       wide
-      title={isZh ? '✨ 写剧本 / 拆小说（AI 自动排分镜）' : 'Script & Novel-to-Storyboard Workshop'}
+      title={isZh ? '写剧本 / 拆小说（AI 自动排分镜）' : 'Script & Novel-to-Storyboard Workshop'}
       onClose={onClose}
       closeLabel={isZh ? '关闭' : 'Close'}
       footer={
@@ -174,7 +174,11 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             disabled={!resolvedProjectId || submitting}
             onClick={() => void handleSubmit()}
           >
-            {submitting ? <Loader2 size={14} className="sc-spin" /> : <Wand2 size={14} />}
+            {submitting ? (
+              <Loader2 size={14} strokeWidth={1.75} className="sc-spin" aria-hidden="true" />
+            ) : (
+              <Wand2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>
               {submitting
                 ? isZh
@@ -192,7 +196,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
         </>
       }
     >
-      {/* Apple Segmented Dual-Entry Switcher */}
+      {/* Segmented Dual-Entry Switcher */}
       <div className="sc-segmented sc-segmented--full" role="tablist">
         <button
           type="button"
@@ -204,7 +208,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             setErrorMsg('');
           }}
         >
-          <Lightbulb size={15} />
+          <Lightbulb size={15} strokeWidth={1.75} aria-hidden="true" />
           <span>{isZh ? '一句话写原创短剧' : 'One-Line Idea to Drama'}</span>
         </button>
 
@@ -218,7 +222,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             setErrorMsg('');
           }}
         >
-          <BookOpen size={15} />
+          <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
           <span>{isZh ? '粘贴小说自动拆镜' : 'Adapt Novel Chapter'}</span>
         </button>
       </div>
@@ -242,7 +246,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
                   setGenre(sample.genre);
                 }}
               >
-                <Sparkles size={12} />
+                <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>{sample.label}</span>
               </button>
             ))}
@@ -282,7 +286,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
                 className="sc-btn sc-btn--sm sc-btn--pill"
                 onClick={() => setNovelText(SAMPLE_NOVEL_ZH)}
               >
-                <BookOpen size={12} />
+                <BookOpen size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>{isZh ? '填入示例小说段落' : 'Insert Sample Novel Passage'}</span>
               </button>
               <span className="sc-badge">
@@ -429,7 +433,11 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
               className={`sc-btn sc-btn--sm${copiedCmd ? ' sc-btn--success' : ''}`}
               onClick={() => void handleCopyAgentCommand()}
             >
-              {copiedCmd ? <Check size={12} /> : <Copy size={12} />}
+              {copiedCmd ? (
+                <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {copiedCmd
                   ? isZh
@@ -447,7 +455,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
                 className="sc-btn sc-btn--sm sc-btn--primary"
                 onClick={() => void handleOpenEpisode()}
               >
-                <Film size={12} />
+                <Film size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>
                   {isZh
                     ? `立即去排 ${result.episodeId} 分镜`

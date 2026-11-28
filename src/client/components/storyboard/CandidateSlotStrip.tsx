@@ -172,7 +172,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           {candidates.length >= 2 ? (
             <button type="button" className="sc-btn sc-btn--sm" onClick={toggleCompare}>
-              <Columns size={13} />
+              <Columns size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>{compareOpen ? m2t('btnExitCompare') : m2t('btnCompareToggle')}</span>
             </button>
           ) : null}
@@ -183,7 +183,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload size={13} />
+            <Upload size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('btnUploadCandidate')}</span>
           </button>
 
@@ -192,7 +192,11 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
             className={`sc-btn sc-btn--sm${queuedFeedback ? ' sc-btn--feedback-ok' : ''}`}
             onClick={handleQueueWithFeedback}
           >
-            {queuedFeedback ? <Check size={13} /> : <Sparkles size={13} />}
+            {queuedFeedback ? (
+              <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>{queuedFeedback ? m2t('btnQueuedInline') : m2t('btnQueueRedraw')}</span>
           </button>
 
@@ -260,7 +264,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                 </span>
                 {pane.selected.id === activeId ? (
                   <span className="sc-badge sc-badge--ready">
-                    <CheckCircle2 size={11} />
+                    <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden="true" />
                     <span>{m2t('badgeActiveTake')}</span>
                   </span>
                 ) : (
@@ -269,7 +273,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                     className="sc-btn sc-btn--primary sc-btn--sm"
                     onClick={() => onActivate(pane.selected.id)}
                   >
-                    <Star size={12} />
+                    <Star size={12} strokeWidth={1.75} aria-hidden="true" />
                     <span>{m2t('btnSetActiveTake')}</span>
                   </button>
                 )}
@@ -298,7 +302,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                   </span>
                   {isActive ? (
                     <span className="sc-badge sc-badge--ready">
-                      <Star size={10} />
+                      <Star size={10} strokeWidth={1.75} aria-hidden="true" />
                       <span>{m2t('badgeActiveTake')}</span>
                     </span>
                   ) : null}
@@ -323,7 +327,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                       color: 'var(--warning)',
                     }}
                   >
-                    <AlertTriangle size={12} />
+                    <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
                     <span>
                       {item.width}×{item.height} · {m2t('aspectMismatchWarn')}
                     </span>
@@ -353,7 +357,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => onActivate(item.id)}
                       >
-                        <Star size={12} />
+                        <Star size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{m2t('btnSetActiveTake')}</span>
                       </button>
                     ) : null}
@@ -362,10 +366,11 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                       <button
                         type="button"
                         className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm"
+                        aria-label={m2t('btnRemoveCandidate')}
                         title={m2t('btnRemoveCandidate')}
                         onClick={() => setConfirmRemoveId(item.id)}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                     ) : (
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

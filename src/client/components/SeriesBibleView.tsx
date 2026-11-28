@@ -115,7 +115,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       role: '',
       boneStructurePrompt:
         'distinctive East Asian facial bone structure, defined jawline, expressive eyes, realistic skin texture',
-      mannequinColor: '#0a84ff',
+      mannequinColor: '#f59e0b',
       heightCm: 176,
       defaultVoice: 'zh-CN-YunxiNeural',
       voiceCloneRefAudio: '',
@@ -445,7 +445,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             className={`sc-segmented__btn${filter === 'all' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('all')}
           >
-            <Layers size={14} />
+            <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{t('sectionAll')}</span>
           </button>
           <button
@@ -453,7 +453,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             className={`sc-segmented__btn${filter === 'characters' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('characters')}
           >
-            <User size={14} />
+            <User size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>
               {t('sectionCharacters')} ({bible.characters.length})
             </span>
@@ -463,7 +463,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             className={`sc-segmented__btn${filter === 'locations' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('locations')}
           >
-            <MapPin size={14} />
+            <MapPin size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>
               {t('sectionLocations')} ({bible.locations.length})
             </span>
@@ -473,7 +473,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             className={`sc-segmented__btn${filter === 'props' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('props')}
           >
-            <Package size={14} />
+            <Package size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>
               {t('sectionProps')} ({bible.props.length})
             </span>
@@ -493,7 +493,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateCharacter}
             >
-              <Plus size={14} />
+              <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('btnAddCharacter')}</span>
             </button>
           </div>
@@ -510,18 +510,19 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   <div className="sc-card__header">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <span
+                        aria-hidden="true"
                         style={{
                           width: 12,
                           height: 12,
                           borderRadius: '50%',
                           backgroundColor: char.mannequinColor,
-                          boxShadow: `0 0 8px ${char.mannequinColor}`,
+                          border: '1px solid var(--border-subtle)',
                           display: 'inline-block',
                         }}
                       />
                       <strong style={{ fontSize: 16 }}>{char.name}</strong>
                       {char.role ? <span className="sc-badge">{char.role}</span> : null}
-                      <span className="sc-badge">{char.heightCm} cm</span>
+                      <span className="sc-badge sc-mono">{char.heightCm} cm</span>
                       <span className="sc-badge">
                         {voiceOption
                           ? isZh
@@ -548,7 +549,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           })
                         }
                       >
-                        <Plus size={13} />
+                        <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                         <span>{t('btnAddVariant')}</span>
                       </button>
 
@@ -560,7 +561,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           setEditingChar(char);
                         }}
                       >
-                        <Edit3 size={13} />
+                        <Edit3 size={13} strokeWidth={1.75} aria-hidden="true" />
                         <span>{t('btnEdit')}</span>
                       </button>
 
@@ -591,7 +592,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                             <img src={masterUrl} alt={char.name} />
                           ) : (
                             <div className="sc-media-empty">
-                              <ImageIcon size={22} />
+                              <ImageIcon size={22} strokeWidth={1.75} aria-hidden="true" />
                               <span>{t('labelMasterPortrait')}</span>
                             </div>
                           )}
@@ -601,7 +602,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                             className={`sc-btn sc-btn--sm${isMasterUpFlash ? ' sc-btn--success' : ''}`}
                             style={{ flex: 1 }}
                           >
-                            {isMasterUpFlash ? <Check size={12} /> : <Upload size={12} />}
+                            {isMasterUpFlash ? (
+                              <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                            ) : (
+                              <Upload size={12} strokeWidth={1.75} aria-hidden="true" />
+                            )}
                             <span>
                               {isMasterUpFlash
                                 ? isZh
@@ -626,7 +631,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                             style={{ flex: 1 }}
                             onClick={() => void handleQueueCharMaster(char)}
                           >
-                            {isMasterQueuedFlash ? <Check size={12} /> : <Sparkles size={12} />}
+                            {isMasterQueuedFlash ? (
+                              <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                            ) : (
+                              <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
+                            )}
                             <span>
                               {isMasterQueuedFlash
                                 ? isZh
@@ -685,7 +694,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                       <img src={gridUrl} alt={variant.name} />
                                     ) : (
                                       <div className="sc-media-empty">
-                                        <ImageIcon size={20} />
+                                        <ImageIcon size={20} strokeWidth={1.75} aria-hidden="true" />
                                         <span>{t('labelTurnaround2x2')}</span>
                                       </div>
                                     )}
@@ -699,7 +708,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                     <label
                                       className={`sc-btn sc-btn--sm${isVarUpFlash ? ' sc-btn--success' : ''}`}
                                     >
-                                      {isVarUpFlash ? <Check size={12} /> : <Upload size={12} />}
+                                      {isVarUpFlash ? (
+                                        <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                                      ) : (
+                                        <Upload size={12} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
                                       <span>
                                         {isVarUpFlash
                                           ? isZh
@@ -727,7 +740,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                       className={`sc-btn sc-btn--sm${isVarQueuedFlash ? ' sc-btn--success' : ''}`}
                                       onClick={() => void handleQueueVariantGrid(char, variant)}
                                     >
-                                      {isVarQueuedFlash ? <Check size={12} /> : <Sparkles size={12} />}
+                                      {isVarQueuedFlash ? (
+                                        <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                                      ) : (
+                                        <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
                                       <span>
                                         {isVarQueuedFlash
                                           ? isZh
@@ -749,7 +766,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                         })
                                       }
                                     >
-                                      <Edit3 size={12} />
+                                      <Edit3 size={12} strokeWidth={1.75} aria-hidden="true" />
                                     </button>
                                     {char.variants.length > 1 ? (
                                       <ConfirmDangerButton
@@ -787,7 +804,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateLocation}
             >
-              <Plus size={14} />
+              <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('btnAddLocation')}</span>
             </button>
           </div>
@@ -817,7 +834,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           setEditingLoc(loc);
                         }}
                       >
-                        <Edit3 size={13} />
+                        <Edit3 size={13} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                       <ConfirmDangerButton
                         title={isZh ? '删除该拍摄场地' : 'Delete set'}
@@ -840,17 +857,17 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         <img src={conceptUrl} alt={loc.name} />
                       ) : (
                         <div className="sc-media-empty">
-                          <MapPin size={22} />
+                          <MapPin size={22} strokeWidth={1.75} aria-hidden="true" />
                           <span>{loc.name}</span>
                         </div>
                       )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="sc-badge sc-badge--tier1">
+                      <span className="sc-badge sc-badge--optical">
                         3D: {isZh ? presetSpec.nameZh : presetSpec.nameEn}
                       </span>
-                      <span className="sc-badge">
+                      <span className="sc-badge sc-mono">
                         {presetSpec.dimensions[0]}m × {presetSpec.dimensions[2]}m
                       </span>
                     </div>
@@ -874,7 +891,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         className={`sc-btn sc-btn--sm${isLocUpFlash ? ' sc-btn--success' : ''}`}
                         style={{ flex: 1 }}
                       >
-                        {isLocUpFlash ? <Check size={13} /> : <Upload size={13} />}
+                        {isLocUpFlash ? (
+                          <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <Upload size={13} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                         <span>
                           {isLocUpFlash ? (isZh ? '已上传' : 'Uploaded') : t('btnUploadImg')}
                         </span>
@@ -895,7 +916,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         style={{ flex: 1 }}
                         onClick={() => void handleQueueLocationConcept(loc)}
                       >
-                        {isLocQueuedFlash ? <Check size={13} /> : <Sparkles size={13} />}
+                        {isLocQueuedFlash ? (
+                          <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                         <span>
                           {isLocQueuedFlash ? (isZh ? '已入任务箱' : 'Queued') : t('btnQueueGen')}
                         </span>
@@ -921,7 +946,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateProp}
             >
-              <Plus size={14} />
+              <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('btnAddProp')}</span>
             </button>
           </div>
@@ -957,7 +982,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                             setEditingProp(prop);
                           }}
                         >
-                          <Edit3 size={13} />
+                          <Edit3 size={13} strokeWidth={1.75} aria-hidden="true" />
                         </button>
                         <ConfirmDangerButton
                           title={isZh ? '删除该关键道具' : 'Delete prop'}
@@ -978,7 +1003,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           <img src={refUrl} alt={prop.name} />
                         ) : (
                           <div className="sc-media-empty">
-                            <Package size={22} />
+                            <Package size={22} strokeWidth={1.75} aria-hidden="true" />
                             <span>{prop.name}</span>
                           </div>
                         )}
@@ -1009,7 +1034,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           className={`sc-btn sc-btn--sm${isPropUpFlash ? ' sc-btn--success' : ''}`}
                           style={{ flex: 1 }}
                         >
-                          {isPropUpFlash ? <Check size={13} /> : <Upload size={13} />}
+                          {isPropUpFlash ? (
+                            <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Upload size={13} strokeWidth={1.75} aria-hidden="true" />
+                          )}
                           <span>
                             {isPropUpFlash ? (isZh ? '已上传' : 'Uploaded') : t('btnUploadImg')}
                           </span>
@@ -1030,7 +1059,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           style={{ flex: 1 }}
                           onClick={() => void handleQueuePropImage(prop)}
                         >
-                          {isPropQueuedFlash ? <Check size={13} /> : <Sparkles size={13} />}
+                          {isPropQueuedFlash ? (
+                            <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+                          )}
                           <span>
                             {isPropQueuedFlash ? (isZh ? '已入任务箱' : 'Queued') : t('btnQueueGen')}
                           </span>

@@ -479,10 +479,11 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             type="button"
             className="sc-btn sc-btn--sm"
             disabled={slices.length === 0}
+            aria-label={m2t('btnPrevShot')}
             title={m2t('btnPrevShot')}
             onClick={() => handleJumpShot(-1)}
           >
-            <SkipBack size={13} />
+            <SkipBack size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
 
           <button
@@ -492,8 +493,12 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             title={m2t('shortcutSpaceHint')}
             onClick={togglePlayPause}
           >
-            <span className="sc-tl-play-icon" key={isPlaying ? 'pause' : 'play'}>
-              {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            <span className="sc-tl-play-icon" key={isPlaying ? 'pause' : 'play'} aria-hidden="true">
+              {isPlaying ? (
+                <Pause size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Play size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
             </span>
             <span>{isPlaying ? m2t('btnPause') : m2t('btnPlay')}</span>
           </button>
@@ -502,19 +507,22 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             type="button"
             className="sc-btn sc-btn--sm"
             disabled={slices.length === 0}
+            aria-label={m2t('btnNextShot')}
             title={m2t('btnNextShot')}
             onClick={() => handleJumpShot(1)}
           >
-            <SkipForward size={13} />
+            <SkipForward size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
 
           <button
             type="button"
             className={`sc-btn sc-btn--sm${loop ? ' sc-btn--primary' : ' sc-btn--ghost'}`}
+            aria-label={m2t('btnLoop')}
+            aria-pressed={loop}
             title={m2t('btnLoop')}
             onClick={() => setLoop((prev) => !prev)}
           >
-            <Repeat size={13} />
+            <Repeat size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
 
           <span className="sc-tl-timecode sc-tabular-nums">
@@ -538,7 +546,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                 )
               }
             >
-              <Minus size={12} />
+              <Minus size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>0.5s</span>
             </button>
             <span className="sc-badge sc-tabular-nums">
@@ -554,7 +562,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                 )
               }
             >
-              <Plus size={12} />
+              <Plus size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>0.5s</span>
             </button>
           </div>
@@ -584,6 +592,8 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
           >
             <ChevronDown
               size={14}
+              strokeWidth={1.75}
+              aria-hidden="true"
               className={`sc-tl-chevron${collapsed ? ' sc-tl-chevron--collapsed' : ''}`}
             />
             <span>{collapsed ? m2t('btnExpandTimeline') : m2t('btnCollapseTimeline')}</span>
@@ -624,7 +634,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
                   {!hasCurrentVideo && !currentStillUrl ? (
                     <div className="sc-media-empty">
-                      <Clapperboard size={20} />
+                      <Clapperboard size={20} strokeWidth={1.75} aria-hidden="true" />
                       <span>
                         {currentSlice
                           ? `#${currentSlice.shot.index} · ${
@@ -672,13 +682,15 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                       type="button"
                       className="sc-btn sc-btn--ghost sc-btn--sm"
                       style={{ padding: '2px 5px' }}
+                      aria-label={muteA1 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      aria-pressed={muteA1}
                       title={muteA1 ? m2t('unmuteTrack') : m2t('muteTrack')}
                       onClick={() => setMuteA1((m) => !m)}
                     >
                       {muteA1 ? (
-                        <VolumeX size={13} color="var(--danger)" />
+                        <VolumeX size={13} strokeWidth={1.75} color="var(--danger)" aria-hidden="true" />
                       ) : (
-                        <Volume2 size={13} />
+                        <Volume2 size={13} strokeWidth={1.75} aria-hidden="true" />
                       )}
                     </button>
                   </div>
@@ -689,13 +701,15 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                       type="button"
                       className="sc-btn sc-btn--ghost sc-btn--sm"
                       style={{ padding: '2px 5px' }}
+                      aria-label={muteA2 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      aria-pressed={muteA2}
                       title={muteA2 ? m2t('unmuteTrack') : m2t('muteTrack')}
                       onClick={() => setMuteA2((m) => !m)}
                     >
                       {muteA2 ? (
-                        <VolumeX size={13} color="var(--danger)" />
+                        <VolumeX size={13} strokeWidth={1.75} color="var(--danger)" aria-hidden="true" />
                       ) : (
-                        <Volume2 size={13} />
+                        <Volume2 size={13} strokeWidth={1.75} aria-hidden="true" />
                       )}
                     </button>
                   </div>
@@ -706,13 +720,15 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                       type="button"
                       className="sc-btn sc-btn--ghost sc-btn--sm"
                       style={{ padding: '2px 5px' }}
+                      aria-label={showSubtitles ? m2t('toggleSubtitles') : m2t('toggleSubtitles')}
+                      aria-pressed={showSubtitles}
                       title={m2t('toggleSubtitles')}
                       onClick={() => setShowSubtitles((s) => !s)}
                     >
                       {showSubtitles ? (
-                        <Eye size={13} />
+                        <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
                       ) : (
-                        <EyeOff size={13} color="var(--text-muted)" />
+                        <EyeOff size={13} strokeWidth={1.75} color="var(--text-muted)" aria-hidden="true" />
                       )}
                     </button>
                   </div>

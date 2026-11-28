@@ -533,7 +533,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
       <div className="sc-pipeline-hero">
         <div className="sc-pipeline-hero__info">
           <h2 className="sc-pipeline-hero__title">
-            <Sparkles size={18} color="var(--accent)" />
+            <Sparkles size={18} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
             <span>
               {isZh ? 'AI 任务箱与视频自动入库' : 'AI Task Inbox & Video Auto-Ingest'}
             </span>
@@ -571,7 +571,11 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
             }`}
             onClick={() => void handleCopyAgentCommand()}
           >
-            {copiedId === 'hero_dispatch' ? <Check size={14} /> : <ClipboardCopy size={14} />}
+            {copiedId === 'hero_dispatch' ? (
+              <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <ClipboardCopy size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>
               {copiedId === 'hero_dispatch'
                 ? isZh
@@ -589,7 +593,11 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
             disabled={busyAction === 'enqueue'}
             onClick={() => void handleBatchEnqueueMissingKeyframes()}
           >
-            {copiedId === 'batch_kf' ? <Check size={14} /> : <Sparkles size={14} />}
+            {copiedId === 'batch_kf' ? (
+              <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
             <span>
               {copiedId === 'batch_kf'
                 ? isZh
@@ -609,7 +617,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
               void loadAuxState();
             }}
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{isZh ? '刷新' : 'Refresh'}</span>
           </button>
         </div>
@@ -620,12 +628,19 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
         <div className={`sc-focus-banner${activeFocus ? ' sc-focus-banner--armed' : ''}`}>
           <div className="sc-focus-banner__top">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {activeFocus ? <span className="sc-focus-pulse" /> : <Crosshair size={16} />}
+              {activeFocus ? (
+                <>
+                  <span className="sc-focus-pulse" aria-hidden="true" />
+                  <Crosshair size={15} strokeWidth={1.75} aria-hidden="true" />
+                </>
+              ) : (
+                <Crosshair size={16} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <strong>
                 {activeFocus
                   ? isZh
-                    ? `🎯 正在等待下载视频自动入库：${activeFocus.shotId}`
-                    : `🎯 Auto-Ingest Armed for ${activeFocus.shotId}`
+                    ? `正在等待下载视频自动入库：${activeFocus.shotId}`
+                    : `Auto-Ingest Armed for ${activeFocus.shotId}`
                   : isZh
                     ? 'Google Flow 下载视频自动入库'
                     : 'Google Flow Video Auto-Ingest'}
@@ -668,7 +683,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
               disabled={busyAction === 'focus' || !selectedShotId}
               onClick={() => void handleArmFocus()}
             >
-              <Crosshair size={14} />
+              <Crosshair size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{isZh ? '开启自动入库' : 'Arm Auto-Ingest'}</span>
             </button>
 
@@ -679,7 +694,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                 disabled={busyAction === 'focus'}
                 onClick={() => void handleDisarmFocus()}
               >
-                <XCircle size={14} />
+                <XCircle size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>{isZh ? '停止监听' : 'Stop'}</span>
               </button>
             ) : null}
@@ -690,7 +705,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
               disabled={busyAction === 'scan'}
               onClick={() => void handleScanNow()}
             >
-              <FolderSearch size={14} />
+              <FolderSearch size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{isZh ? '检查新视频' : 'Check Now'}</span>
             </button>
           </div>
@@ -722,7 +737,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
               e.target.value = '';
             }}
           />
-          <Upload size={22} color="var(--accent)" />
+          <Upload size={22} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
           <div className="sc-dropzone__title">
             {busyAction === 'upload'
               ? isZh
@@ -788,7 +803,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
               className="sc-btn sc-btn--sm"
               onClick={() => void handleRetryFailed()}
             >
-              <RotateCcw size={13} />
+              <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>{isZh ? '重试失败项' : 'Retry Failed'}</span>
             </button>
           ) : null}
@@ -811,7 +826,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
           <div className="sc-card__body" style={{ alignItems: 'center', padding: '32px 20px' }}>
             <span style={{ color: 'var(--text-secondary)', fontSize: 13.5, textAlign: 'center' }}>
               {isZh
-                ? '当前没有匹配的任务。你可以在「① 角色与布景」或「② 分镜与时间轴」点击生成按钮添加任务，或点上方「补齐本集首帧图」。'
+                ? '当前没有匹配的任务。你可以在「角色布景」或「分镜看台」点击生成按钮添加任务，或点上方「补齐本集首帧图」。'
                 : 'No tasks match this filter. Queue tasks from "Cast & Sets" or "Storyboard", or click "Queue Episode Start Frames" above.'}
             </span>
           </div>
@@ -839,9 +854,9 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                   <div className="sc-task-card__title-group">
                     <span className="sc-badge">{formatTaskTypeLabel(task.type, isZh)}</span>
                     <strong>{task.title}</strong>
-                    <span className="sc-badge">{task.aspectRatio}</span>
+                    <span className="sc-badge sc-mono">{task.aspectRatio}</span>
                     {task.shotId ? (
-                      <span className="sc-badge">
+                      <span className="sc-badge sc-mono">
                         {isZh ? `镜头 ${task.shotId}` : `Shot ${task.shotId}`}
                       </span>
                     ) : null}
@@ -886,7 +901,11 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                         onNotify?.(isZh ? '✓ 已复制该任务的画面描述词' : '✓ Prompt copied');
                       }}
                     >
-                      {isPromptCopied ? <Check size={12} /> : <ClipboardCopy size={12} />}
+                      {isPromptCopied ? (
+                        <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <ClipboardCopy size={12} strokeWidth={1.75} aria-hidden="true" />
+                      )}
                       <span>
                         {isPromptCopied
                           ? isZh
@@ -904,7 +923,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => void handleUpdateTaskStatus(task.id, 'processing')}
                       >
-                        <Play size={12} />
+                        <Play size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '标记生成中' : 'Mark Running'}</span>
                       </button>
                     ) : null}
@@ -915,7 +934,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => void handleUpdateTaskStatus(task.id, 'completed')}
                       >
-                        <CheckCircle2 size={12} />
+                        <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '标记已完成' : 'Mark Done'}</span>
                       </button>
                     ) : null}
@@ -926,7 +945,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => void handleUpdateTaskStatus(task.id, 'pending')}
                       >
-                        <RotateCcw size={12} />
+                        <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '重新排队' : 'Retry'}</span>
                       </button>
                     ) : null}
@@ -937,7 +956,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => void handleUpdateTaskStatus(task.id, 'cancelled')}
                       >
-                        <XCircle size={12} />
+                        <XCircle size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '暂停取消' : 'Cancel'}</span>
                       </button>
                     ) : null}

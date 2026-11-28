@@ -213,16 +213,17 @@ export const ShotCard: React.FC<ShotCardProps> = ({
             checked={isSelected}
             onChange={() => onToggleSelect(shot.id)}
           />
-          <span title={shot.title ?? shot.id}>
-            #{String(shot.index).padStart(2, '0')} · {shot.title ?? shot.id}
-          </span>
+          <code className="sc-shot-card__index">#{String(shot.index).padStart(2, '0')}</code>
+          <span title={shot.title ?? shot.id}>{shot.title ?? shot.id}</span>
         </label>
 
         <div className="sc-shot-card__pills">
           <span className="sc-badge sc-badge--lens">
             {readableShotSize} · {shot.focalLengthMm}mm
           </span>
-          <span className="sc-badge sc-tabular-nums">{shot.durationSec.toFixed(1)}s</span>
+          <span className="sc-badge sc-badge--mono sc-tabular-nums">
+            {shot.durationSec.toFixed(1)}s
+          </span>
 
           <div className="sc-shot-menu-wrap" ref={menuWrapRef}>
             <button
@@ -233,7 +234,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
               title={m2t('btnMoreActions')}
               onClick={() => setMenuOpen((prev) => !prev)}
             >
-              <MoreHorizontal size={15} />
+              <MoreHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
 
             {menuOpen ? (
@@ -248,7 +249,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                     void onMoveShot(shot.id, -1);
                   }}
                 >
-                  <ArrowUp size={13} />
+                  <ArrowUp size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnMoveUp')}</span>
                 </button>
 
@@ -262,7 +263,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                     void onMoveShot(shot.id, 1);
                   }}
                 >
-                  <ArrowDown size={13} />
+                  <ArrowDown size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnMoveDown')}</span>
                 </button>
 
@@ -275,7 +276,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                     void onDuplicateShot(shot);
                   }}
                 >
-                  <Copy size={13} />
+                  <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnDuplicateShot')}</span>
                 </button>
 
@@ -288,7 +289,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                     void onAddShotAfter(shot);
                   }}
                 >
-                  <Plus size={13} />
+                  <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnInsertShotBelow')}</span>
                 </button>
 
@@ -301,7 +302,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                     className="sc-shot-popover__item sc-shot-popover__item--danger"
                     onClick={() => setConfirmingDelete(true)}
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{m2t('btnDeleteShot')}</span>
                   </button>
                 ) : (
@@ -315,7 +316,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
                         void onDeleteShot(shot.id);
                       }}
                     >
-                      <Trash2 size={12} />
+                      <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
                       <span>{m2t('btnConfirmDeleteShot')}</span>
                     </button>
                     <button
@@ -333,7 +334,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
         </div>
       </div>
 
-      {/* Aspect-Locked Preview Viewport */}
+      {/* Aspect-Locked Optical Viewfinder Viewport */}
       <div
         className={`sc-aspect-viewport${
           aspectSpec.aspectNum < 1 ? ' sc-aspect-viewport--vertical' : ''
@@ -352,14 +353,17 @@ export const ShotCard: React.FC<ShotCardProps> = ({
           <img src={imageAUrl} alt={shot.title ?? shot.id} loading="lazy" />
         ) : (
           <div className="sc-media-empty">
-            <Clapperboard size={22} />
+            <Clapperboard size={22} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('placeholderNoMedia')}</span>
           </div>
         )}
 
-        {/* Top-left & Top-right HUD Badges */}
+        {/* Top-left & Top-right Optical HUD Telemetry Badges */}
         <div className="sc-aspect-viewport__overlays">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <span className="sc-badge sc-badge--hud sc-badge--hud-lens">
+              {shot.focalLengthMm}mm · {shot.shotSize}
+            </span>
             {shot.interpolationMode === 'start_end' ? (
               <span className="sc-badge sc-badge--hud sc-badge--ab">{m2t('badgeStartEnd')}</span>
             ) : null}
@@ -377,12 +381,12 @@ export const ShotCard: React.FC<ShotCardProps> = ({
             {shot.continuityAudit ? (
               shot.continuityAudit.passed ? (
                 <span className="sc-badge sc-badge--hud sc-badge--ready">
-                  <CheckCircle2 size={11} />
+                  <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('badgeAuditPassed')}</span>
                 </span>
               ) : (
                 <span className="sc-badge sc-badge--hud sc-badge--danger">
-                  <AlertTriangle size={11} />
+                  <AlertTriangle size={11} strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     {m2t('badgeAuditIssues')} ({shot.continuityAudit.issues.length})
                   </span>
@@ -479,7 +483,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
         </div>
       </div>
 
-      {/* Clean 2-Button Apple Footer: Primary Copy & Auto-Catch + Secondary 3D Stage & Versions */}
+      {/* Clean 2-Button Footer: Primary Copy & Auto-Catch + Secondary 3D Stage & Versions */}
       <div className="sc-shot-card__footer" onClick={(e) => e.stopPropagation()}>
         <div className="sc-shot-card__footer-ctas">
           <button
@@ -490,8 +494,12 @@ export const ShotCard: React.FC<ShotCardProps> = ({
             title={showArmedState ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlow')}
             onClick={() => void handlePrimaryCopyAndCatch()}
           >
-            <span className="sc-shot-cta-icon" key={showArmedState ? 'armed' : 'idle'}>
-              {showArmedState ? <Check size={13} /> : <Copy size={13} />}
+            <span className="sc-shot-cta-icon" key={showArmedState ? 'armed' : 'idle'} aria-hidden="true">
+              {showArmedState ? (
+                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
             </span>
             <span className="sc-shot-cta-label">
               {showArmedState ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlowShort')}
@@ -503,7 +511,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
             className="sc-btn sc-btn--sm sc-shot-cta-secondary"
             onClick={() => onOpenCabin(shot)}
           >
-            <Box size={13} />
+            <Box size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('btnOpenCabin')}</span>
           </button>
         </div>

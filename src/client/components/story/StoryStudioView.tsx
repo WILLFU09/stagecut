@@ -1,12 +1,31 @@
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Box,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
+  Crosshair,
   ExternalLink,
+  FileText,
+  Film,
+  Flame,
+  Globe,
+  KeyRound,
   Layers,
+  Lightbulb,
+  MapPin,
+  Mic,
+  PenLine,
   Plus,
   RefreshCw,
+  Sparkles,
+  Users,
   Volume2,
+  Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -78,6 +97,7 @@ import {
   STORY_GENRE_OPTIONS,
   STORY_INSPIRATIONS,
   STORY_PACE_OPTIONS,
+  type BeatKindIconName,
 } from './storyHelpers';
 import './storyStudio.css';
 
@@ -177,6 +197,67 @@ function renderInlineCodeText(text: string): React.ReactNode {
   });
 }
 
+const BeatKindIcon: React.FC<{ icon: BeatKindIconName }> = ({ icon }) => {
+  switch (icon) {
+    case 'flame':
+      return <Flame size={12} strokeWidth={1.75} aria-hidden="true" />;
+    case 'zap':
+      return <Zap size={12} strokeWidth={1.75} aria-hidden="true" />;
+    case 'refresh':
+      return <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />;
+    case 'sparkles':
+      return <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />;
+    case 'crosshair':
+      return <Crosshair size={12} strokeWidth={1.75} aria-hidden="true" />;
+  }
+};
+
+const FilmGateMarkSvg: React.FC = () => (
+  <svg
+    className="sc-cinema-slate-bar__svg"
+    width="20"
+    height="14"
+    viewBox="0 0 20 14"
+    fill="none"
+    aria-hidden="true"
+  >
+    <rect x="0.75" y="0.75" width="18.5" height="12.5" rx="2" stroke="currentColor" strokeWidth="1.25" />
+    <path
+      d="M4.5 3.25H2.75V5M15.5 3.25H17.25V5M4.5 10.75H2.75V9M15.5 10.75H17.25V9"
+      stroke="var(--accent)"
+      strokeWidth="1.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="10" cy="7" r="1.4" fill="var(--accent)" />
+  </svg>
+);
+
+const FilmLutSwatch: React.FC<{ primary: string; secondary: string }> = ({
+  primary,
+  secondary,
+}) => (
+  <svg
+    className="sc-film-swatch"
+    width="12"
+    height="12"
+    viewBox="0 0 12 12"
+    aria-hidden="true"
+  >
+    <path d="M 2.46 9.54 A 5 5 0 0 1 9.54 2.46 Z" fill={primary} />
+    <path d="M 9.54 2.46 A 5 5 0 0 1 2.46 9.54 Z" fill={secondary} />
+    <circle
+      cx="6"
+      cy="6"
+      r="5"
+      fill="none"
+      stroke="currentColor"
+      strokeOpacity="0.28"
+      strokeWidth="1"
+    />
+  </svg>
+);
+
 export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   isLaunchpad = false,
   projectId,
@@ -230,7 +311,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     blueprint?.currentPhase ?? 'outline',
   );
 
-  // Flash feedback keys (inline ✓ morphs)
+  // Flash feedback keys (inline check morphs)
   const [flashKey, setFlashKey] = useState<string>('');
   const flashTimerRef = useRef<number | null>(null);
 
@@ -406,15 +487,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         await onLaunchpadReady(newlyCreatedProject, created);
         onNotify(
           isZh
-            ? `✓ 已为你建好《${newlyCreatedProject.title}》并铺开 12 步制片手册`
-            : `✓ Created "${newlyCreatedProject.title}" and mapped your 12-step production playbook`,
+            ? `已为你建好《${newlyCreatedProject.title}》并铺开 12 步制片手册`
+            : `Created "${newlyCreatedProject.title}" and mapped your 12-step production playbook`,
         );
       } else {
         onBlueprintChange(created);
         onNotify(
           isZh
-            ? '✓ 已为你拆解 4 大阶段与 12 步制片流程，请从第 1 步开始对齐'
-            : '✓ 4-stage & 12-step production blueprint ready — align Step 1 below',
+            ? '已为你拆解 4 大阶段与 12 步制片流程，请从第 1 步开始对齐'
+            : '4-stage & 12-step production blueprint ready — align Step 1 below',
         );
       }
     } catch (err) {
@@ -445,8 +526,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     triggerFlash('antigravity_copy');
     onNotify(
       isZh
-        ? '✓ 已复制共创口令！粘贴发送给 Antigravity 后页面将实时自动刷新'
-        : '✓ Prompt copied! Send to Antigravity for live WebSocket co-writing',
+        ? '已复制共创口令！粘贴发送给 Antigravity 后页面将实时自动刷新'
+        : 'Prompt copied! Send to Antigravity for live WebSocket co-writing',
     );
   };
 
@@ -469,8 +550,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     }
     onNotify(
       isZh
-        ? '✓ 大师级提问词已复制！在 Gemini 发送后将回复粘贴回下方即可一键导入'
-        : '✓ Master prompt copied! Paste Gemini’s response below to import',
+        ? '大师级提问词已复制！在 Gemini 发送后将回复粘贴回下方即可一键导入'
+        : 'Master prompt copied! Paste Gemini’s response below to import',
     );
   };
 
@@ -520,15 +601,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         await onLaunchpadReady(newlyCreatedProject, imported);
         onNotify(
           isZh
-            ? `✓ 已为你建好《${newlyCreatedProject.title}》并导入 Gemini 定制方案`
-            : `✓ Created "${newlyCreatedProject.title}" and imported Gemini blueprint`,
+            ? `已为你建好《${newlyCreatedProject.title}》并导入 Gemini 定制方案`
+            : `Created "${newlyCreatedProject.title}" and imported Gemini blueprint`,
         );
       } else {
         onBlueprintChange(imported);
         onNotify(
           isZh
-            ? '✓ 已成功解析 Gemini 定制方案并生成可交互制片流程'
-            : '✓ Imported Gemini blueprint into interactive Story Studio',
+            ? '已成功解析 Gemini 定制方案并生成可交互制片流程'
+            : 'Imported Gemini blueprint into interactive Story Studio',
         );
       }
     } catch (err) {
@@ -552,7 +633,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setIsDirty(false);
       onBlueprintChange(saved);
       triggerFlash('draft_saved');
-      onNotify(isZh ? '✓ 剧情蓝图修改已保存' : '✓ Story blueprint saved');
+      onNotify(isZh ? '剧情蓝图修改已保存' : 'Story blueprint saved');
     } finally {
       setSavingDraft(false);
     }
@@ -580,17 +661,17 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
       const toastByPhase: Record<StoryPhaseId, string> = {
         outline: isZh
-          ? '✓ 第 1 步故事核已拍板！现在对齐演员定妆与 3D 场地'
-          : '✓ Step 1 Outline locked — now align Cast & 3D Sets',
+          ? '第 1 步故事核已拍板！现在对齐演员定妆与 3D 场地'
+          : 'Step 1 Outline locked — now align Cast & 3D Sets',
         cast_sets: isZh
-          ? '✓ 演员与场地已写入剧集圣经！现在对齐逐拍分镜与站位'
-          : '✓ Cast & 3D Sets written to Series Bible — now align Story Beats',
+          ? '演员与场地已写入剧集圣经！现在对齐逐拍分镜与站位'
+          : 'Cast & 3D Sets written to Series Bible — now align Story Beats',
         beats_blocking: isZh
-          ? '✓ 已自动生成分镜看台与 180° 防跳轴 3D 舞台，进入逐拍出片！'
-          : '✓ Storyboard & 180° 3D Stage generated — ready to shoot & deliver!',
+          ? '已自动生成分镜看台与 180° 防跳轴 3D 舞台，进入逐拍出片！'
+          : 'Storyboard & 180° 3D Stage generated — ready to shoot & deliver!',
         shoot_deliver: isZh
-          ? '✓ 全集制片流程已确认完成'
-          : '✓ All 4 production phases approved',
+          ? '全集制片流程已确认完成'
+          : 'All 4 production phases approved',
       };
       onNotify(toastByPhase[approvePhase]);
     } catch (err) {
@@ -619,8 +700,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       triggerFlash(`sync_beat_${beat.id}`);
       onNotify(
         isZh
-          ? `✓ 第 #${String(beat.index).padStart(2, '0')} 拍已同步更新至分镜与提词`
-          : `✓ Beat #${String(beat.index).padStart(2, '0')} synced to Storyboard`,
+          ? `第 #${String(beat.index).padStart(2, '0')} 拍已同步更新至分镜与提词`
+          : `Beat #${String(beat.index).padStart(2, '0')} synced to Storyboard`,
       );
     } catch (err) {
       onNotify(
@@ -667,7 +748,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     const updatedQueue = await enqueueTasksApi(projectId, [draft]);
     onQueueUpdated(updatedQueue);
     triggerFlash(`queue_cast_${cast.id}`);
-    onNotify(isZh ? `✓ 已将「${cast.name}」2×2 定妆图加入任务箱` : `✓ Queued 2×2 sheet for ${cast.name}`);
+    onNotify(isZh ? `已将「${cast.name}」2×2 定妆图加入任务箱` : `Queued 2×2 sheet for ${cast.name}`);
   };
 
   const handleQueueLocationConcept = async (loc: StoryLocationDraft): Promise<void> => {
@@ -690,7 +771,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     const updatedQueue = await enqueueTasksApi(projectId, [draft]);
     onQueueUpdated(updatedQueue);
     triggerFlash(`queue_loc_${loc.id}`);
-    onNotify(isZh ? `✓ 已将「${loc.name}」场景概念图加入任务箱` : `✓ Queued concept art for ${loc.name}`);
+    onNotify(isZh ? `已将「${loc.name}」场景概念图加入任务箱` : `Queued concept art for ${loc.name}`);
   };
 
   const handleQueueShotKeyframe = async (shot: ShotItem): Promise<void> => {
@@ -718,7 +799,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     const updatedQueue = await enqueueTasksApi(projectId, allDrafts);
     onQueueUpdated(updatedQueue);
     triggerFlash(`kf_${shot.id}`);
-    onNotify(isZh ? `✓ 已派单生成镜头 ${shot.id} 首帧图` : `✓ Queued keyframe for ${shot.id}`);
+    onNotify(isZh ? `已派单生成镜头 ${shot.id} 首帧图` : `Queued keyframe for ${shot.id}`);
   };
 
   const handleCopyFlowPromptForShot = async (shot: ShotItem): Promise<void> => {
@@ -735,8 +816,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     triggerFlash(`flow_${shot.id}`, 3200);
     onNotify(
       isZh
-        ? `✓ 已复制五层结构提示词！从 Google Flow 下载视频后将自动归入 ${shot.id}`
-        : `✓ Prompt copied! Next downloaded video will auto-import into ${shot.id}`,
+        ? `已复制五层结构提示词！从 Google Flow 下载视频后将自动归入 ${shot.id}`
+        : `Prompt copied! Next downloaded video will auto-import into ${shot.id}`,
     );
   };
 
@@ -755,8 +836,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       triggerFlash(`tts_${shot.id}`, 2600);
       onNotify(
         isZh
-          ? `✓ 已生成台词配音（${res.durationSec.toFixed(1)}s）`
-          : `✓ Voiceover generated (${res.durationSec.toFixed(1)}s)`,
+          ? `已生成台词配音（${res.durationSec.toFixed(1)}s）`
+          : `Voiceover generated (${res.durationSec.toFixed(1)}s)`,
       );
     } catch (err) {
       onNotify(
@@ -770,7 +851,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   };
 
   // ==========================================================================
-  // Interactive SOP Step Action Executor (`[⚡ 一键替你完成本步]`)
+  // Interactive SOP Step Action Executor (One-Click Step Completion)
   // ==========================================================================
 
   const handleExecuteSopStep = async (step: MasterSopStep): Promise<void> => {
@@ -799,8 +880,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         onQueueUpdated(updated);
         onNotify(
           isZh
-            ? `✓ 已一键补齐 ${drafts.length} 个镜头的首帧图生图工单`
-            : `✓ Queued ${drafts.length} missing shot keyframes`,
+            ? `已一键补齐 ${drafts.length} 个镜头的首帧图生图工单`
+            : `Queued ${drafts.length} missing shot keyframes`,
         );
       }
     } else if (step.stepNumber === 11 && storyboard && storyboard.shots.length > 0) {
@@ -847,6 +928,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
   const phaseMeta = getPhaseMeta(viewingPhase, isZh);
   const aspectSpec = ASPECT_SPECS[aspectRatio];
+  const launchpadAspectSpec = ASPECT_SPECS[launchpadAspect];
   const activeFilmLabel = getDisplayFilmStockLabel(
     draftBp?.filmStockPrompt ?? selectedFilmStock,
     isZh,
@@ -896,7 +978,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   return (
     <div className={`sc-story-wrap${isLaunchpad ? ' sc-story-wrap--launchpad' : ''}`}>
       {/* ====================================================================
-          Section A · 灵感与剧情输入舱 / 零工程剧情启动台 (Apple Story Launchpad)
+          Section A · Cinema Slate Story Launchpad / Story Input Composer
           ==================================================================== */}
       <section
         className={`sc-story-composer-shell${
@@ -912,11 +994,34 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               : 'Story Input Composer'
         }
       >
+        {isLaunchpad ? (
+          <div className="sc-cinema-slate-bar">
+            <div className="sc-cinema-slate-bar__gate">
+              <FilmGateMarkSvg />
+              <span>
+                GATE {launchpadAspect} · {launchpadAspectSpec.width}×{launchpadAspectSpec.height}
+              </span>
+            </div>
+
+            <div className="sc-cinema-slate-bar__telemetry">
+              <span className="sc-cinema-slate-pill sc-cinema-slate-pill--optical">
+                <span className="sc-cinema-slate-pill__dot" aria-hidden="true" />
+                <span>24 FPS</span>
+              </span>
+              <span className="sc-cinema-slate-pill">180° AXIS LOCK</span>
+              <span className="sc-cinema-slate-pill">ZERO API KEY</span>
+            </div>
+          </div>
+        ) : null}
+
         {!isLaunchpad && !composerExpanded && draftBp ? (
           <div className="sc-story-pill-summary">
             <div className="sc-story-pill-summary__left">
               <span className="sc-badge sc-badge--tier1">
-                {isZh ? `📖 当前故事 · ${draftBp.genre}` : `📖 Active Story · ${draftBp.genre}`}
+                <BookOpen size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {isZh ? `当前故事 · ${draftBp.genre}` : `Active Story · ${draftBp.genre}`}
+                </span>
               </span>
               <span className="sc-story-pill-summary__premise" title={draftBp.rawPremise}>
                 {draftBp.rawPremise || draftBp.logline}
@@ -930,8 +1035,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 className="sc-btn sc-btn--sm sc-btn--pill"
                 onClick={() => setGeminiModalOpen(true)}
               >
+                <Globe size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>
-                  {isZh ? '🌐 借助 Gemini 网页版深度定制并导入' : '🌐 Customize via Gemini Web'}
+                  {isZh ? '借助 Gemini 网页版深度定制并导入' : 'Customize via Gemini Web'}
                 </span>
               </button>
               <button
@@ -944,8 +1050,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   setComposerExpanded(true);
                 }}
               >
-                <span>{isZh ? '✍️ 换个新故事 / 修改质感' : '✍️ Edit Story / New Idea'}</span>
-                <ChevronDown size={13} />
+                <PenLine size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '换个新故事 / 修改质感' : 'Edit Story / New Idea'}</span>
+                <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -959,7 +1066,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
           <div className="sc-story-collapse__inner">
             <div className={`sc-story-composer${isLaunchpad ? ' sc-story-composer--launchpad' : ''}`}>
               <div className="sc-story-composer__top">
-                <div>
+                <div style={{ flex: '1 1 420px', minWidth: 0 }}>
                   <h1
                     className={`sc-story-composer__headline${
                       isLaunchpad ? ' sc-story-composer__headline--launchpad' : ''
@@ -979,7 +1086,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         ? '直接输入一句话脑洞、粘贴小说片段，或从 Gemini 网页版导入方案——系统将自动为你建好工程并铺开 12 步制片手册。'
                         : 'Enter a one-line idea, paste a novel excerpt, or import a plan from Gemini Web—StageCut automatically creates your project and opens a 12-step production playbook.'
                       : isZh
-                        ? '输入一句话冲突或小说段落，自动拆解「故事钩子 ➔ 演员定妆与场地 ➔ 180° 防跳轴分镜 ➔ 逐拍成片」完整工业管线。'
+                        ? '输入一句话冲突或小说段落，自动拆解「故事钩子 · 演员定妆与场地 · 180° 防跳轴分镜 · 逐拍成片」完整工业管线。'
                         : 'Enter a one-line premise or chapter excerpt to generate a step-by-step SOP driving Cast, 3D Stage, Storyboard, and Final Cut.'}
                   </p>
                 </div>
@@ -1004,7 +1111,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                       onClick={() => setComposerExpanded(false)}
                     >
                       <span>{isZh ? '收起输入舱' : 'Collapse'}</span>
-                      <ChevronUp size={13} />
+                      <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   ) : null}
                 </div>
@@ -1012,7 +1119,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
               <textarea
                 className="sc-story-textarea"
-                rows={isLaunchpad ? 4 : 3}
+                rows={3}
                 value={premiseInput}
                 onChange={(e) => setPremiseInput(e.target.value)}
                 placeholder={
@@ -1023,7 +1130,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               />
 
               {/* 3 One-Click Inspiration Capsules */}
-              <div className="sc-story-chips" role="group" aria-label={isZh ? '一键试玩灵感胶囊' : 'Story Inspirations'}>
+              <div
+                className="sc-story-chips"
+                role="group"
+                aria-label={isZh ? '一键试玩灵感胶囊' : 'Story Inspirations'}
+              >
                 {STORY_INSPIRATIONS.map((item) => (
                   <button
                     key={item.id}
@@ -1036,7 +1147,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                       if (presetStock) setSelectedFilmStock(presetStock.prompt);
                     }}
                   >
-                    {isZh ? item.chipZh : item.chipEn}
+                    <Lightbulb
+                      size={13}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-story-chip__icon"
+                    />
+                    <span>{isZh ? item.chipZh : item.chipEn}</span>
                   </button>
                 ))}
               </div>
@@ -1152,7 +1269,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                             }
                           }}
                         >
-                          {isZh ? stock.shortZh : stock.shortEn}
+                          <FilmLutSwatch
+                            primary={stock.swatchColor}
+                            secondary={stock.swatchSecondary}
+                          />
+                          <span>{isZh ? stock.shortZh : stock.shortEn}</span>
                         </button>
                       );
                     })}
@@ -1186,22 +1307,32 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     disabled={generating}
                     onClick={() => void handleGenerateBlueprint()}
                   >
+                    {generating ? (
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-icon-spin"
+                      />
+                    ) : (
+                      <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {generating
                         ? isLaunchpad
                           ? isZh
-                            ? '⏳ 正在建剧并拆解制片流程…'
-                            : '⏳ Creating Project & Mapping Playbook…'
+                            ? '正在建剧并拆解制片流程…'
+                            : 'Creating Project & Mapping Playbook…'
                           : isZh
-                            ? '⏳ 正在拆解制片流程…'
-                            : '⏳ Mapping Production Flow…'
+                            ? '正在拆解制片流程…'
+                            : 'Mapping Production Flow…'
                         : isLaunchpad
                           ? isZh
-                            ? '✨ 一键建剧并生成超详细制片流程'
-                            : '✨ Create Project & Generate 12-Step Playbook'
+                            ? '一键建剧并生成超详细制片流程'
+                            : 'Create Project & Generate 12-Step Playbook'
                           : isZh
-                            ? '✨ 生成超详细制片流程'
-                            : '✨ Generate Detailed Production Flow'}
+                            ? '生成超详细制片流程'
+                            : 'Generate Detailed Production Flow'}
                     </span>
                   </button>
 
@@ -1210,10 +1341,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     className="sc-btn sc-btn--pill"
                     onClick={() => setGeminiModalOpen(true)}
                   >
+                    <Globe size={14} strokeWidth={1.75} aria-hidden="true" />
                     <span>
                       {isZh
-                        ? '🌐 借助 Gemini 网页版深度定制并导入'
-                        : '🌐 Customize & Import via Gemini Web'}
+                        ? '借助 Gemini 网页版深度定制并导入'
+                        : 'Customize & Import via Gemini Web'}
                     </span>
                   </button>
                 </div>
@@ -1226,11 +1358,16 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     }`}
                     onClick={() => void handleCopyAntigravityPrompt()}
                   >
+                    {flashKey === 'antigravity_copy' ? (
+                      <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Clapperboard size={13} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {flashKey === 'antigravity_copy'
                         ? isZh
-                          ? '✓ 已复制共创口令'
-                          : '✓ Co-Director Prompt Copied'
+                          ? '已复制共创口令'
+                          : 'Co-Director Prompt Copied'
                         : isZh
                           ? '复制口令由 Antigravity 深度共创'
                           : 'Copy Prompt for Antigravity Co-Creation'}
@@ -1305,7 +1442,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
           ) : null}
 
           {/* ================================================================
-              Section B · 四阶逐步对齐进度条 (4-Stage Alignment Gate Bar)
+              Section B · 4-Stage Alignment Gate Bar
               ================================================================ */}
           <nav
             className="sc-stage-track"
@@ -1317,13 +1454,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               const unlocked = status !== 'locked' || pId === draftBp.currentPhase;
               const isViewing = viewingPhase === pId;
 
-              let stateText = isZh ? '待上一步确认后解锁' : 'Unlocks after previous step';
+              const isApproved = status === 'approved';
+              const isActive = !isApproved && (status === 'active' || pId === draftBp.currentPhase);
+
               let stateClass = 'sc-stage-step__state';
-              if (status === 'approved') {
-                stateText = isZh ? '✓ 已确认锁定' : '✓ Approved & Locked';
+              if (isApproved) {
                 stateClass = 'sc-stage-step__state sc-stage-step__state--approved';
-              } else if (status === 'active' || pId === draftBp.currentPhase) {
-                stateText = isZh ? '● 当前正在对齐' : '● Aligning Now';
+              } else if (isActive) {
                 stateClass = 'sc-stage-step__state sc-stage-step__state--active';
               }
 
@@ -1341,9 +1478,23 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 >
                   <div className="sc-stage-step__top">
                     <span className="sc-stage-step__title">{meta.shortTitle}</span>
-                    <span className="sc-badge">{meta.stepRangeLabel}</span>
+                    <span className="sc-badge sc-stage-step__range">{meta.stepRangeLabel}</span>
                   </div>
-                  <span className={stateClass}>{stateText}</span>
+                  <span className={stateClass}>
+                    {isApproved ? (
+                      <>
+                        <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{isZh ? '已确认锁定' : 'Approved & Locked'}</span>
+                      </>
+                    ) : isActive ? (
+                      <>
+                        <span className="sc-stage-dot" aria-hidden="true" />
+                        <span>{isZh ? '当前正在对齐' : 'Aligning Now'}</span>
+                      </>
+                    ) : (
+                      <span>{isZh ? '待上一步确认后解锁' : 'Unlocks after previous step'}</span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -1365,11 +1516,14 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     disabled={savingDraft}
                     onClick={() => void handleSaveDraftQuietly()}
                   >
+                    {flashKey === 'draft_saved' ? (
+                      <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                    ) : null}
                     <span>
                       {flashKey === 'draft_saved'
                         ? isZh
-                          ? '✓ 已保存修改'
-                          : '✓ Saved'
+                          ? '已保存修改'
+                          : 'Saved'
                         : isZh
                           ? '保存草稿'
                           : 'Save Draft'}
@@ -1391,7 +1545,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         ? '收起原理解析'
                         : 'Hide SOP Guide'}
                   </span>
-                  {sopCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  {sopCollapsed ? (
+                    <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </div>
@@ -1400,15 +1558,19 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               <div className="sc-sop-steps-list">
                 {currentPhaseSopSteps.map((step) => {
                   const stepDone = Boolean(step.completed) || flashKey === `sop_${step.stepNumber}`;
+                  const stepNumFormatted = String(step.stepNumber).padStart(2, '0');
                   return (
                     <div
                       key={step.stepNumber}
                       className={`sc-sop-step-item${stepDone ? ' sc-sop-step-item--done' : ''}`}
                     >
                       <div className="sc-sop-step-item__head">
-                        <h3 className="sc-sop-step-item__heading">
-                          Step {step.stepNumber}: {stripDuplicateStepPrefix(step.title)}
-                        </h3>
+                        <div className="sc-sop-step-item__title-group">
+                          <span className="sc-sop-step-pill">Step {stepNumFormatted}</span>
+                          <h3 className="sc-sop-step-item__heading">
+                            {stripDuplicateStepPrefix(step.title)}
+                          </h3>
+                        </div>
                         <button
                           type="button"
                           className={`sc-btn sc-btn--sm sc-btn--pill${
@@ -1416,9 +1578,12 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           }`}
                           onClick={() => void handleExecuteSopStep(step)}
                         >
-                          <span>
-                            {stepDone ? `✓ ${step.actionLabel}` : `⚡ ${step.actionLabel}`}
-                          </span>
+                          {stepDone ? (
+                            <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Zap size={12} strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                          <span>{step.actionLabel}</span>
                         </button>
                       </div>
 
@@ -1466,7 +1631,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 })}
 
                 {draftBp.generatedBy === 'gemini_import' && draftBp.sopMarkdown ? (
-                  <details className="sc-disclosure">
+                  <details className="sc-disclosure" style={{ marginTop: 10 }}>
                     <summary>
                       {isZh
                         ? '查看导入的完整 Gemini 制片总监原始笔记'
@@ -1485,19 +1650,25 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
           </section>
 
           {/* ================================================================
-              Section C · 当前阶段对齐工作面 (Focused Single-Stage Workspace)
+              Section C · Focused Single-Stage Workspace
               ================================================================ */}
           <div ref={workspaceAnchorRef} key={viewingPhase} className="sc-story-stage-pane">
             {/* --------------------------------------------------------------
-                STAGE 1: 第 1 步 · 对齐故事核与钩子 ('outline')
+                STAGE 1: Outline & Hook Alignment ('outline')
                 -------------------------------------------------------------- */}
             {viewingPhase === 'outline' ? (
               <>
                 <div className="sc-outline-grid">
                   <div className="sc-outline-card sc-outline-card--wide">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh ? '🎯 一句话故事核 (Logline)' : '🎯 Core Logline'}
+                      <span className="sc-outline-card__title">
+                        <FileText
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>{isZh ? '一句话故事核 (Logline)' : 'Core Logline'}</span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '主角 · 困境 · 终极赌注' : 'Protagonist · Conflict · Stakes'}
@@ -1515,10 +1686,18 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-outline-card">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh
-                          ? '🔥 黄金前 3 秒钩子 (0–3s Opening Hook)'
-                          : '🔥 0–3s Opening Visual Hook'}
+                      <span className="sc-outline-card__title">
+                        <Flame
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>
+                          {isZh
+                            ? '黄金前 3 秒钩子 (0–3s Opening Hook)'
+                            : '0–3s Opening Visual Hook'}
+                        </span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '第一眼抓人的动作细节' : 'Immediate physical hook'}
@@ -1536,10 +1715,18 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-outline-card">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh
-                          ? '⚡ 核心矛盾与压迫递进 (Escalation)'
-                          : '⚡ Core Conflict & Escalation'}
+                      <span className="sc-outline-card__title">
+                        <Zap
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>
+                          {isZh
+                            ? '核心矛盾与压迫递进 (Escalation)'
+                            : 'Core Conflict & Escalation'}
+                        </span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '双方筹码与对峙升级' : 'Rising dramatic pressure'}
@@ -1557,8 +1744,16 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-outline-card">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh ? '🔄 中段反转点 (Midpoint Turn)' : '🔄 Midpoint Power Turn'}
+                      <span className="sc-outline-card__title">
+                        <RefreshCw
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>
+                          {isZh ? '中段反转点 (Midpoint Turn)' : 'Midpoint Power Turn'}
+                        </span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '打破预期的真相揭露' : 'Unexpected table-turning reveal'}
@@ -1576,8 +1771,14 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-outline-card">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh ? '🪝 集尾悬念卡点 (Cliffhanger)' : '🪝 Ending Cliffhanger'}
+                      <span className="sc-outline-card__title">
+                        <Crosshair
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>{isZh ? '集尾悬念卡点 (Cliffhanger)' : 'Ending Cliffhanger'}</span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '让人欲罢不能的收尾定格' : 'Final unresolved hook'}
@@ -1595,8 +1796,14 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-outline-card sc-outline-card--wide">
                     <div className="sc-outline-card__label">
-                      <span>
-                        {isZh ? '🎬 导演视听基调' : '🎬 Director Visual & Acoustic Notes'}
+                      <span className="sc-outline-card__title">
+                        <Clapperboard
+                          size={14}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-outline-card__icon"
+                        />
+                        <span>{isZh ? '导演视听基调' : 'Director Visual & Acoustic Notes'}</span>
                       </span>
                       <span className="sc-outline-card__hint">
                         {isZh ? '光影冷暖 · 镜头呼吸 · 声音留白' : 'Lighting · Lens feel · Soundscape'}
@@ -1614,10 +1821,18 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 </div>
 
                 <div className="sc-story-gate-footer">
-                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    {isZh
-                      ? '💡 随时可直接改上面的字，拍板后系统会自动推导演员造型与 3D 场地'
-                      : '💡 Edit any card directly — approving automatically drives Cast & 3D Sets'}
+                  <span className="sc-story-gate-hint">
+                    <Lightbulb
+                      size={14}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      style={{ color: 'var(--accent)', flexShrink: 0 }}
+                    />
+                    <span>
+                      {isZh
+                        ? '随时可直接改上面的字，拍板后系统会自动推导演员造型与 3D 场地'
+                        : 'Edit any card directly — approving automatically drives Cast & 3D Sets'}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -1625,22 +1840,35 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     disabled={advancing}
                     onClick={() => void handleAdvancePhase('outline')}
                   >
+                    {advancing ? (
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-icon-spin"
+                      />
+                    ) : (
+                      <CheckCircle2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {advancing
                         ? isZh
-                          ? '⏳ 正在锁定故事大纲…'
-                          : '⏳ Locking Story Outline…'
+                          ? '正在锁定故事大纲…'
+                          : 'Locking Story Outline…'
                         : isZh
-                          ? '✅ 故事脉络满意，拍板进入第 2 步：对齐演员与场地 ➔'
-                          : '✅ Approve Story Outline & Enter Step 2: Cast & Sets ➔'}
+                          ? '故事脉络满意，拍板进入第 2 步：对齐演员与场地'
+                          : 'Approve Story Outline & Enter Step 2: Cast & Sets'}
                     </span>
+                    {!advancing ? (
+                      <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : null}
                   </button>
                 </div>
               </>
             ) : null}
 
             {/* --------------------------------------------------------------
-                STAGE 2: 第 2 步 · 对齐演员定妆与场地 ('cast_sets')
+                STAGE 2: Cast, 3D Sets & Props ('cast_sets')
                 -------------------------------------------------------------- */}
             {viewingPhase === 'cast_sets' ? (
               <>
@@ -1648,10 +1876,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 <div className="sc-cast-block">
                   <div className="sc-cast-block__head">
                     <div>
-                      <h3 style={{ margin: 0, fontSize: 16 }}>
-                        {isZh
-                          ? `🎭 出场演员与四态造型设定 (${draftBp.castDrafts.length})`
-                          : `🎭 Cast & Wardrobe Turnarounds (${draftBp.castDrafts.length})`}
+                      <h3 className="sc-cast-block__title">
+                        <Users size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>
+                          {isZh
+                            ? `出场演员与四态造型设定 (${draftBp.castDrafts.length})`
+                            : `Cast & Wardrobe Turnarounds (${draftBp.castDrafts.length})`}
+                        </span>
                       </h3>
                       <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                         {isZh
@@ -1699,7 +1930,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           }));
                         }}
                       >
-                        <Plus size={13} />
+                        <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '新增演员' : 'Add Actor'}</span>
                       </button>
                     </div>
@@ -1726,7 +1957,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                       return (
                         <div key={cast.id} className="sc-draft-card">
                           <div className="sc-draft-card__top">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                minWidth: 0,
+                                flex: '1 1 180px',
+                              }}
+                            >
                               <input
                                 type="color"
                                 aria-label={isZh ? '3D 代表色' : '3D Color'}
@@ -1740,6 +1979,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                   borderRadius: 6,
                                   background: 'transparent',
                                   cursor: 'pointer',
+                                  flexShrink: 0,
                                 }}
                               />
                               <input
@@ -1835,21 +2075,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                   })
                                 }
                               >
-                                <Plus size={12} />
+                                <Plus size={12} strokeWidth={1.75} aria-hidden="true" />
                                 <span>{isZh ? '加一套造型' : 'Add Outfit'}</span>
                               </button>
                             </div>
 
                             {cast.wardrobeVariants.map((v, vIdx) => (
-                              <div
-                                key={v.id}
-                                style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: '112px minmax(0, 1fr) auto',
-                                  gap: 6,
-                                  alignItems: 'center',
-                                }}
-                              >
+                              <div key={v.id} className="sc-wardrobe-row">
                                 <input
                                   className="sc-input"
                                   value={v.name}
@@ -1861,7 +2093,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                   }}
                                 />
                                 <input
-                                  className="sc-input"
+                                  className="sc-input sc-wardrobe-row__prompt"
                                   value={v.wardrobePrompt}
                                   onChange={(e) => {
                                     const nextVars = cast.wardrobeVariants.map((item, idx) =>
@@ -1911,8 +2143,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                                 {previewRel
                                   ? isZh
-                                    ? '✓ 已有定妆参考图'
-                                    : '✓ Reference Ready'
+                                    ? '已有定妆参考图'
+                                    : 'Reference Ready'
                                   : isZh
                                     ? '拍板后自动建档，也可立即派单生图'
                                     : 'Auto-created on approve or queue sheet now'}
@@ -1924,11 +2156,16 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 }`}
                                 onClick={() => void handleQueueCharacterGrid(cast)}
                               >
+                                {queuedFlash ? (
+                                  <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                                ) : (
+                                  <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
+                                )}
                                 <span>
                                   {queuedFlash
                                     ? isZh
-                                      ? '✓ 已派单 2×2 定妆图'
-                                      : '✓ Queued 2×2 Sheet'
+                                      ? '已派单 2×2 定妆图'
+                                      : 'Queued 2×2 Sheet'
                                     : isZh
                                       ? '派单画 2×2 定妆图'
                                       : 'Queue 2×2 Look Sheet'}
@@ -1946,10 +2183,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 <div className="sc-cast-block">
                   <div className="sc-cast-block__head">
                     <div>
-                      <h3 style={{ margin: 0, fontSize: 16 }}>
-                        {isZh
-                          ? `🏛 3D 拍摄场地与东西南北方位 (${draftBp.locationDrafts.length})`
-                          : `🏛 3D Stage Sets & Compass Layout (${draftBp.locationDrafts.length})`}
+                      <h3 className="sc-cast-block__title">
+                        <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>
+                          {isZh
+                            ? `3D 拍摄场地与东西南北方位 (${draftBp.locationDrafts.length})`
+                            : `3D Stage Sets & Compass Layout (${draftBp.locationDrafts.length})`}
+                        </span>
                       </h3>
                       <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                         {isZh
@@ -1977,7 +2217,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         }));
                       }}
                     >
-                      <Plus size={13} />
+                      <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                       <span>{isZh ? '新增场地' : 'Add 3D Set'}</span>
                     </button>
                   </div>
@@ -2003,7 +2243,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           <div className="sc-draft-card__top">
                             <input
                               className="sc-input"
-                              style={{ fontWeight: 700 }}
+                              style={{ fontWeight: 700, flex: '1 1 180px' }}
                               value={loc.name}
                               onChange={(e) => patchLoc({ name: e.target.value })}
                             />
@@ -2106,11 +2346,16 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 }`}
                                 onClick={() => void handleQueueLocationConcept(loc)}
                               >
+                                {locQueued ? (
+                                  <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                                ) : (
+                                  <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
+                                )}
                                 <span>
                                   {locQueued
                                     ? isZh
-                                      ? '✓ 已派单概念图'
-                                      : '✓ Queued Concept'
+                                      ? '已派单概念图'
+                                      : 'Queued Concept'
                                     : isZh
                                       ? '派单画场景概念图'
                                       : 'Queue Set Concept'}
@@ -2128,10 +2373,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 <div className="sc-cast-block">
                   <div className="sc-cast-block__head">
                     <div>
-                      <h3 style={{ margin: 0, fontSize: 16 }}>
-                        {isZh
-                          ? `🔑 关键反转道具 (${draftBp.propDrafts.length})`
-                          : `🔑 Signature Plot Props (${draftBp.propDrafts.length})`}
+                      <h3 className="sc-cast-block__title">
+                        <KeyRound size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>
+                          {isZh
+                            ? `关键反转道具 (${draftBp.propDrafts.length})`
+                            : `Signature Plot Props (${draftBp.propDrafts.length})`}
+                        </span>
                       </h3>
                       <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                         {isZh
@@ -2158,7 +2406,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         }));
                       }}
                     >
-                      <Plus size={13} />
+                      <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                       <span>{isZh ? '新增道具' : 'Add Prop'}</span>
                     </button>
                   </div>
@@ -2179,13 +2427,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                             <div className="sc-draft-card__top">
                               <input
                                 className="sc-input"
-                                style={{ fontWeight: 700 }}
+                                style={{ fontWeight: 700, flex: '1 1 140px' }}
                                 value={prop.name}
                                 onChange={(e) => patchProp({ name: e.target.value })}
                               />
                               <select
                                 className="sc-select"
-                                style={{ width: 124, flexShrink: 0 }}
+                                style={{ width: 120, flexShrink: 0 }}
                                 value={prop.category}
                                 onChange={(e) =>
                                   patchProp({ category: e.target.value as PropCategory })
@@ -2243,7 +2491,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     className="sc-btn sc-btn--pill"
                     onClick={() => setViewingPhase('outline')}
                   >
-                    <span>{isZh ? '← 回改故事大纲' : '← Back to Story Outline'}</span>
+                    <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? '回改故事大纲' : 'Back to Story Outline'}</span>
                   </button>
 
                   <button
@@ -2252,31 +2501,59 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     disabled={advancing}
                     onClick={() => void handleAdvancePhase('cast_sets')}
                   >
+                    {advancing ? (
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-icon-spin"
+                      />
+                    ) : (
+                      <CheckCircle2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {advancing
                         ? isZh
-                          ? '⏳ 正在写入设定库并排布分镜…'
-                          : '⏳ Materializing Series Bible…'
+                          ? '正在写入设定库并排布分镜…'
+                          : 'Materializing Series Bible…'
                         : isZh
-                          ? '✅ 演员与场地确认无误，自动铺开分镜与 3D 机位 ➔'
-                          : '✅ Approve Cast & Sets — Auto-Layout Beats & 3D Stage ➔'}
+                          ? '演员与场地确认无误，自动铺开分镜与 3D 机位'
+                          : 'Approve Cast & Sets — Auto-Layout Beats & 3D Stage'}
                     </span>
+                    {!advancing ? (
+                      <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : null}
                   </button>
                 </div>
               </>
             ) : null}
 
             {/* --------------------------------------------------------------
-                STAGE 3: 第 3 步 · 对齐逐拍分镜与 3D 站位 ('beats_blocking')
+                STAGE 3: Beat-by-Beat Screenplay & 180° Blocking ('beats_blocking')
                 -------------------------------------------------------------- */}
             {viewingPhase === 'beats_blocking' ? (
               <>
                 <div className="sc-section-bar">
                   <div>
-                    <strong style={{ fontSize: 15 }}>
-                      {isZh ? '📜 逐拍剧情脚本流（用剧情直接驱动机位）' : '📜 Beat-by-Beat Screenplay Stream'}
+                    <strong
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        fontSize: 15,
+                      }}
+                    >
+                      <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>
+                        {isZh
+                          ? '逐拍剧情脚本流（用剧情直接驱动机位）'
+                          : 'Beat-by-Beat Screenplay Stream'}
+                      </span>
                     </strong>
-                    <div className="sc-tabular" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    <div
+                      className="sc-tabular"
+                      style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}
+                    >
                       {isZh
                         ? `共 ${draftBp.beats.length} 拍 · 预计成片总时长 ${draftBp.beats
                             .reduce((acc, b) => acc + b.durationSec, 0)
@@ -2319,7 +2596,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                       updateDraft((prev) => ({ ...prev, beats: [...prev.beats, newBeat] }));
                     }}
                   >
-                    <Plus size={13} />
+                    <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{isZh ? '新增一拍剧情' : 'Add Story Beat'}</span>
                   </button>
                 </div>
@@ -2358,7 +2635,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                             </span>
 
                             <span className={`sc-beat-badge ${kindBadge.toneClass}`}>
-                              {kindBadge.icon} {kindBadge.label}
+                              <BeatKindIcon icon={kindBadge.icon} />
+                              <span>{kindBadge.label}</span>
                             </span>
 
                             <select
@@ -2374,7 +2652,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 const b = formatBeatKindBadge(k, isZh);
                                 return (
                                   <option key={k} value={k}>
-                                    {b.icon} {b.label}
+                                    {b.label}
                                   </option>
                                 );
                               })}
@@ -2396,15 +2674,24 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 disabled={syncingBeatId === beat.id}
                                 onClick={() => void handleSyncSingleBeat(beat)}
                               >
-                                <RefreshCw size={12} />
+                                {syncedFlash ? (
+                                  <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                                ) : (
+                                  <RefreshCw
+                                    size={12}
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                    className={syncingBeatId === beat.id ? 'sc-icon-spin' : undefined}
+                                  />
+                                )}
                                 <span>
                                   {syncedFlash
                                     ? isZh
-                                      ? '✓ 已同步'
-                                      : '✓ Synced'
+                                      ? '已同步'
+                                      : 'Synced'
                                     : isZh
-                                      ? '🔄 同步修改至分镜'
-                                      : '🔄 Sync to Shot'}
+                                      ? '同步修改至分镜'
+                                      : 'Sync to Shot'}
                                 </span>
                               </button>
                             ) : null}
@@ -2441,13 +2728,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               />
                             </label>
 
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '132px minmax(0, 1fr)',
-                                gap: 8,
-                              }}
-                            >
+                            <div className="sc-beat-dialogue-grid">
                               <label className="sc-field">
                                 <span className="sc-field__label">
                                   {isZh ? '说话角色' : 'Speaker'}
@@ -2579,8 +2860,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                   },
                                   {
                                     id: 'start_end',
-                                    zh: '起止运镜 (首帧 A ➔ 尾帧 B)',
-                                    en: 'Start ➔ End Interpolation',
+                                    zh: '起止运镜 (首帧 A 至 尾帧 B)',
+                                    en: 'Start-to-End Interpolation',
                                   },
                                 ] as const
                               ).map((m) => (
@@ -2635,7 +2916,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     className="sc-btn sc-btn--pill"
                     onClick={() => setViewingPhase('cast_sets')}
                   >
-                    <span>{isZh ? '← 回改演员场地' : '← Back to Cast & Sets'}</span>
+                    <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? '回改演员场地' : 'Back to Cast & Sets'}</span>
                   </button>
 
                   <button
@@ -2644,22 +2926,35 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     disabled={advancing}
                     onClick={() => void handleAdvancePhase('beats_blocking')}
                   >
+                    {advancing ? (
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-icon-spin"
+                      />
+                    ) : (
+                      <CheckCircle2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {advancing
                         ? isZh
-                          ? '⏳ 正在自动铺开分镜与 180° 3D 机位…'
-                          : '⏳ Generating Storyboard & 180° 3D Stage…'
+                          ? '正在自动铺开分镜与 180° 3D 机位…'
+                          : 'Generating Storyboard & 180° 3D Stage…'
                         : isZh
-                          ? '✅ 逐拍流程全部拍板，生成分镜台与 180° 3D 舞台并进入出片 ➔'
-                          : '✅ Approve All Beats — Build Storyboard & 180° 3D Stage ➔'}
+                          ? '逐拍流程全部拍板，生成分镜台与 180° 3D 舞台并进入出片'
+                          : 'Approve All Beats — Build Storyboard & 180° 3D Stage'}
                     </span>
+                    {!advancing ? (
+                      <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : null}
                   </button>
                 </div>
               </>
             ) : null}
 
             {/* --------------------------------------------------------------
-                STAGE 4: 第 4 步 · 逐拍出片与合成交付 ('shoot_deliver')
+                STAGE 4: Shoot & Deliver ('shoot_deliver')
                 -------------------------------------------------------------- */}
             {viewingPhase === 'shoot_deliver' ? (
               <>
@@ -2695,7 +2990,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => onJumpToTab('stage3d')}
                       >
-                        <Box size={13} />
+                        <Box size={13} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '打开全屏 3D 机位台' : 'Open Full 3D Stage'}</span>
                       </button>
                       <button
@@ -2703,7 +2998,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         className="sc-btn sc-btn--sm"
                         onClick={() => onJumpToTab('storyboard')}
                       >
-                        <Layers size={13} />
+                        <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
                         <span>{isZh ? '打开分镜看台' : 'Open Storyboard Kanban'}</span>
                       </button>
                     </div>
@@ -2711,7 +3006,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
                   <div className="sc-progress-bar-track">
                     <div
-                      className="sc-progress-bar-fill"
+                      className={`sc-progress-bar-fill${
+                        stage4Stats.total > 0 && stage4Stats.completedBeats === stage4Stats.total
+                          ? ' sc-progress-bar-fill--complete'
+                          : ''
+                      }`}
                       style={{
                         transform: `scaleX(${
                           stage4Stats.total > 0
@@ -2728,12 +3027,12 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     const shot = resolveLinkedShot(beat, bIdx);
                     const kindBadge = formatBeatKindBadge(beat.beatType, isZh);
 
-                    const activeVid = shot?.videoCandidates.find(
-                      (v) => v.id === shot.activeVideoId,
-                    ) ?? shot?.videoCandidates[0];
-                    const activeKfA = shot?.keyframeACandidates.find(
-                      (c) => c.id === shot.activeKeyframeAId,
-                    ) ?? shot?.keyframeACandidates[0];
+                    const activeVid =
+                      shot?.videoCandidates.find((v) => v.id === shot.activeVideoId) ??
+                      shot?.videoCandidates[0];
+                    const activeKfA =
+                      shot?.keyframeACandidates.find((c) => c.id === shot.activeKeyframeAId) ??
+                      shot?.keyframeACandidates[0];
 
                     const hasKf = Boolean(activeKfA?.path);
                     const hasVid = Boolean(activeVid?.path);
@@ -2781,7 +3080,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                             />
                           ) : (
                             <div className="sc-media-empty" style={{ padding: 8 }}>
-                              <span style={{ fontWeight: 700 }}>
+                              <span className="sc-beat-num">
                                 #{String(bIdx + 1).padStart(2, '0')}
                               </span>
                               <span>
@@ -2795,23 +3094,31 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
                           <div className="sc-pipeline-nodes">
                             <span className="sc-pipeline-node sc-pipeline-node--done">
-                              {isZh ? '✓ 剧情' : '✓ Plot'}
+                              <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{isZh ? '剧情' : 'Plot'}</span>
                             </span>
-                            <span className="sc-pipeline-arrow">➔</span>
+                            <ArrowRight
+                              size={11}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="sc-pipeline-arrow"
+                            />
                             <span
                               className={`sc-pipeline-node${
                                 shot ? ' sc-pipeline-node--done' : ''
                               }`}
                             >
-                              {shot
-                                ? isZh
-                                  ? '✓ 3D机位'
-                                  : '✓ 3D Rig'
-                                : isZh
-                                  ? '○ 3D机位'
-                                  : '○ 3D Rig'}
+                              {shot ? (
+                                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                              ) : null}
+                              <span>{isZh ? '3D机位' : '3D Rig'}</span>
                             </span>
-                            <span className="sc-pipeline-arrow">➔</span>
+                            <ArrowRight
+                              size={11}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="sc-pipeline-arrow"
+                            />
                             <span
                               className={`sc-pipeline-node${
                                 hasKf
@@ -2821,19 +3128,36 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                     : ''
                               }`}
                             >
-                              {hasKf
-                                ? isZh
-                                  ? '✓ 首帧图'
-                                  : '✓ Keyframe'
-                                : kfQueued
+                              {hasKf ? (
+                                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                              ) : kfQueued ? (
+                                <RefreshCw
+                                  size={11}
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                  className="sc-icon-spin"
+                                />
+                              ) : null}
+                              <span>
+                                {hasKf
                                   ? isZh
-                                    ? '⏳ 生图中'
-                                    : '⏳ Queued'
-                                  : isZh
-                                    ? '○ 首帧图'
-                                    : '○ Keyframe'}
+                                    ? '首帧图'
+                                    : 'Keyframe'
+                                  : kfQueued
+                                    ? isZh
+                                      ? '生图中'
+                                      : 'Queued'
+                                    : isZh
+                                      ? '首帧图'
+                                      : 'Keyframe'}
+                              </span>
                             </span>
-                            <span className="sc-pipeline-arrow">➔</span>
+                            <ArrowRight
+                              size={11}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="sc-pipeline-arrow"
+                            />
                             <span
                               className={`sc-pipeline-node${
                                 hasVid
@@ -2843,35 +3167,52 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                     : ''
                               }`}
                             >
-                              {hasVid
-                                ? isZh
-                                  ? '✓ 动态视频'
-                                  : '✓ Video'
-                                : isFocused
+                              {hasVid ? (
+                                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                              ) : isFocused ? (
+                                <Crosshair size={11} strokeWidth={1.75} aria-hidden="true" />
+                              ) : null}
+                              <span>
+                                {hasVid
                                   ? isZh
-                                    ? '🎯 等自动入库'
-                                    : '🎯 Auto-Catch'
-                                  : isZh
-                                    ? '○ 动态视频'
-                                    : '○ Video'}
+                                    ? '动态视频'
+                                    : 'Video'
+                                  : isFocused
+                                    ? isZh
+                                      ? '等自动入库'
+                                      : 'Auto-Catch'
+                                    : isZh
+                                      ? '动态视频'
+                                      : 'Video'}
+                              </span>
                             </span>
-                            <span className="sc-pipeline-arrow">➔</span>
+                            <ArrowRight
+                              size={11}
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="sc-pipeline-arrow"
+                            />
                             <span
                               className={`sc-pipeline-node${
                                 hasVoice ? ' sc-pipeline-node--done' : ''
                               }`}
                             >
-                              {hasVoice
-                                ? spokenLine
-                                  ? isZh
-                                    ? '✓ 台词配音'
-                                    : '✓ Voiceover'
+                              {hasVoice ? (
+                                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                              ) : null}
+                              <span>
+                                {hasVoice
+                                  ? spokenLine
+                                    ? isZh
+                                      ? '台词配音'
+                                      : 'Voiceover'
+                                    : isZh
+                                      ? '纯画面拍'
+                                      : 'Action Only'
                                   : isZh
-                                    ? '✓ 纯画面拍'
-                                    : '✓ Action Only'
-                                : isZh
-                                  ? '○ 台词配音'
-                                  : '○ Voiceover'}
+                                    ? '台词配音'
+                                    : 'Voiceover'}
+                              </span>
                             </span>
                           </div>
 
@@ -2888,7 +3229,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               #{String(bIdx + 1).padStart(2, '0')}
                             </span>
                             <span className={`sc-beat-badge ${kindBadge.toneClass}`}>
-                              {kindBadge.icon} {kindBadge.label}
+                              <BeatKindIcon icon={kindBadge.icon} />
+                              <span>{kindBadge.label}</span>
                             </span>
                             <span className="sc-badge">
                               {formatPlainLensBadge(
@@ -2913,12 +3255,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 color: 'var(--text-secondary)',
                               }}
                             >
-                              <span>
-                                <Volume2
-                                  size={12}
-                                  style={{ verticalAlign: 'middle', marginRight: 4 }}
-                                />
-                                {beat.speakerName ? `${beat.speakerName}：` : ''}「{spokenLine}」
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <Volume2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                                <span>
+                                  {beat.speakerName ? `${beat.speakerName}：` : ''}「{spokenLine}」
+                                </span>
                               </span>
                               {shot?.audioTracks.dialogueTtsPath ? (
                                 <audio
@@ -2932,18 +3273,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           ) : null}
 
                           {isEditingInline ? (
-                            <div
-                              style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 6,
-                                marginTop: 4,
-                                padding: 10,
-                                borderRadius: 8,
-                                background: 'var(--bg-elevated)',
-                                border: '1px solid var(--border-subtle)',
-                              }}
-                            >
+                            <div className="sc-shoot-inline-editor">
                               <input
                                 className="sc-input"
                                 value={beat.narrativeText}
@@ -2982,7 +3312,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                   className="sc-btn sc-btn--sm"
                                   onClick={() => setEditingShootBeatId(null)}
                                 >
-                                  {isZh ? '收起' : 'Done'}
+                                  <span>{isZh ? '收起' : 'Done'}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -2993,7 +3323,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                     setEditingShootBeatId(null);
                                   }}
                                 >
-                                  {isZh ? '🔄 同步至分镜与提词' : '🔄 Sync to Shot'}
+                                  <RefreshCw
+                                    size={12}
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                    className={syncingBeatId === beat.id ? 'sc-icon-spin' : undefined}
+                                  />
+                                  <span>{isZh ? '同步至分镜与提词' : 'Sync to Shot'}</span>
                                 </button>
                               </div>
                             </div>
@@ -3008,7 +3344,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               className="sc-btn sc-btn--primary sc-btn--pill"
                               onClick={() => void handleAdvancePhase('beats_blocking')}
                             >
-                              <span>{isZh ? '⚡ 先生成本拍分镜' : '⚡ Materialize Shot'}</span>
+                              <Zap size={13} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{isZh ? '先生成本拍分镜' : 'Materialize Shot'}</span>
                             </button>
                           ) : !hasKf ? (
                             <button
@@ -3020,14 +3357,19 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               }`}
                               onClick={() => void handleQueueShotKeyframe(shot)}
                             >
+                              {kfQueued || flashKey === `kf_${shot.id}` ? (
+                                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+                              )}
                               <span>
                                 {kfQueued || flashKey === `kf_${shot.id}`
                                   ? isZh
-                                    ? '✓ 已派单生成首帧'
-                                    : '✓ Keyframe Queued'
+                                    ? '已派单生成首帧'
+                                    : 'Keyframe Queued'
                                   : isZh
-                                    ? '✨ 派单生成首帧'
-                                    : '✨ Queue Start Keyframe'}
+                                    ? '派单生成首帧'
+                                    : 'Queue Start Keyframe'}
                               </span>
                             </button>
                           ) : !hasVid ? (
@@ -3038,14 +3380,19 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               }`}
                               onClick={() => void handleCopyFlowPromptForShot(shot)}
                             >
+                              {flowCopied ? (
+                                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <Crosshair size={13} strokeWidth={1.75} aria-hidden="true" />
+                              )}
                               <span>
                                 {flowCopied
                                   ? isZh
-                                    ? '✓ 已复制·等待自动入库'
-                                    : '✓ Copied · Watching Downloads'
+                                    ? '已复制·等待自动入库'
+                                    : 'Copied · Watching Downloads'
                                   : isZh
-                                    ? '🎯 复制提示词去 Flow 拍片（下载自动入库）'
-                                    : '🎯 Copy Prompt for Flow (Auto-Ingest)'}
+                                    ? '复制提示词去 Flow 拍片（下载自动入库）'
+                                    : 'Copy Prompt for Flow (Auto-Ingest)'}
                               </span>
                             </button>
                           ) : !hasVoice ? (
@@ -3057,27 +3404,50 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               disabled={ttsBusyShotId === shot.id}
                               onClick={() => void handleSynthesizeShotVoice(shot)}
                             >
+                              {ttsBusyShotId === shot.id ? (
+                                <RefreshCw
+                                  size={13}
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                  className="sc-icon-spin"
+                                />
+                              ) : ttsDoneFlash ? (
+                                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <Mic size={13} strokeWidth={1.75} aria-hidden="true" />
+                              )}
                               <span>
                                 {ttsBusyShotId === shot.id
                                   ? isZh
-                                    ? '⏳ 配音生成中…'
-                                    : '⏳ Generating Voice…'
+                                    ? '配音生成中…'
+                                    : 'Generating Voice…'
                                   : ttsDoneFlash
                                     ? isZh
-                                      ? '✓ 已配音'
-                                      : '✓ Voice Ready'
+                                      ? '已配音'
+                                      : 'Voice Ready'
                                     : isZh
-                                      ? '🎙 一键生成台词配音'
-                                      : '🎙 Generate Voiceover'}
+                                      ? '一键生成台词配音'
+                                      : 'Generate Voiceover'}
                               </span>
                             </button>
                           ) : (
-                            <span className="sc-badge sc-badge--ready" style={{ padding: '6px 12px', fontSize: 12.5 }}>
-                              {isZh ? '✓ 本拍已就绪' : '✓ Beat Ready'}
+                            <span
+                              className="sc-badge sc-badge--ready"
+                              style={{ padding: '6px 12px', fontSize: 12.5 }}
+                            >
+                              <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{isZh ? '本拍已就绪' : 'Beat Ready'}</span>
                             </span>
                           )}
 
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              gap: 6,
+                              flexWrap: 'wrap',
+                              justifyContent: 'flex-end',
+                            }}
+                          >
                             {shot ? (
                               <>
                                 <button
@@ -3128,12 +3498,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 {/* Bottom Hero Delivery Card */}
                 <div className="sc-story-hero-delivery">
                   <div>
-                    <strong style={{ fontSize: 16 }}>
-                      {isZh
-                        ? '🎬 成片串联与多平台无损交付'
-                        : '🎬 Final Assembly & Lossless NLE Delivery'}
+                    <strong className="sc-story-hero-delivery__title">
+                      <Film size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>
+                        {isZh
+                          ? '成片串联与多平台无损交付'
+                          : 'Final Assembly & Lossless NLE Delivery'}
+                      </span>
                     </strong>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 3 }}>
+                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
                       {isZh
                         ? '下方时间轴已实时挂载全部节拍，可空格键直接预演，或一键导出硬字幕样片、剪映 5.9 草稿与达芬奇工程。'
                         : 'Preview all beats on the timeline dock below, or export subtitled MP4, CapCut draft, or DaVinci Resolve FCPXML.'}
@@ -3150,10 +3523,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                       onOpenExportModal();
                     }}
                   >
+                    <Clapperboard size={15} strokeWidth={1.75} aria-hidden="true" />
                     <span>
                       {isZh
-                        ? '🎬 全流程对齐完毕 · 一键导出成片（MP4 样片 / 剪映草稿 / 达芬奇 FCPXML）'
-                        : '🎬 All Aligned · Export Final Cut (MP4 / CapCut / DaVinci FCPXML)'}
+                        ? '全流程对齐完毕 · 一键导出成片（MP4 样片 / 剪映草稿 / 达芬奇 FCPXML）'
+                        : 'All Aligned · Export Final Cut (MP4 / CapCut / DaVinci FCPXML)'}
                     </span>
                   </button>
                 </div>
@@ -3171,8 +3545,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         wide
         title={
           isZh
-            ? '🌐 借助 Gemini 网页版深度定制制片方案并一键导入'
-            : '🌐 Customize via Gemini Web & Import into Story Studio'
+            ? '借助 Gemini 网页版深度定制制片方案并一键导入'
+            : 'Customize via Gemini Web & Import into Story Studio'
         }
         onClose={() => setGeminiModalOpen(false)}
         closeLabel={isZh ? '关闭' : 'Close'}
@@ -3183,7 +3557,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               className="sc-btn"
               onClick={() => setGeminiModalOpen(false)}
             >
-              {isZh ? '取消' : 'Cancel'}
+              <span>{isZh ? '取消' : 'Cancel'}</span>
             </button>
             <button
               type="button"
@@ -3191,20 +3565,30 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               disabled={!geminiPasteText.trim() || geminiImporting}
               onClick={() => void handleImportFromGemini()}
             >
+              {geminiImporting ? (
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="sc-icon-spin"
+                />
+              ) : (
+                <Zap size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {geminiImporting
                   ? isZh
-                    ? '⏳ 正在解析导入…'
-                    : '⏳ Importing…'
+                    ? '正在解析导入…'
+                    : 'Importing…'
                   : isZh
-                    ? '⚡ 解析并导入为当前剧集制片流程'
-                    : '⚡ Parse & Import into Story Studio'}
+                    ? '解析并导入为当前剧集制片流程'
+                    : 'Parse & Import into Story Studio'}
               </span>
             </button>
           </>
         }
       >
-        <div className="sc-variant-card">
+        <div className="sc-gemini-step">
           <strong style={{ fontSize: 14 }}>
             {isZh
               ? '第一步：确认你想拍的类型与胶片质感，复制大师提问词发给 Gemini'
@@ -3235,16 +3619,19 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               }`}
               onClick={() => void handleCopyGeminiPromptAndOpen(true)}
             >
+              {flashKey === 'gemini_open' ? (
+                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : null}
               <span>
                 {flashKey === 'gemini_open'
                   ? isZh
-                    ? '✓ 已复制提问词，请在打开的 Gemini 页面粘贴发送'
-                    : '✓ Copied! Paste in Gemini Web'
+                    ? '已复制提问词，请在打开的 Gemini 页面粘贴发送'
+                    : 'Copied! Paste in Gemini Web'
                   : isZh
                     ? '复制大师级提问词并打开 Gemini 网页版'
                     : 'Copy Master Prompt & Open Gemini Web'}
               </span>
-              <ExternalLink size={13} />
+              <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
             </button>
 
             <button
@@ -3254,11 +3641,14 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               }`}
               onClick={() => void handleCopyGeminiPromptAndOpen(false)}
             >
+              {flashKey === 'gemini_copy' ? (
+                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : null}
               <span>
                 {flashKey === 'gemini_copy'
                   ? isZh
-                    ? '✓ 已仅复制提问词'
-                    : '✓ Prompt Copied'
+                    ? '已仅复制提问词'
+                    : 'Prompt Copied'
                   : isZh
                     ? '仅复制提问词'
                     : 'Copy Prompt Only'}
@@ -3267,7 +3657,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
           </div>
         </div>
 
-        <div className="sc-variant-card">
+        <div className="sc-gemini-step">
           <strong style={{ fontSize: 14 }}>
             {isZh
               ? '第二步：把 Gemini 的完整回复直接粘贴到下方（支持 Markdown 步骤教程或 JSON）'

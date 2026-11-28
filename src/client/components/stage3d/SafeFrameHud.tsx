@@ -83,7 +83,7 @@ export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
       {/* Non-Blocking 180° Safe Line Banner */}
       {crossedAxis ? (
         <div className="sc-stage3d-hud__axis-alert">
-          <AlertTriangle size={14} />
+          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
           <span>{txt.axisViolationWarning}</span>
         </div>
       ) : null}

@@ -249,10 +249,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         <span
-          className="sc-badge sc-badge--ready"
+          className="sc-badge sc-badge--optical"
           title={`${localHw?.gpuName ?? 'GPU'} · ${activeEncoderName}`}
         >
-          <span className="sc-gpu-dot" />
+          <span className="sc-gpu-dot" aria-hidden="true" />
           <span>{isZh ? '显卡加速就绪' : 'GPU Acceleration Ready'}</span>
         </span>
       </div>
@@ -266,8 +266,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <span className="sc-export-card__icon-wrap">
-                  <FileCode2 size={18} />
+                <span className="sc-export-card__icon-wrap" aria-hidden="true">
+                  <FileCode2 size={18} strokeWidth={1.75} />
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
@@ -310,11 +310,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={() => void triggerExport('fcpxml')}
             >
               {busyFormat === 'fcpxml' ? (
-                <Loader2 size={14} className="sc-spin" />
+                <Loader2 size={14} strokeWidth={1.75} className="sc-spin" aria-hidden="true" />
               ) : justFinished === 'fcpxml' ? (
-                <Check size={14} />
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Sparkles size={14} />
+                <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>
                 {busyFormat === 'fcpxml'
@@ -337,46 +337,54 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <code className="sc-export-path-code" title={fcpxmlRes.outputPath}>
                     {fcpxmlRes.outputPath}
                   </code>
-                  <button
-                    type="button"
-                    className={`sc-btn sc-btn--sm${
-                      copiedKey === 'fcpxml' ? ' sc-btn--success' : ''
-                    }`}
-                    onClick={() => void copyPath('fcpxml', fcpxmlRes.outputPath)}
-                  >
-                    {copiedKey === 'fcpxml' ? <Check size={12} /> : <Copy size={12} />}
-                    <span>
-                      {copiedKey === 'fcpxml'
-                        ? isZh
-                          ? '已复制'
-                          : 'Copied'
-                        : isZh
-                          ? '复制路径'
-                          : 'Copy'}
-                    </span>
-                  </button>
-                </div>
-                <div className="sc-export-actions-row">
-                  {fcpxmlRes.relativeUrl ? (
-                    <a
-                      className="sc-btn sc-btn--sm"
-                      href={fcpxmlRes.relativeUrl}
-                      download
-                      style={{ textDecoration: 'none' }}
-                    >
-                      <Download size={12} />
-                      <span>{isZh ? '下载工程文件' : 'Download .fcpxml'}</span>
-                    </a>
-                  ) : null}
-                  {fcpxmlRes.subtitlePath ? (
                     <button
                       type="button"
-                      className={`sc-btn sc-btn--sm sc-btn--ghost${
-                        copiedKey === 'fcpxml_srt' ? ' sc-btn--success' : ''
+                      className={`sc-btn sc-btn--sm${
+                        copiedKey === 'fcpxml' ? ' sc-btn--success' : ''
                       }`}
-                      onClick={() => void copyPath('fcpxml_srt', fcpxmlRes.subtitlePath!)}
+                      onClick={() => void copyPath('fcpxml', fcpxmlRes.outputPath)}
                     >
-                      {copiedKey === 'fcpxml_srt' ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedKey === 'fcpxml' ? (
+                        <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedKey === 'fcpxml'
+                          ? isZh
+                            ? '已复制'
+                            : 'Copied'
+                          : isZh
+                            ? '复制路径'
+                            : 'Copy'}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="sc-export-actions-row">
+                    {fcpxmlRes.relativeUrl ? (
+                      <a
+                        className="sc-btn sc-btn--sm"
+                        href={fcpxmlRes.relativeUrl}
+                        download
+                        style={{ textDecoration: 'none' }}
+                      >
+                        <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{isZh ? '下载工程文件' : 'Download .fcpxml'}</span>
+                      </a>
+                    ) : null}
+                    {fcpxmlRes.subtitlePath ? (
+                      <button
+                        type="button"
+                        className={`sc-btn sc-btn--sm sc-btn--ghost${
+                          copiedKey === 'fcpxml_srt' ? ' sc-btn--success' : ''
+                        }`}
+                        onClick={() => void copyPath('fcpxml_srt', fcpxmlRes.subtitlePath!)}
+                      >
+                        {copiedKey === 'fcpxml_srt' ? (
+                          <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                       <span>{isZh ? '复制字幕路径' : 'Copy .srt Path'}</span>
                     </button>
                   ) : null}
@@ -391,8 +399,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <span className="sc-export-card__icon-wrap">
-                  <FolderOpen size={18} />
+                <span className="sc-export-card__icon-wrap" aria-hidden="true">
+                  <FolderOpen size={18} strokeWidth={1.75} />
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
@@ -441,11 +449,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={() => void triggerExport('jianying')}
             >
               {busyFormat === 'jianying' ? (
-                <Loader2 size={14} className="sc-spin" />
+                <Loader2 size={14} strokeWidth={1.75} className="sc-spin" aria-hidden="true" />
               ) : justFinished === 'jianying' ? (
-                <Check size={14} />
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <FolderOpen size={14} />
+                <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>
                 {busyFormat === 'jianying'
@@ -475,7 +483,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     }`}
                     onClick={() => void copyPath('jianying', jianyingRes.outputPath)}
                   >
-                    {copiedKey === 'jianying' ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedKey === 'jianying' ? (
+                      <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {copiedKey === 'jianying'
                         ? isZh
@@ -500,8 +512,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <span className="sc-export-card__icon-wrap">
-                  <Clapperboard size={18} />
+                <span className="sc-export-card__icon-wrap" aria-hidden="true">
+                  <Clapperboard size={18} strokeWidth={1.75} />
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
@@ -561,11 +573,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={() => void triggerExport('ffmpeg_mp4')}
             >
               {busyFormat === 'ffmpeg_mp4' ? (
-                <Loader2 size={14} className="sc-spin" />
+                <Loader2 size={14} strokeWidth={1.75} className="sc-spin" aria-hidden="true" />
               ) : justFinished === 'ffmpeg_mp4' ? (
-                <Check size={14} />
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Play size={14} />
+                <Play size={14} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>
                 {busyFormat === 'ffmpeg_mp4'
@@ -595,7 +607,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     }`}
                     onClick={() => void copyPath('roughcut', roughCutRes.outputPath)}
                   >
-                    {copiedKey === 'roughcut' ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedKey === 'roughcut' ? (
+                      <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {copiedKey === 'roughcut'
                         ? isZh
@@ -615,7 +631,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       download
                       style={{ textDecoration: 'none' }}
                     >
-                      <Download size={12} />
+                      <Download size={12} strokeWidth={1.75} aria-hidden="true" />
                       <span>{isZh ? '下载 MP4 样片' : 'Download .mp4'}</span>
                     </a>
                   ) : null}
@@ -636,7 +652,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <strong>
               {isZh ? '样片直接试看（已合成配音与字幕）' : 'MP4 Rough Cut Preview'}
             </strong>
-            <span className="sc-badge">
+            <span className="sc-badge sc-mono">
               {aspectSpec.width}×{aspectSpec.height} · {roughCutRes.durationSec}s
             </span>
           </div>

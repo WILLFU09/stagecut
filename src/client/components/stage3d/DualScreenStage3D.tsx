@@ -19,6 +19,7 @@ import {
   Square,
   Trash2,
   UserPlus,
+  Video,
 } from 'lucide-react';
 import React, {
   useCallback,
@@ -1014,7 +1015,12 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         <div className="sc-stage3d-topbar">
           <div className="sc-stage3d-topbar__left">
             <span className="sc-stage3d-shot-pill" title={shot.title ?? shot.id}>
-              <Compass size={14} className="sc-stage3d-shot-pill__icon" />
+              <Compass
+                size={14}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="sc-stage3d-shot-pill__icon"
+              />
               <strong>#{shot.index}</strong>
               <span className="sc-stage3d-shot-pill__title">{shot.title ?? shot.id}</span>
             </span>
@@ -1046,7 +1052,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
               title={!canSolveThreeCamRig ? txt.axisSingleActorHint : undefined}
               onClick={handleGenerate180ThreeCamRig}
             >
-              {justGeneratedRigs ? <Check size={14} /> : <Sparkles size={14} />}
+              {justGeneratedRigs ? (
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>{justGeneratedRigs ? txt.btnRigReadyDone : txt.btnGenerate180Rigs}</span>
             </button>
 
@@ -1056,7 +1066,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
                 onClick={handleRevertLayoutClick}
               >
-                <RotateCcw size={13} />
+                <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>{txt.btnLoadResetLayout}</span>
               </button>
             ) : null}
@@ -1069,7 +1079,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
               disabled={isSavingLayout}
               onClick={() => void handleSaveLayoutClick()}
             >
-              {justSavedLayout ? <Check size={13} /> : <Save size={13} />}
+              {justSavedLayout ? (
+                <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Save size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {isSavingLayout
                   ? txt.savingLayout
@@ -1102,7 +1116,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                     }`}
                     onClick={() => handleApplyStagePresetCam(cam)}
                   >
-                    <Camera size={12} />
+                    <Camera size={12} strokeWidth={1.75} aria-hidden="true" />
                     <span>{plainLabel}</span>
                   </button>
                 );
@@ -1125,7 +1139,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                         </option>
                       ))}
                     </select>
-                    <span>↔</span>
+                    <span aria-hidden="true">↔</span>
                     <select
                       className="sc-select sc-stage3d-mini-select"
                       value={axisActorBId}
@@ -1147,7 +1161,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   className="sc-stage3d-side-flip-btn sc-stage3d-tactile"
                   onClick={handleFlipSafeSide}
                 >
-                  <FlipHorizontal size={13} />
+                  <FlipHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.btnFlipSafeSide}</span>
                 </button>
               </div>
@@ -1199,7 +1213,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   }`}
                   onClick={() => setTransformMode('translate')}
                 >
-                  <Move size={12} />
+                  <Move size={12} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.modeTranslate}</span>
                 </button>
                 <button
@@ -1209,7 +1223,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   }`}
                   onClick={() => setTransformMode('rotate')}
                 >
-                  <RotateCw size={12} />
+                  <RotateCw size={12} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.modeRotate}</span>
                 </button>
               </div>
@@ -1222,7 +1236,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 title={txt.toggleAxis180Tooltip}
                 onClick={() => setShowAxis180((v) => !v)}
               >
-                <Layers size={12} />
+                <Layers size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>{txt.toggleAxis180Short}</span>
               </button>
             </div>
@@ -1353,14 +1367,14 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                     className="sc-btn sc-btn--sm sc-btn--primary sc-stage3d-tactile"
                     onClick={handlePopulateShotCast}
                   >
-                    <UserPlus size={13} />
+                    <UserPlus size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{txt.btnAutoPopulateActors}</span>
                   </button>
                 ) : null}
               </div>
             ) : (
               <>
-                {/* Actor Pill Selector + 👁 1-Click Look-At Partner */}
+                {/* Actor Pill Selector + 1-Click Look-At Partner */}
                 <div className="sc-stage3d-actor-bar">
                   <div className="sc-stage3d-actor-chips">
                     {localLayout.actors.map((actor) => {
@@ -1377,6 +1391,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                           <span
                             className="sc-stage3d-actor-dot"
                             style={{ backgroundColor: actor.color }}
+                            aria-hidden="true"
                           />
                           <span>{actor.label}</span>
                         </button>
@@ -1407,7 +1422,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                         }`}
                         onClick={handleLookAtPartner}
                       >
-                        {justLookedAt ? <Check size={13} /> : <Eye size={13} />}
+                        {justLookedAt ? (
+                          <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                         <span>{justLookedAt ? txt.lookAtDoneInline : txt.btnLookAtPartner}</span>
                       </button>
                     </div>
@@ -1448,13 +1467,15 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 onClick={() => setActorFineTuneOpen((v) => !v)}
               >
                 <span className="sc-stage3d-disclosure__trigger-left">
-                  <SlidersHorizontal size={13} />
+                  <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     {actorFineTuneOpen ? txt.actorFineTuneCollapse : txt.actorFineTuneExpand}
                   </span>
                 </span>
                 <ChevronDown
                   size={15}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
                   className={`sc-stage3d-disclosure__chevron${
                     actorFineTuneOpen ? ' is-open' : ''
                   }`}
@@ -1586,7 +1607,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                           }))
                         }
                       >
-                        <RotateCcw size={12} />
+                        <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{txt.btnResetHead}</span>
                       </button>
                     ) : null}
@@ -1611,7 +1632,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                           className="sc-btn sc-btn--sm sc-stage3d-tactile"
                           onClick={handleAddCharacterToStage}
                         >
-                          <UserPlus size={12} />
+                          <UserPlus size={12} strokeWidth={1.75} aria-hidden="true" />
                           <span>{txt.btnAddActor}</span>
                         </button>
                       </div>
@@ -1644,7 +1665,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                           className="sc-btn sc-btn--sm sc-btn--danger sc-stage3d-tactile"
                           onClick={() => setConfirmingRemoveActor(true)}
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
                           <span>{txt.btnRemoveActor}</span>
                         </button>
                       )
@@ -1714,7 +1735,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   title={txt.toggleHudTooltip}
                   onClick={() => setShowHud((v) => !v)}
                 >
-                  <Grid size={12} />
+                  <Grid size={12} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.toggleHud}</span>
                 </button>
               </div>
@@ -1882,7 +1903,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                       }`}
                       onClick={() => setIsPreviewingMotion((v) => !v)}
                     >
-                      {isPreviewingMotion ? <Square size={11} /> : <Play size={11} />}
+                      {isPreviewingMotion ? (
+                        <Square size={11} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Play size={11} strokeWidth={1.75} aria-hidden="true" />
+                      )}
                       <span>{isPreviewingMotion ? txt.btnStopPreview : txt.btnPreviewMotion}</span>
                     </button>
 
@@ -1909,7 +1934,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
               </div>
             </div>
 
-            {/* Primary Capture CTA with Inline Loading ➔ ✓ Saved Morph */}
+            {/* Primary Capture CTA with Inline Loading ➔ Saved Morph */}
             <button
               type="button"
               className={`sc-stage3d-capture-btn sc-stage3d-tactile${
@@ -1920,16 +1945,21 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
             >
               {justExported ? (
                 <>
-                  <Check size={16} />
+                  <Check size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.exportedDoneInline}</span>
                 </>
               ) : isExporting ? (
                 <>
-                  <Camera size={16} />
+                  <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.exportingBusy}</span>
                 </>
               ) : (
                 <>
+                  {localMode === 'start_end' ? (
+                    <Video size={16} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+                  )}
                   <span>
                     {localMode === 'start_end' ? txt.btnExportStartEnd : txt.btnExportSingle}
                   </span>
@@ -1947,7 +1977,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                       alt={txt.savedBadgeA}
                     />
                     <span>
-                      <Check size={11} />
+                      <Check size={11} strokeWidth={1.75} aria-hidden="true" />
                       {txt.savedBadgeA}
                     </span>
                   </div>
@@ -1960,7 +1990,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                       alt={txt.savedBadgeB}
                     />
                     <span>
-                      <Check size={11} />
+                      <Check size={11} strokeWidth={1.75} aria-hidden="true" />
                       {txt.savedBadgeB}
                     </span>
                   </div>
@@ -1977,11 +2007,13 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 onClick={() => setCamFineTuneOpen((v) => !v)}
               >
                 <span className="sc-stage3d-disclosure__trigger-left">
-                  <SlidersHorizontal size={13} />
+                  <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{camFineTuneOpen ? txt.camFineTuneCollapse : txt.camFineTuneExpand}</span>
                 </span>
                 <ChevronDown
                   size={15}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
                   className={`sc-stage3d-disclosure__chevron${camFineTuneOpen ? ' is-open' : ''}`}
                 />
               </button>
@@ -2120,7 +2152,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                         className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
                         onClick={() => updateActiveRig((prev) => ({ ...prev, rollDeg: 0 }))}
                       >
-                        <RotateCcw size={12} />
+                        <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
                         <span>{txt.btnResetCamRoll}</span>
                       </button>
                     </div>

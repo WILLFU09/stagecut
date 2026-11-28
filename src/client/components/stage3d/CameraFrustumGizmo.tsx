@@ -105,20 +105,19 @@ const SingleFrustumWireframe: React.FC<SingleFrustumProps> = ({
         <meshBasicMaterial color={effectiveColor} transparent opacity={opacity * 0.8} />
       </mesh>
 
-      {/* Camera Body + Optical Cone */}
+      {/* Camera Body + Optical Cone (Unlit meshBasicMaterial for zero PBR overhead on gizmos) */}
       <group position={rig.position} quaternion={quaternion} onPointerDown={handlePointerDown}>
         <mesh>
           <boxGeometry args={[0.18, 0.13, 0.24]} />
-          <meshStandardMaterial
+          <meshBasicMaterial
             color={effectiveColor}
-            emissive={effectiveColor}
-            emissiveIntensity={active ? 0.45 : 0.18}
-            roughness={0.35}
+            transparent
+            opacity={active ? 0.92 : opacity * 0.85}
           />
         </mesh>
         <mesh position={[0, 0, -0.15]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.055, 0.068, 0.1, 14]} />
-          <meshStandardMaterial color="#0f172a" metalness={0.5} roughness={0.3} />
+          <meshBasicMaterial color="#0f172a" />
         </mesh>
 
         {frustumLines.map((pts, idx) => (

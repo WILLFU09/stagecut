@@ -388,8 +388,12 @@ export const RoomWhitebox: React.FC<RoomWhiteboxProps> = ({
             </Html>
           </group>
 
-          {/* South (+Z) Marker */}
+          {/* South (+Z) Unlit Floor Strip & Marker */}
           <group position={[0, 0.03, halfD + 0.42]}>
+            <mesh position={[0, -0.02, -0.22]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.36, 0.06]} />
+              <meshBasicMaterial color="#34d399" transparent opacity={0.7} />
+            </mesh>
             <Html
               position={[0, 0.18, 0]}
               center
@@ -400,8 +404,12 @@ export const RoomWhitebox: React.FC<RoomWhiteboxProps> = ({
             </Html>
           </group>
 
-          {/* East (+X) Marker */}
+          {/* East (+X) Unlit Floor Strip & Marker */}
           <group position={[halfW + 0.42, 0.03, 0]}>
+            <mesh position={[-0.22, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.06, 0.36]} />
+              <meshBasicMaterial color="#94a3b8" transparent opacity={0.55} />
+            </mesh>
             <Html
               position={[0, 0.18, 0]}
               center
@@ -412,8 +420,12 @@ export const RoomWhitebox: React.FC<RoomWhiteboxProps> = ({
             </Html>
           </group>
 
-          {/* West (-X) Marker */}
+          {/* West (-X) Unlit Floor Strip & Marker */}
           <group position={[-halfW - 0.42, 0.03, 0]}>
+            <mesh position={[0.22, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[0.06, 0.36]} />
+              <meshBasicMaterial color="#94a3b8" transparent opacity={0.55} />
+            </mesh>
             <Html
               position={[0, 0.18, 0]}
               center

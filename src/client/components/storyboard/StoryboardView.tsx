@@ -785,7 +785,12 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
       <aside className="sc-sb-sidebar">
         <div className="sc-sb-sidebar__header">
           <h3 className="sc-sb-sidebar__title">
-            <FolderTree size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+            <FolderTree
+              size={14}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              style={{ verticalAlign: '-2px', marginRight: 6 }}
+            />
             {m2t('navEpisodes')}
           </h3>
           <button
@@ -793,7 +798,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
             className="sc-btn sc-btn--sm"
             onClick={openAddSceneModal}
           >
-            <Plus size={13} />
+            <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('btnAddScene')}</span>
           </button>
         </div>
@@ -811,7 +816,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   onClick={() => onSelectEpisode?.(ep.id)}
                 >
                   <span className="sc-sb-tree-item__name">
-                    <Film size={13} />
+                    <Film size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{ep.title}</span>
                   </span>
                   {isEpActive ? (
@@ -884,20 +889,22 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                     <button
                       type="button"
                       className="sc-btn sc-btn--ghost sc-btn--sm sc-sb-icon-btn"
+                      aria-label={m2t('btnEditScene')}
                       title={m2t('btnEditScene')}
                       onClick={() => setSceneModal({ scene: { ...scene }, isNew: false })}
                     >
-                      <Edit3 size={12} />
+                      <Edit3 size={12} strokeWidth={1.75} aria-hidden="true" />
                     </button>
 
                     {orderedScenes.length > 1 ? (
                       <button
                         type="button"
                         className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm sc-sb-icon-btn"
+                        aria-label={m2t('btnDeleteScene')}
                         title={m2t('btnDeleteScene')}
                         onClick={() => setConfirmDeleteSceneId(scene.id)}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                     ) : null}
                   </div>
@@ -956,7 +963,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
             <div className="sc-sb-toolbar__actions">
               {controlledFocusId === undefined && effectiveFocusShotId ? (
                 <span className="sc-sb-focus-pill">
-                  <Crosshair size={13} />
+                  <Crosshair size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     {m2t('focusPillActive')} ·{' '}
                     {focusedShotMeta
@@ -966,10 +973,11 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   <button
                     type="button"
                     className="sc-sb-focus-pill__close"
+                    aria-label={m2t('btnClearFocus')}
                     title={m2t('btnClearFocus')}
                     onClick={() => void handleDisarmFocus()}
                   >
-                    <X size={12} />
+                    <X size={12} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 </span>
               ) : null}
@@ -980,7 +988,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   className="sc-btn sc-btn--ghost sc-btn--sm"
                   onClick={handleToggleSelectVisible}
                 >
-                  <CheckSquare size={13} />
+                  <CheckSquare size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{allVisibleSelected ? m2t('btnDeselectAll') : m2t('btnSelectAll')}</span>
                 </button>
               ) : null}
@@ -991,7 +999,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   className="sc-btn sc-btn--primary sc-btn--sm"
                   onClick={() => void handleQuickAddShotFromTopBar()}
                 >
-                  <Plus size={13} />
+                  <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnAddShot')}</span>
                 </button>
               ) : null}
@@ -1003,7 +1011,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
         {checkedShotIds.size > 0 ? (
           <div className="sc-sb-floating-batch" role="toolbar" aria-label="Batch Shot Actions">
             <span className="sc-sb-floating-batch__summary sc-tabular-nums">
-              <span className="sc-sb-floating-batch__dot" />
+              <span className="sc-sb-floating-batch__dot" aria-hidden="true" />
               {lang === 'zh' ? (
                 <>
                   {m2t('selectedCountLabel')} <strong>{checkedShotIds.size}</strong>{' '}
@@ -1026,9 +1034,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                 onClick={() => void handleBatchEnqueue('shot_keyframe_a')}
               >
                 {batchSentType === 'shot_keyframe_a' ? (
-                  <Check size={13} />
+                  <Check size={13} strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <Sparkles size={13} />
+                  <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
                 )}
                 <span>
                   {batchSentType === 'shot_keyframe_a'
@@ -1046,9 +1054,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   onClick={() => void handleBatchEnqueue('shot_keyframe_b')}
                 >
                   {batchSentType === 'shot_keyframe_b' ? (
-                    <Check size={13} />
+                    <Check size={13} strokeWidth={1.75} aria-hidden="true" />
                   ) : (
-                    <Layers size={13} />
+                    <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
                   )}
                   <span>
                     {batchSentType === 'shot_keyframe_b'
@@ -1065,7 +1073,11 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                 }`}
                 onClick={() => void handleBatchEnqueue('shot_audio_tts')}
               >
-                {batchSentType === 'shot_audio_tts' ? <Check size={13} /> : <Mic size={13} />}
+                {batchSentType === 'shot_audio_tts' ? (
+                  <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Mic size={13} strokeWidth={1.75} aria-hidden="true" />
+                )}
                 <span>
                   {batchSentType === 'shot_audio_tts'
                     ? m2t('batchFeedbackSent')
@@ -1081,9 +1093,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                 onClick={() => void handleBatchEnqueue('shot_continuity_audit')}
               >
                 {batchSentType === 'shot_continuity_audit' ? (
-                  <Check size={13} />
+                  <Check size={13} strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <ShieldCheck size={13} />
+                  <ShieldCheck size={13} strokeWidth={1.75} aria-hidden="true" />
                 )}
                 <span>
                   {batchSentType === 'shot_continuity_audit'
@@ -1092,21 +1104,21 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                 </span>
               </button>
 
-              <span className="sc-sb-floating-batch__sep" />
+              <span className="sc-sb-floating-batch__sep" aria-hidden="true" />
 
               <button
                 type="button"
                 className="sc-btn sc-btn--ghost sc-btn--sm"
                 onClick={handleClearSelection}
               >
-                <X size={13} />
+                <X size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>{m2t('btnClearSelection')}</span>
               </button>
             </div>
           </div>
         ) : null}
 
-        {/* Scene Sections & Shot Kanban Grids */}
+        {/* Soundstage Scene Strips & Contact-Sheet Shot Grids (Zero Nested Cards) */}
         {scenesToRender.map((scene) => {
           const sceneShotsAll = orderedShots.filter((sh) => sh.sceneId === scene.id);
           const sceneShotsFiltered = sceneShotsAll.filter(matchesShotFilter);
@@ -1153,7 +1165,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                       className="sc-btn sc-btn--ghost sc-btn--sm"
                       onClick={() => handleSelectSceneShots(scene.id)}
                     >
-                      <CheckSquare size={13} />
+                      <CheckSquare size={13} strokeWidth={1.75} aria-hidden="true" />
                       <span>{m2t('btnSelectSceneShots')}</span>
                     </button>
                   ) : null}
@@ -1164,7 +1176,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                       className="sc-btn sc-btn--sm"
                       onClick={() => onOpenStage3D(scene.id, sceneShotsAll[0]?.id)}
                     >
-                      <Box size={13} />
+                      <Box size={13} strokeWidth={1.75} aria-hidden="true" />
                       <span>{m2t('btnEnterStage3d')}</span>
                     </button>
                   ) : null}
@@ -1174,27 +1186,25 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                     className="sc-btn sc-btn--sm"
                     onClick={() => void handleAddShotToScene(scene)}
                   >
-                    <Plus size={13} />
+                    <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{m2t('btnAddShot')}</span>
                   </button>
                 </div>
               </div>
 
               {scene.summary ? (
-                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  {scene.summary}
-                </div>
+                <div className="sc-scene-block__summary">{scene.summary}</div>
               ) : null}
 
               {sceneShotsFiltered.length === 0 ? (
-                <div className="sc-media-empty" style={{ padding: '28px 16px' }}>
+                <div className="sc-media-empty sc-scene-block__empty">
                   <span>{m2t('emptySceneHint')}</span>
                   <button
                     type="button"
                     className="sc-btn sc-btn--primary sc-btn--sm"
                     onClick={() => void handleAddShotToScene(scene)}
                   >
-                    <Plus size={13} />
+                    <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                     <span>{m2t('btnCreateFirstShot')}</span>
                   </button>
                 </div>

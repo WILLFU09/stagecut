@@ -516,7 +516,11 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               className={`sc-btn${feedbackKey === 'flow' ? ' sc-btn--feedback-ok' : ''}`}
               onClick={() => void handleFooterShootInFlow()}
             >
-              {feedbackKey === 'flow' ? <Check size={14} /> : <Copy size={14} />}
+              {feedbackKey === 'flow' ? (
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {feedbackKey === 'flow' ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlow')}
               </span>
@@ -532,14 +536,16 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
             }`}
             onClick={() => void handleSaveChanges()}
           >
-            {feedbackKey === 'save' ? <Check size={14} /> : null}
+            {feedbackKey === 'save' ? (
+              <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : null}
             <span>{feedbackKey === 'save' ? m2t('btnSavedInline') : t('btnSave')}</span>
           </button>
         </>
       }
     >
       <div className="sc-cabin-root">
-        {/* Top 3-Tab Apple Segmented Switcher */}
+        {/* Top 3-Tab Segmented Switcher */}
         <div className="sc-segmented sc-cabin-segmented" role="tablist">
           <button
             type="button"
@@ -550,7 +556,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
             }`}
             onClick={() => setSection('stage3d')}
           >
-            <Box size={14} />
+            <Box size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('cabinTabStage3d')}</span>
           </button>
 
@@ -563,7 +569,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
             }`}
             onClick={() => setSection('candidates')}
           >
-            <Layers size={14} />
+            <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('cabinTabCandidates')}</span>
             <span className="sc-segmented__count sc-tabular-nums">{totalCandidatesCount}</span>
           </button>
@@ -577,7 +583,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
             }`}
             onClick={() => setSection('audio_prompt')}
           >
-            <Volume2 size={14} />
+            <Volume2 size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{m2t('cabinTabAudioPrompt')}</span>
           </button>
         </div>
@@ -688,7 +694,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                         onJumpToWorkspaceStage3d(draft.sceneId, draft.id);
                       }}
                     >
-                      <Box size={14} />
+                      <Box size={14} strokeWidth={1.75} aria-hidden="true" />
                       <span>{m2t('btnJumpWorkspaceStage3d')}</span>
                     </button>
                   </div>
@@ -748,7 +754,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                   className="sc-btn sc-btn--sm"
                   onClick={() => setDraft({ ...draft, interpolationMode: 'start_end' })}
                 >
-                  <Layers size={13} />
+                  <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{m2t('btnEnableStartEnd')}</span>
                 </button>
               </div>
@@ -819,7 +825,11 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       disabled={ttsBusy}
                       onClick={() => void handleTriggerTts()}
                     >
-                      {feedbackKey === 'tts' ? <Check size={14} /> : <Mic size={14} />}
+                      {feedbackKey === 'tts' ? (
+                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Mic size={14} strokeWidth={1.75} aria-hidden="true" />
+                      )}
                       <span>
                         {ttsBusy
                           ? m2t('btnTtsBusy')
@@ -851,7 +861,11 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       disabled={stemsBusy}
                       onClick={() => void handleTriggerStems()}
                     >
-                      {feedbackKey === 'stems' ? <Check size={14} /> : <RefreshCw size={14} />}
+                      {feedbackKey === 'stems' ? (
+                        <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                      )}
                       <span>
                         {stemsBusy
                           ? m2t('btnStemsBusy')
@@ -1058,7 +1072,11 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                           }`}
                           onClick={handleRebuildPrompt}
                         >
-                          {feedbackKey === 'rebuild' ? <Check size={13} /> : <Wand2 size={13} />}
+                          {feedbackKey === 'rebuild' ? (
+                            <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                          )}
                           <span>
                             {feedbackKey === 'rebuild'
                               ? m2t('btnRebuiltInline')
@@ -1074,9 +1092,9 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                           onClick={() => void handleCopyPrompt()}
                         >
                           {feedbackKey === 'copy_prompt' ? (
-                            <Check size={13} />
+                            <Check size={13} strokeWidth={1.75} aria-hidden="true" />
                           ) : (
-                            <Copy size={13} />
+                            <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
                           )}
                           <span>
                             {feedbackKey === 'copy_prompt'
@@ -1197,7 +1215,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                           <img src={blockoutAUrl} alt="Blockout A" />
                         ) : (
                           <div className="sc-media-empty">
-                            <Box size={18} />
+                            <Box size={18} strokeWidth={1.75} aria-hidden="true" />
                             <span>{m2t('labelBlockoutRefA')}</span>
                           </div>
                         )}
@@ -1215,7 +1233,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                             <img src={blockoutBUrl} alt="Blockout B" />
                           ) : (
                             <div className="sc-media-empty">
-                              <Box size={18} />
+                              <Box size={18} strokeWidth={1.75} aria-hidden="true" />
                               <span>{m2t('labelBlockoutRefB')}</span>
                             </div>
                           )}
@@ -1239,9 +1257,9 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       }`}
                     >
                       {draft.continuityAudit.passed ? (
-                        <CheckCircle2 size={12} />
+                        <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
                       ) : (
-                        <AlertTriangle size={12} />
+                        <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
                       )}
                       <span>{draft.continuityAudit.score} / 100</span>
                     </span>
@@ -1256,7 +1274,11 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                     }`}
                     onClick={() => void handleRunLocalAudit()}
                   >
-                    {feedbackKey === 'audit' ? <Check size={13} /> : <ShieldCheck size={13} />}
+                    {feedbackKey === 'audit' ? (
+                      <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck size={13} strokeWidth={1.75} aria-hidden="true" />
+                    )}
                     <span>
                       {feedbackKey === 'audit'
                         ? m2t('btnAuditDoneInline')
@@ -1275,9 +1297,9 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       }}
                     >
                       {feedbackKey === 'agent_audit' ? (
-                        <Check size={13} />
+                        <Check size={13} strokeWidth={1.75} aria-hidden="true" />
                       ) : (
-                        <Sparkles size={13} />
+                        <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
                       )}
                       <span>
                         {feedbackKey === 'agent_audit'

@@ -558,7 +558,7 @@ const StudioShell: React.FC = () => {
               className="sc-context-crumb__back"
               onClick={() => setActiveTab('story')}
             >
-              <ArrowLeft size={13} />
+              <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>
                 {isZh ? '返回剧情导引继续对齐' : 'Back to Story Studio'}
               </span>
@@ -774,7 +774,10 @@ const StudioShell: React.FC = () => {
                       }`}
                       onClick={() => setSelectedShotId(sh.id)}
                     >
-                      #{sh.index} {sh.title ?? sh.id} · {sh.focalLengthMm}mm
+                      <span>
+                        #{sh.index} {sh.title ?? sh.id} ·
+                      </span>
+                      <span className="sc-mono">{sh.focalLengthMm}mm</span>
                     </button>
                   ))}
                 </div>
@@ -866,7 +869,7 @@ const StudioShell: React.FC = () => {
               disabled={!newProjTitle.trim()}
               onClick={() => void handleCreateProject()}
             >
-              <Film size={14} />
+              <Film size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('btnCreate')}</span>
             </button>
           </>
@@ -944,7 +947,11 @@ const StudioShell: React.FC = () => {
               className={`sc-btn${hwRefreshedOk ? ' sc-btn--success' : ''}`}
               onClick={() => void handleRefreshHardware()}
             >
-              {hwRefreshedOk ? <Check size={14} /> : <RefreshCw size={14} />}
+              {hwRefreshedOk ? (
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
                 {hwRefreshedOk
                   ? isZh

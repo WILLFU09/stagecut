@@ -1,4 +1,6 @@
 import {
+  Clapperboard,
+  Crosshair,
   Download,
   Moon,
   Plus,
@@ -73,10 +75,34 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   return (
     <header className="sc-header">
-      {/* Left: Brand + Active Project Context (or Clean New Blank Project Pill in Zero State) */}
+      {/* Left: Cinema Film-Gate Brand + Active Project Context */}
       <div className="sc-header__left">
         <div className="sc-brand" title={t('appSubtitle')}>
-          <span className="sc-brand__dot" />
+          <svg
+            className="sc-brand__mark"
+            width="18"
+            height="18"
+            viewBox="0 0 18 18"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="1.5"
+              y="2.5"
+              width="15"
+              height="13"
+              rx="2.5"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
+            <path
+              d="M4.75 2.5V15.5M13.25 2.5V15.5"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeOpacity="0.42"
+            />
+            <polygon points="7.25,6 12.1,9 7.25,12" fill="var(--accent)" />
+          </svg>
           <span>StageCut</span>
         </div>
 
@@ -143,7 +169,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               aria-label={t('btnNewProject')}
               onClick={onOpenNewProject}
             >
-              <Plus size={15} />
+              <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </>
         ) : (
@@ -152,7 +178,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             className="sc-btn sc-btn--ghost sc-btn--sm sc-btn--pill"
             onClick={onOpenNewProject}
           >
-            <Plus size={14} />
+            <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{isZh ? '新建空白剧集' : 'New Blank Project'}</span>
           </button>
         )}
@@ -171,6 +197,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               }`}
               onClick={() => onSelectTab('story')}
             >
+              <Clapperboard size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('tabStory')}</span>
             </button>
 
@@ -220,7 +247,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </nav>
       ) : null}
 
-      {/* Right: Focused Project Actions (when activeProject exists) + Quiet System Controls */}
+      {/* Right: Focused Project Actions + Quiet System Controls */}
       <div className="sc-header__right">
         {activeProject && focusedShotId ? (
           <span
@@ -231,9 +258,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 : `Watching Downloads folder: next video will auto-import into ${focusedShotId}`
             }
           >
-            <span>
-              {isZh ? '🎯 自动入库中' : '🎯 Auto-Ingest'}
-            </span>
+            <Crosshair size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '自动入库中' : 'Auto-Ingest'}</span>
             {onClearFocusShot ? (
               <button
                 type="button"
@@ -242,7 +268,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 title={isZh ? '停止自动入库' : 'Stop Auto-Ingest'}
                 aria-label={isZh ? '停止自动入库' : 'Stop Auto-Ingest'}
               >
-                <X size={12} />
+                <X size={12} strokeWidth={1.75} aria-hidden="true" />
               </button>
             ) : null}
           </span>
@@ -255,7 +281,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               className="sc-btn sc-btn--sm sc-btn--pill"
               onClick={onOpenWorkshop}
             >
-              <Sparkles size={13} />
+              <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
               <span className="sc-btn-label-hide-sm">
                 {isZh ? '写剧本 / 拆小说' : 'Script & Adapt'}
               </span>
@@ -266,23 +292,25 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={onOpenExport}
             >
-              <Download size={13} />
+              <Download size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>{t('btnExport')}</span>
             </button>
           </>
         ) : null}
 
-        <div className="sc-header__capsule" role="group" aria-label={isZh ? '系统状态与外观' : 'System Controls'}>
+        <div
+          className="sc-header__capsule"
+          role="group"
+          aria-label={isZh ? '系统状态与外观' : 'System Controls'}
+        >
           <button
             type="button"
             className="sc-capsule-btn"
             title={gpuTooltip}
             onClick={onOpenHardware}
           >
-            <span className="sc-gpu-dot" />
-            <span className="sc-gpu-label">
-              {isZh ? '显卡加速就绪' : 'GPU Ready'}
-            </span>
+            <span className="sc-gpu-dot" aria-hidden="true" />
+            <span className="sc-gpu-label">{isZh ? '显卡加速就绪' : 'GPU Ready'}</span>
           </button>
 
           <button
@@ -291,18 +319,22 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title={
               resolvedTheme === 'dark'
                 ? isZh
-                  ? '切换为浅色纸感模式'
-                  : 'Switch to Light Mode'
+                  ? '切换为浅色底片接触印相模式'
+                  : 'Switch to Archival Light Mode'
                 : isZh
-                  ? '切换为深色暗房模式'
-                  : 'Switch to Dark Mode'
+                  ? '切换为深色电影调色台模式'
+                  : 'Switch to Cinema Dark Mode'
             }
             aria-label={
               resolvedTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'
             }
             onClick={toggleTheme}
           >
-            {resolvedTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            {resolvedTheme === 'dark' ? (
+              <Sun size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Moon size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
           </button>
 
           <button
@@ -312,7 +344,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title={t('btnSettings')}
             aria-label={t('btnSettings')}
           >
-            <Settings size={14} />
+            <Settings size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
 
           <button

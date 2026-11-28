@@ -23,8 +23,8 @@ export interface InspirationPreset {
 export const STORY_INSPIRATIONS: readonly InspirationPreset[] = [
   {
     id: 'heiress_cafe',
-    chipZh: '💡 豪门真假千金在街角咖啡馆摊牌，打翻热咖啡露出手腕旧疤',
-    chipEn: '💡 True & fake heiresses confront in a corner cafe; spilled coffee reveals a wrist scar',
+    chipZh: '豪门真假千金在街角咖啡馆摊牌，打翻热咖啡露出手腕旧疤',
+    chipEn: 'True & fake heiresses confront in a corner cafe; spilled coffee reveals a wrist scar',
     premiseZh: '豪门真假千金在深夜街角咖啡馆摊牌，假千金失手打翻热咖啡露出手腕旧疤',
     premiseEn:
       'True and fake heiresses confront each other in a late-night corner cafe; spilled hot coffee exposes an old wrist scar that flips their identities.',
@@ -33,8 +33,8 @@ export const STORY_INSPIRATIONS: readonly InspirationPreset[] = [
   },
   {
     id: 'amnesia_watch',
-    chipZh: '💡 失忆调查员在午夜电梯捡起停在 23:47 的染血怀表',
-    chipEn: '💡 Amnesiac investigator finds a blood-stained pocket watch stopped at 23:47 in a lift',
+    chipZh: '失忆调查员在午夜电梯捡起停在 23:47 的染血怀表',
+    chipEn: 'Amnesiac investigator finds a blood-stained pocket watch stopped at 23:47 in a lift',
     premiseZh: '失忆调查员在停摆的午夜电梯里捡起停在 23:47 的染血怀表，轿厢镜面映出自己正是按下急停的人',
     premiseEn:
       'An amnesiac investigator finds a blood-stained brass pocket watch stopped at 23:47 inside a stalled midnight elevator.',
@@ -43,8 +43,8 @@ export const STORY_INSPIRATIONS: readonly InspirationPreset[] = [
   },
   {
     id: 'boardroom_heir',
-    chipZh: '💡 失踪三年的继承人推开顶楼董事会大门，亮出夺权录音笔',
-    chipEn: '💡 Missing heir enters the rooftop boardroom and slides a live voice recorder onto the desk',
+    chipZh: '失踪三年的继承人推开顶楼董事会大门，亮出夺权录音笔',
+    chipEn: 'Missing heir enters the rooftop boardroom and slides a live voice recorder onto the desk',
     premiseZh: '被宣告失踪三年的集团继承人推开摩天楼总裁办大门，将一支亮着红灯的录音笔推到副总签字笔前',
     premiseEn:
       'Presumed missing for three years, the rightful heir walks into the skyscraper boardroom and slides a live voice recorder right beside the VP’s fountain pen.',
@@ -239,6 +239,8 @@ export interface FilmStockPreset {
   shortZh: string;
   shortEn: string;
   prompt: string;
+  swatchColor: string;
+  swatchSecondary: string;
 }
 
 export const FILM_STOCK_PRESETS: readonly FilmStockPreset[] = [
@@ -247,30 +249,48 @@ export const FILM_STOCK_PRESETS: readonly FilmStockPreset[] = [
     shortZh: 'Kodak Vision3 500T 胶片颗粒质感',
     shortEn: 'Kodak Vision3 500T Film Grain',
     prompt: 'Kodak Vision3 500T 5219 color negative film grain, cinematic halation, organic skin tones',
+    swatchColor: '#f59e0b',
+    swatchSecondary: '#38bdf8',
   },
   {
     id: 'arri_cold',
     shortZh: 'Arri Alexa 冷峻纪实',
     shortEn: 'Arri Alexa Neo-Noir Realism',
     prompt: 'Arri Alexa Mini LF clinical neo-noir contrast, subtle cold steel highlights, natural pores',
+    swatchColor: '#38bdf8',
+    swatchSecondary: '#64748b',
   },
   {
     id: 'wkw_neon',
     shortZh: '王家卫霓虹暗房质感',
-    shortEn: 'Tungsten Neon Darkroom',
+    shortEn: 'Wong Kar-wai Tungsten Neon',
     prompt: 'Wong Kar-wai tungsten neon halation, saturated cyan-amber shadows, atmospheric rain reflections',
+    swatchColor: '#e11d48',
+    swatchSecondary: '#f59e0b',
   },
   {
     id: 'shinkai_luminous',
     shortZh: '新海诚高透光影动画',
-    shortEn: 'Luminous Anime Cinema',
+    shortEn: 'Shinkai Luminous Cinema',
     prompt: 'Makoto Shinkai luminous atmospheric anime cinema, volumetric rim light, crisp cel details',
+    swatchColor: '#0ea5e9',
+    swatchSecondary: '#fbbf24',
+  },
+  {
+    id: 'silver_halide_bw',
+    shortZh: '银盐黑白胶片质感',
+    shortEn: 'Silver Halide B&W',
+    prompt: 'Ilford HP5 Plus 400 silver halide black and white cinema film, sculpted key light, fine halide grain',
+    swatchColor: '#d4d4d8',
+    swatchSecondary: '#52525b',
   },
   {
     id: 'vertical_drama',
     shortZh: '高反差竖屏爽剧质感',
     shortEn: 'High-Contrast Short Drama',
     prompt: 'high-contrast luxury vertical drama lighting, razor-sharp facial rim light, expressive catchlights',
+    swatchColor: '#fb923c',
+    swatchSecondary: '#f43f5e',
   },
 ] as const;
 
@@ -282,38 +302,40 @@ export const ROOM_SHORT_LABELS: Record<RoomPresetId, { zh: string; en: string }>
   alleyway_corner: { zh: '暗巷街角', en: 'Wet Alleyway' },
 };
 
+export type BeatKindIconName = 'flame' | 'zap' | 'refresh' | 'sparkles' | 'crosshair';
+
 export function formatBeatKindBadge(
   kind: StoryBeatKind,
   isZh: boolean,
-): { icon: string; label: string; toneClass: string } {
+): { icon: BeatKindIconName; label: string; toneClass: string } {
   switch (kind) {
     case 'opening_hook':
       return {
-        icon: '🔥',
+        icon: 'flame',
         label: isZh ? '黄金3秒钩子' : '0–3s Hook',
         toneClass: 'sc-beat-badge--hook',
       };
     case 'escalation':
       return {
-        icon: '⚡',
+        icon: 'zap',
         label: isZh ? '冲突升级' : 'Escalation',
         toneClass: 'sc-beat-badge--escalation',
       };
     case 'turn':
       return {
-        icon: '🔄',
+        icon: 'refresh',
         label: isZh ? '剧情反转' : 'Midpoint Turn',
         toneClass: 'sc-beat-badge--turn',
       };
     case 'climax':
       return {
-        icon: '💥',
+        icon: 'sparkles',
         label: isZh ? '情绪高潮' : 'Climax',
         toneClass: 'sc-beat-badge--climax',
       };
     case 'cliffhanger':
       return {
-        icon: '🎯',
+        icon: 'crosshair',
         label: isZh ? '悬念卡点' : 'Cliffhanger',
         toneClass: 'sc-beat-badge--cliff',
       };
@@ -400,27 +422,27 @@ export function getPhaseMeta(
         stepIndex: 1,
         shortTitle: isZh ? '第 1 步 · 对齐故事核与钩子' : 'Step 1 · Story Core & Hook',
         stageHeading: isZh
-          ? '第一阶段：本地母版工程建档与戏剧张力锁死（Step 1–3）'
-          : 'Phase 1: Local Hub Architecture & Dramatic Spine Lock (Step 1–3)',
-        stepRangeLabel: 'Step 1–3',
+          ? '第一阶段：本地母版工程建档与戏剧张力锁死（Step 01–03）'
+          : 'Phase 1: Local Hub Architecture & Dramatic Spine Lock (Step 01–03)',
+        stepRangeLabel: 'Step 01–03',
       };
     case 'cast_sets':
       return {
         stepIndex: 2,
         shortTitle: isZh ? '第 2 步 · 对齐演员定妆与场地' : 'Step 2 · Cast & 3D Sets',
         stageHeading: isZh
-          ? '第二阶段：「四态同构」演员定妆与 3D 方位场地锁死（Step 4–6）'
-          : 'Phase 2: 2×2 Turnaround Cast & Compass-Locked 3D Sets (Step 4–6)',
-        stepRangeLabel: 'Step 4–6',
+          ? '第二阶段：「四态同构」演员定妆与 3D 方位场地锁死（Step 04–06）'
+          : 'Phase 2: 2×2 Turnaround Cast & Compass-Locked 3D Sets (Step 04–06)',
+        stepRangeLabel: 'Step 04–06',
       };
     case 'beats_blocking':
       return {
         stepIndex: 3,
         shortTitle: isZh ? '第 3 步 · 对齐逐拍分镜与 3D 站位' : 'Step 3 · Beats & 3D Blocking',
         stageHeading: isZh
-          ? '第三阶段：逐拍分镜拆解与 180° 防跳轴机位预演（Step 7–9）'
-          : 'Phase 3: Beat-by-Beat Screenplay & 180° Safe Blocking (Step 7–9)',
-        stepRangeLabel: 'Step 7–9',
+          ? '第三阶段：逐拍分镜拆解与 180° 防跳轴机位预演（Step 07–09）'
+          : 'Phase 3: Beat-by-Beat Screenplay & 180° Safe Blocking (Step 07–09)',
+        stepRangeLabel: 'Step 07–09',
       };
     case 'shoot_deliver':
       return {
@@ -498,7 +520,7 @@ export function buildFallbackMasterSopSteps(
       phase: 'outline',
       title: isZh ? '锚定中段反转与集尾悬念卡点' : 'Anchor Midpoint Reversal & Ending Cliffhanger',
       whyExplanation: isZh
-        ? '让观众情绪经历「压迫建立 ➔ 局势反转 ➔ 悬念留白」完整过山车，确认无误后拍板进入定妆阶段。'
+        ? '让观众情绪经历「压迫建立 — 局势反转 — 悬念留白」完整起伏，确认无误后拍板进入定妆阶段。'
         : 'Ensure clear power reversal at the midpoint and an unresolved visual hook on the final frame.',
       actionLabel: isZh ? '完成大纲校对并准备拍板' : 'Confirm Story Spine',
     },

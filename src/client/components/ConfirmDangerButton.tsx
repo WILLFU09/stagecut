@@ -106,7 +106,7 @@ export const ConfirmDangerButton: React.FC<ConfirmDangerButtonProps> = ({
       aria-label={label ?? title}
       onClick={handleArm}
     >
-      {icon ?? <Trash2 size={size === 'sm' ? 13 : 14} />}
+      {icon ?? <Trash2 size={size === 'sm' ? 13 : 14} strokeWidth={1.75} aria-hidden="true" />}
       {label ? <span>{label}</span> : null}
     </button>
   );

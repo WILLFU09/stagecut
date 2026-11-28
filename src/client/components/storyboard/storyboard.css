@@ -26,7 +26,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 @media (max-width: 1024px) {
   .sc-sb-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -68,7 +68,6 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
 }
 
 @media (max-width: 1024px) {
@@ -223,7 +222,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-sb-main {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   min-width: 0;
 }
 
@@ -234,7 +233,6 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
 }
 
 .sc-sb-toolbar__row {
@@ -433,7 +431,6 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 8px var(--accent);
 }
 
 .sc-sb-floating-batch__buttons {
@@ -455,18 +452,17 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 }
 
 /* ============================================================================
-   Scene Block & ShotCard Apple Micro-Interactions
+   Soundstage Scene Strip & Cinema Contact-Sheet ShotCard (Zero Nested Cards!)
    ============================================================================ */
 
 .sc-scene-block {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .sc-scene-block__header {
@@ -475,8 +471,24 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-header, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-scene-block__summary {
+  padding: 0 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  max-width: 74ch;
+}
+
+.sc-scene-block__empty {
+  padding: 28px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-subtle);
 }
 
 .sc-scene-block__title-wrap {
@@ -484,13 +496,21 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sc-scene-block__header .sc-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sc-scene-block__title {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .sc-shot-grid {
@@ -503,18 +523,26 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
 }
 
-/* Shot Card (No outer overflow:hidden so top-right `⋯` popover never clips!) */
+/* Cinema Contact-Sheet Shot Card (Zero shadow at rest, directional lift on hover) */
 .sc-shot-card {
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  box-shadow: none;
   transition:
     border-color 0.2s var(--sc-ease-out-expo),
     box-shadow 0.22s var(--sc-ease-out-expo),
     transform 0.22s var(--sc-ease-out-expo);
+}
+
+.sc-shot-card .sc-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sc-shot-card:hover {
@@ -529,17 +557,21 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-shot-card--selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), var(--shadow-card);
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+  box-shadow: none;
 }
 
 .sc-shot-card--focused {
   border-color: var(--success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 38%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--success) 48%, transparent);
+  outline-offset: 1px;
 }
 
 .sc-shot-card--dragover {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .sc-shot-card__top {
@@ -549,9 +581,18 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 8px;
   padding: 9px 11px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--bg-card-header, var(--bg-elevated));
   border-top-left-radius: calc(var(--radius-md) - 1px);
   border-top-right-radius: calc(var(--radius-md) - 1px);
+}
+
+.sc-shot-card__index {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  flex-shrink: 0;
 }
 
 .sc-shot-card__check-wrap {
@@ -688,7 +729,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   font-weight: 600;
 }
 
-/* Aspect-Locked Cinema Viewport (Inner frame stays cinema-black like an optical monitor) */
+/* Aspect-Locked Cinema Viewport with Optical Viewfinder Corner Reticles */
 .sc-aspect-viewport {
   position: relative;
   width: 100%;
@@ -700,6 +741,61 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   align-items: center;
   justify-content: center;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.sc-aspect-viewport::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.52;
+  background:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) top left / 10px 1px no-repeat,
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) top left / 1px 10px no-repeat,
+    linear-gradient(
+      to left,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) top right / 10px 1px no-repeat,
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) top right / 1px 10px no-repeat,
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) bottom left / 10px 1px no-repeat,
+    linear-gradient(
+      to top,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) bottom left / 1px 10px no-repeat,
+    linear-gradient(
+      to left,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) bottom right / 10px 1px no-repeat,
+    linear-gradient(
+      to top,
+      color-mix(in srgb, var(--optical, #38bdf8) 55%, #38bdf8) 0 10px,
+      transparent 10px
+    ) bottom right / 1px 10px no-repeat;
+  transition: opacity 0.18s var(--sc-ease-out-expo);
+}
+
+.sc-shot-card:hover .sc-aspect-viewport::after {
+  opacity: 0.86;
 }
 
 .sc-aspect-viewport--vertical {
@@ -717,9 +813,10 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-aspect-viewport__overlays {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: 10px;
+  left: 11px;
+  right: 11px;
+  z-index: 3;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -729,19 +826,34 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 /* HUD badges rendered over dark cinema video monitor */
 .sc-badge--hud {
-  background: rgba(15, 23, 42, 0.82);
+  background: rgba(11, 14, 20, 0.84);
   backdrop-filter: blur(8px);
   color: #f1f5f9;
-  border-color: rgba(148, 163, 184, 0.32);
+  border-color: rgba(148, 163, 184, 0.34);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+.sc-badge--hud-lens {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.sc-badge--mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
 }
 
 .sc-aspect-viewport__pip-b {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: 11px;
+  bottom: 10px;
+  z-index: 3;
   width: 68px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(244, 114, 182, 0.7);
+  border: 1px solid rgba(251, 191, 36, 0.72);
   background: #05080f;
   overflow: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
@@ -752,12 +864,13 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   position: absolute;
   bottom: 2px;
   right: 4px;
+  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 9px;
   font-weight: 700;
   padding: 0 4px;
   border-radius: 3px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #f472b6;
+  background: rgba(11, 14, 20, 0.88);
+  color: #fbbf24;
 }
 
 .sc-drop-mask {
@@ -769,9 +882,10 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   justify-content: center;
   padding: 16px;
   text-align: center;
-  background: rgba(2, 132, 199, 0.84);
+  background: rgba(8, 15, 26, 0.9);
+  border: 1px dashed #38bdf8;
   backdrop-filter: blur(6px);
-  color: #ffffff;
+  color: #f8fafc;
   font-weight: 700;
   font-size: 13px;
   opacity: 0;
@@ -829,7 +943,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-shot-card__footer {
   padding: 9px 11px 11px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-surface));
   border-bottom-left-radius: calc(var(--radius-md) - 1px);
   border-bottom-right-radius: calc(var(--radius-md) - 1px);
 }
@@ -880,14 +994,15 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-badge--lens {
   color: var(--text-primary);
   border-color: var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .sc-badge--ab {
-  color: #f472b6;
-  border-color: rgba(244, 114, 182, 0.5);
-  background: rgba(15, 23, 42, 0.86);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(11, 14, 20, 0.86);
 }
 
 .sc-badge--danger {
@@ -1013,7 +1128,8 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-slot-strip--dragover {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  outline-offset: 1px;
 }
 
 .sc-slot-strip__header {
@@ -1068,7 +1184,8 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-candidate-card--active {
   border-color: var(--success);
-  box-shadow: 0 0 0 1px var(--success);
+  outline: 1.5px solid var(--success);
+  outline-offset: -1px;
 }
 
 .sc-audio-stem-grid {
@@ -1100,16 +1217,17 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--accent);
   font-size: 13px;
 }
 
 .sc-audit-issue--error {
-  border-left-color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .sc-audit-issue--warning {
-  border-left-color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
 }
 
 /* ============================================================================

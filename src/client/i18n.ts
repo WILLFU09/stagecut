@@ -5,7 +5,7 @@ export type Locale = 'zh' | 'en';
 const DICTIONARY = {
   zh: {
     appSubtitle: '开源本地 AI 影视与短剧导演工作台',
-    tabStory: '★ 剧情导引',
+    tabStory: '剧情导引',
     tabBible: '角色布景',
     tabStoryboard: '分镜看台',
     tabStage3d: '3D 机位',
@@ -87,7 +87,7 @@ const DICTIONARY = {
   },
   en: {
     appSubtitle: 'Open Local-First AI Cinema & Short-Drama Workstation',
-    tabStory: '★ Story Studio',
+    tabStory: 'Story',
     tabBible: 'Cast & Sets',
     tabStoryboard: 'Storyboard',
     tabStage3d: '3D Stage',

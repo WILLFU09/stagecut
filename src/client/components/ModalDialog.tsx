@@ -107,7 +107,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
               aria-label={closeLabel}
               onClick={() => dialogRef.current?.close()}
             >
-              <X size={16} />
+              <X size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>
           <div className="sc-dialog__body">{children}</div>
