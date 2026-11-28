@@ -1,21 +1,17 @@
 import {
-  BookOpen,
-  Box,
-  Clapperboard,
-  Cpu,
-  Crosshair,
   Download,
-  FolderPlus,
-  Globe,
-  Inbox,
+  Moon,
+  Plus,
   Settings,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import React from 'react';
 import { ASPECT_SPECS } from '../../shared/presets';
 import type { AspectRatio, HardwareProfile, ProjectMeta } from '../../shared/types';
 import { useI18n } from '../i18n';
+import { useTheme } from '../theme';
 
 export type WorkspaceTab = 'storyboard' | 'bible' | 'stage3d' | 'queue';
 
@@ -39,6 +35,12 @@ export interface HeaderBarProps {
   onOpenHardware: () => void;
 }
 
+function formatPlainAspect(ratio: AspectRatio, lang: 'zh' | 'en'): string {
+  if (ratio === '9:16') return lang === 'zh' ? '9:16 竖屏' : '9:16 Vertical';
+  if (ratio === '2.39:1') return lang === 'zh' ? '2.39:1 宽银幕' : '2.39:1 Scope';
+  return lang === 'zh' ? '16:9 横屏' : '16:9 Wide';
+}
+
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   projects,
   activeProject,
@@ -59,23 +61,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenHardware,
 }) => {
   const { lang, toggleLang, t } = useI18n();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const isZh = lang === 'zh';
 
   const aspectSpec = activeProject ? ASPECT_SPECS[activeProject.aspectRatio] : null;
-  const tierBadgeClass =
-    hardware?.tier === 'tier2'
-      ? 'sc-badge sc-badge--tier2'
-      : hardware?.tier === 'tier1'
-        ? 'sc-badge sc-badge--tier1'
-        : 'sc-badge sc-badge--tier0';
-
-  const tierShortLabel = hardware
-    ? `${hardware.tier.toUpperCase()} · ${hardware.preferredEncoder}${
-        hardware.isBlackwell ? ' · sm_120' : ''
-      }`
-    : 'GPU...';
+  const gpuTooltip = hardware
+    ? `${hardware.gpuName} · ${hardware.preferredEncoder} (${isZh ? '点击查看显卡加速详情' : 'Click to inspect GPU details'})`
+    : isZh
+      ? '正在检测显卡与编码加速状态'
+      : 'Checking GPU & video acceleration';
 
   return (
     <header className="sc-header">
+      {/* Left: Compact Project & Aspect Context */}
       <div className="sc-header__left">
         <div className="sc-brand" title={t('appSubtitle')}>
           <span className="sc-brand__dot" />
@@ -83,9 +81,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </div>
 
         <select
-          className="sc-select"
-          style={{ width: 235 }}
-          aria-label="Active Project"
+          className="sc-header-select sc-header-select--project"
+          aria-label={isZh ? '切换剧集' : 'Active Project'}
+          title={activeProject?.title ?? ''}
           value={activeProject?.id ?? ''}
           onChange={(e) => onSelectProject(e.target.value)}
         >
@@ -96,11 +94,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           ))}
         </select>
 
-        {activeProject && activeProject.episodes.length > 0 ? (
+        {activeProject && activeProject.episodes.length > 1 ? (
           <select
-            className="sc-select"
-            style={{ width: 145 }}
-            aria-label="Active Episode"
+            className="sc-header-select sc-header-select--episode"
+            aria-label={isZh ? '切换分集' : 'Active Episode'}
             value={activeEpisodeId}
             onChange={(e) => onSelectEpisode(e.target.value)}
           >
@@ -115,104 +112,108 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         {activeProject && aspectSpec ? (
           onChangeAspectRatio ? (
             <select
-              className="sc-select"
-              style={{ width: 148 }}
-              aria-label="Project Aspect Ratio"
-              title={lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}
+              className="sc-header-select sc-header-select--aspect"
+              aria-label={isZh ? '画面比例' : 'Aspect Ratio'}
+              title={isZh ? aspectSpec.labelZh : aspectSpec.labelEn}
               value={activeProject.aspectRatio}
               onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)}
             >
-              {Object.values(ASPECT_SPECS).map((spec) => (
-                <option key={spec.ratio} value={spec.ratio}>
-                  {spec.ratio} ({spec.width}×{spec.height})
+              {(['9:16', '16:9', '2.39:1'] as const).map((ratio) => (
+                <option key={ratio} value={ratio}>
+                  {formatPlainAspect(ratio, lang)}
                 </option>
               ))}
             </select>
           ) : (
             <span
               className="sc-badge"
-              title={lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}
+              title={isZh ? aspectSpec.labelZh : aspectSpec.labelEn}
             >
-              {aspectSpec.ratio} · {aspectSpec.width}×{aspectSpec.height}
+              {formatPlainAspect(activeProject.aspectRatio, lang)}
             </span>
           )
         ) : null}
 
-        <button type="button" className="sc-btn sc-btn--sm" onClick={onOpenNewProject}>
-          <FolderPlus size={14} />
-          <span>{t('btnNewProject')}</span>
+        <button
+          type="button"
+          className="sc-icon-btn"
+          title={t('btnNewProject')}
+          aria-label={t('btnNewProject')}
+          onClick={onOpenNewProject}
+        >
+          <Plus size={15} />
         </button>
       </div>
 
-      <nav className="sc-header__nav" aria-label="Studio Workspace">
-        <button
-          type="button"
-          className={`sc-tab${activeTab === 'storyboard' ? ' sc-tab--active' : ''}`}
-          onClick={() => onSelectTab('storyboard')}
-        >
-          <Clapperboard size={15} />
-          <span>{t('tabStoryboard')}</span>
-        </button>
+      {/* Center: 1 -> 2 -> 3 -> 4 Self-Explanatory Apple Segmented Workflow Bar */}
+      <nav className="sc-header__nav" aria-label={isZh ? '创作流程导航' : 'Studio Workflow'}>
+        <div className="sc-segmented" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'bible'}
+            className={`sc-segmented__btn${activeTab === 'bible' ? ' sc-segmented__btn--active' : ''}`}
+            onClick={() => onSelectTab('bible')}
+          >
+            <span>{t('tabBible')}</span>
+          </button>
 
-        <button
-          type="button"
-          className={`sc-tab${activeTab === 'bible' ? ' sc-tab--active' : ''}`}
-          onClick={() => onSelectTab('bible')}
-        >
-          <BookOpen size={15} />
-          <span>{t('tabBible')}</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'storyboard'}
+            className={`sc-segmented__btn${activeTab === 'storyboard' ? ' sc-segmented__btn--active' : ''}`}
+            onClick={() => onSelectTab('storyboard')}
+          >
+            <span>{t('tabStoryboard')}</span>
+          </button>
 
-        <button
-          type="button"
-          className={`sc-tab${activeTab === 'stage3d' ? ' sc-tab--active' : ''}`}
-          onClick={() => onSelectTab('stage3d')}
-        >
-          <Box size={15} />
-          <span>{t('tabStage3d')}</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'stage3d'}
+            className={`sc-segmented__btn${activeTab === 'stage3d' ? ' sc-segmented__btn--active' : ''}`}
+            onClick={() => onSelectTab('stage3d')}
+          >
+            <span>{t('tabStage3d')}</span>
+          </button>
 
-        <button
-          type="button"
-          className={`sc-tab${activeTab === 'queue' ? ' sc-tab--active' : ''}`}
-          onClick={() => onSelectTab('queue')}
-        >
-          <Inbox size={15} />
-          <span>{t('tabQueue')}</span>
-          {pendingQueueCount > 0 ? (
-            <span className="sc-badge sc-badge--queued">{pendingQueueCount}</span>
-          ) : null}
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'queue'}
+            className={`sc-segmented__btn${activeTab === 'queue' ? ' sc-segmented__btn--active' : ''}`}
+            onClick={() => onSelectTab('queue')}
+          >
+            <span>{t('tabQueue')}</span>
+            {pendingQueueCount > 0 ? (
+              <span className="sc-segmented__count">{pendingQueueCount}</span>
+            ) : null}
+          </button>
+        </div>
       </nav>
 
+      {/* Right: Focused Actions + Quiet System Controls */}
       <div className="sc-header__right">
         {focusedShotId ? (
           <span
-            className="sc-badge sc-badge--ready"
-            style={{ gap: 6, padding: '4px 9px' }}
+            className="sc-focus-pill"
             title={
-              lang === 'zh'
-                ? '下载夹焦点自动吸片已激活：新下载的 MP4 将自动入库至此镜头'
-                : 'Downloads Focus Auto-Ingest armed for this shot'
+              isZh
+                ? `正在监听下载文件夹：新下载的视频将自动归入镜头 ${focusedShotId}`
+                : `Watching Downloads folder: next video will auto-import into ${focusedShotId}`
             }
           >
-            <Crosshair size={12} />
             <span>
-              {lang === 'zh' ? `吸片: ${focusedShotId}` : `Focus: ${focusedShotId}`}
+              {isZh ? '🎯 自动入库中' : '🎯 Auto-Ingest'}
             </span>
             {onClearFocusShot ? (
               <button
                 type="button"
+                className="sc-focus-pill__close"
                 onClick={onClearFocusShot}
-                style={{
-                  border: 'none',
-                  background: 'transparent',
-                  padding: 0,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  color: 'inherit',
-                }}
-                aria-label="Clear Focus Auto-Ingest"
+                title={isZh ? '停止自动入库' : 'Stop Auto-Ingest'}
+                aria-label={isZh ? '停止自动入库' : 'Stop Auto-Ingest'}
               >
                 <X size={12} />
               </button>
@@ -222,44 +223,78 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <button
           type="button"
-          className={tierBadgeClass}
-          style={{ cursor: 'pointer', padding: '5px 10px' }}
-          title={hardware ? (lang === 'zh' ? hardware.summaryZh : hardware.summaryEn) : ''}
-          onClick={onOpenHardware}
+          className="sc-btn sc-btn--sm sc-btn--pill"
+          onClick={onOpenWorkshop}
         >
-          <Cpu size={13} />
-          <span>{tierShortLabel}</span>
+          <Sparkles size={13} />
+          <span className="sc-btn-label-hide-sm">
+            {isZh ? '写剧本 / 拆小说' : 'Script & Adapt'}
+          </span>
         </button>
 
-        <button type="button" className="sc-btn sc-btn--sm" onClick={onOpenWorkshop}>
-          <Sparkles size={14} />
-          <span>{t('btnScriptWorkshop')}</span>
-        </button>
-
-        <button type="button" className="sc-btn sc-btn--primary sc-btn--sm" onClick={onOpenExport}>
-          <Download size={14} />
+        <button
+          type="button"
+          className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
+          onClick={onOpenExport}
+        >
+          <Download size={13} />
           <span>{t('btnExport')}</span>
         </button>
 
-        <button
-          type="button"
-          className="sc-btn sc-btn--sm"
-          onClick={onOpenSettings}
-          title={t('btnSettings')}
-        >
-          <Settings size={14} />
-          <span>{t('btnSettings')}</span>
-        </button>
+        <div className="sc-header__capsule" role="group" aria-label={isZh ? '系统状态与外观' : 'System Controls'}>
+          <button
+            type="button"
+            className="sc-capsule-btn"
+            title={gpuTooltip}
+            onClick={onOpenHardware}
+          >
+            <span className="sc-gpu-dot" />
+            <span className="sc-gpu-label">
+              {isZh ? '显卡加速就绪' : 'GPU Ready'}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className="sc-btn sc-btn--sm"
-          onClick={toggleLang}
-          title={t('langSwitchTitle')}
-        >
-          <Globe size={14} />
-          <span>{t('langSwitchLabel')}</span>
-        </button>
+          <button
+            type="button"
+            className="sc-capsule-btn sc-capsule-btn--icon"
+            title={
+              resolvedTheme === 'dark'
+                ? isZh
+                  ? '切换为浅色纸感模式'
+                  : 'Switch to Light Mode'
+                : isZh
+                  ? '切换为深色暗房模式'
+                  : 'Switch to Dark Mode'
+            }
+            aria-label={
+              resolvedTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'
+            }
+            onClick={toggleTheme}
+          >
+            {resolvedTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className="sc-capsule-btn sc-capsule-btn--icon"
+            onClick={onOpenSettings}
+            title={t('btnSettings')}
+            aria-label={t('btnSettings')}
+          >
+            <Settings size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="sc-capsule-btn"
+            style={{ padding: '0 8px', fontWeight: 700 }}
+            onClick={toggleLang}
+            title={t('langSwitchTitle')}
+            aria-label={t('langSwitchTitle')}
+          >
+            <span>{t('langSwitchLabel')}</span>
+          </button>
+        </div>
       </div>
     </header>
   );

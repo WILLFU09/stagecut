@@ -1,6 +1,5 @@
 import {
   ChevronDown,
-  ChevronUp,
   Clapperboard,
   Eye,
   EyeOff,
@@ -24,7 +23,7 @@ import {
   type Storyboard,
 } from '../../../shared/types';
 import { saveStoryboardApi, toMediaUrl } from '../../api';
-import { useM2I18n } from '../storyboard/m2I18n';
+import { formatShotSizeLabel, useM2I18n } from '../storyboard/m2I18n';
 import {
   clampShotDuration,
   computeTimelineSlices,
@@ -64,7 +63,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   onSaveStoryboard,
   onNotify,
 }) => {
-  const { m2t } = useM2I18n();
+  const { lang, m2t } = useM2I18n();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
@@ -72,6 +71,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   const [loop, setLoop] = useState(true);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [pxPerSec, setPxPerSec] = useState(64);
+  const [isScrubbing, setIsScrubbing] = useState(false);
 
   const [muteA1, setMuteA1] = useState(false);
   const [muteA2, setMuteA2] = useState(false);
@@ -110,6 +110,51 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   );
   const totalSec = useMemo(() => getTotalTimelineDuration(slices), [slices]);
   const currentSlice = useMemo(() => findSliceAtTime(slices, playheadSec), [slices, playheadSec]);
+
+  const togglePlayPause = useCallback((): void => {
+    if (slices.length === 0) return;
+    setIsPlaying((prev) => {
+      if (!prev && playheadSec >= totalSec - 0.05) {
+        setPlayheadSec(0);
+      }
+      return !prev;
+    });
+  }, [slices.length, playheadSec, totalSec]);
+
+  // Spacebar shortcut to Play / Pause when focus is not inside form fields or an open <dialog>
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.code !== 'Space' && e.key !== ' ') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (slices.length === 0) return;
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return;
+
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          tag === 'BUTTON' ||
+          tag === 'A' ||
+          tag === 'VIDEO' ||
+          tag === 'AUDIO' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+
+      e.preventDefault();
+      togglePlayPause();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [slices.length, togglePlayPause]);
 
   const persistShotDuration = useCallback(
     async (shotId: string, nextDurationRaw: number): Promise<void> => {
@@ -224,7 +269,6 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             : currentSlice.activeVideo?.durationSec ?? currentSlice.durationSec;
 
         if (mediaTime >= naturalDur - 0.04) {
-          // Hold final frame cleanly until slice.endSec
           if (!vidEl.paused) vidEl.pause();
           if (Math.abs(vidEl.currentTime - Math.max(0, naturalDur - 0.05)) > 0.15) {
             try {
@@ -329,6 +373,8 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     const rect = e.currentTarget.getBoundingClientRect();
+    setIsScrubbing(true);
+
     const updateFromClientX = (clientX: number): void => {
       const relX = Math.max(0, clientX - rect.left);
       const sec = Math.max(0, Math.min(totalSec, relX / pxPerSec));
@@ -340,12 +386,15 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     updateFromClientX(e.clientX);
 
     const onMove = (ev: PointerEvent): void => updateFromClientX(ev.clientX);
-    const onUp = (): void => {
+    const onEnd = (): void => {
+      setIsScrubbing(false);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
   };
 
   const handleStartTrimDrag = (
@@ -365,9 +414,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
       setTrimPreview({ shotId: shot.id, durationSec: latestDur });
     };
 
-    const onUp = (): void => {
+    const onEnd = (): void => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
       setTrimPreview(null);
       if (Math.abs(latestDur - baseDur) >= 0.05) {
         void persistShotDuration(shot.id, latestDur);
@@ -375,7 +425,8 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     };
 
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
   };
 
   const handleJumpShot = (delta: -1 | 1): void => {
@@ -401,6 +452,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     ? toMediaUrl(projectId, currentSlice.stillImagePath)
     : '';
   const hasCurrentVideo = Boolean(currentSlice?.activeVideo);
+  const isDraggingTimeline = isScrubbing || trimPreview !== null;
 
   const canvasWidthPx = Math.max(520, Math.ceil((totalSec + 1.5) * pxPerSec));
   const tickStepSec = pxPerSec >= 80 ? 1 : pxPerSec >= 42 ? 2 : 5;
@@ -410,7 +462,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   }
 
   return (
-    <section className="sc-tl-dock" data-slot="m2-timeline-dock">
+    <section
+      className={`sc-tl-dock${collapsed ? ' sc-tl-dock--collapsed' : ''}`}
+      data-slot="m2-timeline-dock"
+    >
       {/* Hidden synchronized audio elements for A1 & A2 */}
       <audio ref={audioA1Ref} preload="auto" style={{ display: 'none' }} />
       <audio ref={audioA2Ref} preload="auto" style={{ display: 'none' }} />
@@ -418,7 +473,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
       {/* Top Transport & Trim Control Bar */}
       <div className="sc-tl-header">
         <div className="sc-tl-header__left">
-          <strong>{m2t('timelineTitle')}</strong>
+          <strong className="sc-tl-title">{m2t('timelineTitle')}</strong>
 
           <button
             type="button"
@@ -434,14 +489,12 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             type="button"
             className="sc-btn sc-btn--primary sc-btn--sm"
             disabled={slices.length === 0}
-            onClick={() => {
-              if (!isPlaying && playheadSec >= totalSec - 0.05) {
-                setPlayheadSec(0);
-              }
-              setIsPlaying((prev) => !prev);
-            }}
+            title={m2t('shortcutSpaceHint')}
+            onClick={togglePlayPause}
           >
-            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            <span className="sc-tl-play-icon" key={isPlaying ? 'pause' : 'play'}>
+              {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            </span>
             <span>{isPlaying ? m2t('btnPause') : m2t('btnPlay')}</span>
           </button>
 
@@ -464,7 +517,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             <Repeat size={13} />
           </button>
 
-          <span className="sc-tl-timecode">
+          <span className="sc-tl-timecode sc-tabular-nums">
             {formatSmpteTimecode(playheadSec, fps)} / {formatSmpteTimecode(totalSec, fps)}
           </span>
         </div>
@@ -473,11 +526,11 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
         {activeShotForTrim ? (
           <div className="sc-tl-header__center">
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              #{String(activeShotForTrim.index).padStart(2, '0')} {m2t('labelShotDurationAdjust')}:
+              #{String(activeShotForTrim.index).padStart(2, '0')} {m2t('labelShotDurationAdjust')}
             </span>
             <button
               type="button"
-              className="sc-btn sc-btn--sm"
+              className="sc-btn sc-btn--sm sc-tabular-nums"
               onClick={() =>
                 void persistShotDuration(
                   activeShotForTrim.id,
@@ -488,12 +541,12 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
               <Minus size={12} />
               <span>0.5s</span>
             </button>
-            <span className="sc-badge">
+            <span className="sc-badge sc-tabular-nums">
               {getEffectiveShotDuration(activeShotForTrim).toFixed(1)}s
             </span>
             <button
               type="button"
-              className="sc-btn sc-btn--sm"
+              className="sc-btn sc-btn--sm sc-tabular-nums"
               onClick={() =>
                 void persistShotDuration(
                   activeShotForTrim.id,
@@ -517,7 +570,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
               min={24}
               max={140}
               step={4}
-              style={{ width: 88 }}
+              style={{ width: 84 }}
               value={pxPerSec}
               onChange={(e) => setPxPerSec(Number(e.target.value))}
             />
@@ -525,266 +578,296 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
           <button
             type="button"
-            className="sc-btn sc-btn--ghost sc-btn--sm"
+            className="sc-btn sc-btn--ghost sc-btn--sm sc-tl-collapse-btn"
+            aria-expanded={!collapsed}
             onClick={() => setCollapsed((prev) => !prev)}
           >
-            {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            <ChevronDown
+              size={14}
+              className={`sc-tl-chevron${collapsed ? ' sc-tl-chevron--collapsed' : ''}`}
+            />
             <span>{collapsed ? m2t('btnExpandTimeline') : m2t('btnCollapseTimeline')}</span>
           </button>
         </div>
       </div>
 
-      {!collapsed ? (
-        slices.length === 0 ? (
-          <div className="sc-media-empty" style={{ padding: '26px 16px' }}>
-            <span>{m2t('timelineEmptyHint')}</span>
-          </div>
-        ) : (
-          <div className="sc-tl-body">
-            {/* Left Aspect-Locked Episode Preview Monitor */}
-            <div className="sc-tl-monitor">
-              <div
-                className={`sc-tl-monitor__screen${
-                  aspectSpec.aspectNum < 1 ? ' sc-tl-monitor__screen--vertical' : ''
-                }`}
-                style={{ aspectRatio: String(aspectSpec.aspectNum) }}
-              >
-                <video
-                  ref={videoRef}
-                  playsInline
-                  muted={hasSeparateStems || muteA1}
-                  style={{ display: hasCurrentVideo ? 'block' : 'none' }}
-                />
-
-                {!hasCurrentVideo && currentStillUrl ? (
-                  <img src={currentStillUrl} alt={currentSlice?.shot.id ?? 'still'} />
-                ) : null}
-
-                {!hasCurrentVideo && !currentStillUrl ? (
-                  <div className="sc-media-empty">
-                    <Clapperboard size={20} />
-                    <span>
-                      {currentSlice
-                        ? `#${currentSlice.shot.index} · ${
-                            currentSlice.shot.title ?? currentSlice.shot.id
-                          }`
-                        : ''}
-                    </span>
-                  </div>
-                ) : null}
-
-                {/* Burned-style S1 Subtitle Overlay */}
-                {showSubtitles && currentSlice?.subtitleText ? (
-                  <div className="sc-tl-subtitle-overlay">
-                    {currentSlice.speakerName ? (
-                      <strong>{currentSlice.speakerName}:</strong>
-                    ) : null}
-                    <span>{currentSlice.subtitleText}</span>
-                  </div>
-                ) : null}
-              </div>
-
-              {currentSlice ? (
-                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  #{String(currentSlice.shot.index).padStart(2, '0')} ·{' '}
-                  {currentSlice.shot.shotSize} {currentSlice.shot.focalLengthMm}mm ·{' '}
-                  {currentSlice.durationSec.toFixed(1)}s
-                </div>
-              ) : null}
+      {/* Final Cut Pro-grade Smooth CSS Grid Collapse Wrapper (1fr <-> 0fr) */}
+      <div
+        className={`sc-tl-collapse-shell${collapsed ? ' sc-tl-collapse-shell--collapsed' : ''}`}
+        aria-hidden={collapsed}
+      >
+        <div className="sc-tl-collapse-inner">
+          {slices.length === 0 ? (
+            <div className="sc-media-empty" style={{ padding: '26px 16px' }}>
+              <span>{m2t('timelineEmptyHint')}</span>
             </div>
-
-            {/* Right Multi-Track Lanes: Ruler + V1 + A1 + A2 + S1 */}
-            <div className="sc-tl-tracks-wrap">
-              <div className="sc-tl-track-headers">
-                <div className="sc-tl-ruler-corner">{aspectSpec.ratio} · {fps}fps</div>
-
-                <div className="sc-tl-track-label">
-                  <span>{m2t('trackV1')}</span>
-                </div>
-
-                <div className="sc-tl-track-label">
-                  <span>{m2t('trackA1')}</span>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    style={{ padding: '2px 5px' }}
-                    title={muteA1 ? m2t('unmuteTrack') : m2t('muteTrack')}
-                    onClick={() => setMuteA1((m) => !m)}
-                  >
-                    {muteA1 ? <VolumeX size={13} color="var(--danger)" /> : <Volume2 size={13} />}
-                  </button>
-                </div>
-
-                <div className="sc-tl-track-label">
-                  <span>{m2t('trackA2')}</span>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    style={{ padding: '2px 5px' }}
-                    title={muteA2 ? m2t('unmuteTrack') : m2t('muteTrack')}
-                    onClick={() => setMuteA2((m) => !m)}
-                  >
-                    {muteA2 ? <VolumeX size={13} color="var(--danger)" /> : <Volume2 size={13} />}
-                  </button>
-                </div>
-
-                <div className="sc-tl-track-label">
-                  <span>{m2t('trackS1')}</span>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    style={{ padding: '2px 5px' }}
-                    title={m2t('toggleSubtitles')}
-                    onClick={() => setShowSubtitles((s) => !s)}
-                  >
-                    {showSubtitles ? <Eye size={13} /> : <EyeOff size={13} color="var(--text-muted)" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="sc-tl-scroll">
-                <div className="sc-tl-canvas" style={{ width: canvasWidthPx }}>
-                  {/* Scrubbable Time Ruler */}
-                  <div className="sc-tl-ruler" onPointerDown={handleRulerPointerDown}>
-                    {rulerTicks.map((sec) => (
-                      <div
-                        key={sec}
-                        className="sc-tl-ruler__tick"
-                        style={{ left: sec * pxPerSec }}
-                      >
-                        {sec}s
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* V1 Video / Keyframe Track */}
-                  <div className="sc-tl-lane">
-                    {slices.map((sl) => {
-                      const left = sl.startSec * pxPerSec;
-                      const width = Math.max(24, sl.durationSec * pxPerSec - 2);
-                      const isSelected =
-                        selectedShotId === sl.shot.id || currentSlice?.shot.id === sl.shot.id;
-                      return (
-                        <div
-                          key={sl.shot.id}
-                          className={`sc-tl-clip sc-tl-clip--v1${
-                            isSelected ? ' sc-tl-clip--v1-active' : ''
-                          }`}
-                          style={{ left, width }}
-                          onClick={() => {
-                            setPlayheadSec(sl.startSec + 0.001);
-                            onSelectShot?.(sl.shot.id);
-                          }}
-                          onDoubleClick={() => onOpenShotCabin?.(sl.shot)}
-                        >
-                          <span>
-                            #{sl.shot.index} {sl.shot.title ?? sl.shot.shotSize} (
-                            {sl.durationSec.toFixed(1)}s)
-                          </span>
-                          <div
-                            className="sc-tl-trim-handle"
-                            onPointerDown={(e) => handleStartTrimDrag(e, sl.shot)}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* A1 Dialogue Track */}
-                  <div className="sc-tl-lane">
-                    {slices.map((sl) => {
-                      const left = sl.startSec * pxPerSec;
-                      const width = Math.max(24, sl.durationSec * pxPerSec - 2);
-                      const hasAudio = Boolean(sl.dialogueAudioPath);
-                      return (
-                        <div
-                          key={sl.shot.id}
-                          className={`sc-tl-clip sc-tl-clip--a1${
-                            hasAudio ? '' : ' sc-tl-clip--empty'
-                          }`}
-                          style={{ left, width }}
-                          onClick={() => {
-                            setPlayheadSec(sl.startSec + 0.001);
-                            onSelectShot?.(sl.shot.id);
-                          }}
-                        >
-                          <span>
-                            {hasAudio
-                              ? `A1 · ${sl.speakerName ?? sl.shot.audioTracks.dialogueEngine ?? 'TTS'}`
-                              : '—'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* A2 Ambience Stem Track */}
-                  <div className="sc-tl-lane">
-                    {slices.map((sl) => {
-                      const left = sl.startSec * pxPerSec;
-                      const width = Math.max(24, sl.durationSec * pxPerSec - 2);
-                      const hasAmb = Boolean(sl.ambienceAudioPath);
-                      return (
-                        <div
-                          key={sl.shot.id}
-                          className={`sc-tl-clip sc-tl-clip--a2${
-                            hasAmb ? '' : ' sc-tl-clip--empty'
-                          }`}
-                          style={{ left, width }}
-                          onClick={() => {
-                            setPlayheadSec(sl.startSec + 0.001);
-                            onSelectShot?.(sl.shot.id);
-                          }}
-                        >
-                          <span>
-                            {hasAmb
-                              ? `A2 · ${sl.shot.audioTracks.stemMode ?? 'Ambience'}`
-                              : '—'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* S1 Subtitle Track */}
-                  <div className="sc-tl-lane">
-                    {slices.map((sl) => {
-                      const left = sl.startSec * pxPerSec;
-                      const width = Math.max(24, sl.durationSec * pxPerSec - 2);
-                      const hasSub = Boolean(sl.subtitleText);
-                      return (
-                        <div
-                          key={sl.shot.id}
-                          className={`sc-tl-clip sc-tl-clip--s1${
-                            hasSub ? '' : ' sc-tl-clip--empty'
-                          }`}
-                          style={{ left, width }}
-                          onClick={() => {
-                            setPlayheadSec(sl.startSec + 0.001);
-                            onSelectShot?.(sl.shot.id);
-                          }}
-                        >
-                          <span>
-                            {hasSub
-                              ? `${sl.speakerName ? `${sl.speakerName}: ` : ''}${sl.subtitleText}`
-                              : '—'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Spanning Playhead Cursor */}
-                  <div
-                    className="sc-tl-playhead"
-                    style={{ left: playheadSec * pxPerSec }}
+          ) : (
+            <div className="sc-tl-body">
+              {/* Left Aspect-Locked Episode Preview Monitor */}
+              <div className="sc-tl-monitor">
+                <div
+                  className={`sc-tl-monitor__screen${
+                    aspectSpec.aspectNum < 1 ? ' sc-tl-monitor__screen--vertical' : ''
+                  }`}
+                  style={{ aspectRatio: String(aspectSpec.aspectNum) }}
+                >
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted={hasSeparateStems || muteA1}
+                    style={{ display: hasCurrentVideo ? 'block' : 'none' }}
                   />
+
+                  {!hasCurrentVideo && currentStillUrl ? (
+                    <img src={currentStillUrl} alt={currentSlice?.shot.id ?? 'still'} />
+                  ) : null}
+
+                  {!hasCurrentVideo && !currentStillUrl ? (
+                    <div className="sc-media-empty">
+                      <Clapperboard size={20} />
+                      <span>
+                        {currentSlice
+                          ? `#${currentSlice.shot.index} · ${
+                              currentSlice.shot.title ?? currentSlice.shot.id
+                            }`
+                          : ''}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {/* Burned-style Subtitle Overlay */}
+                  {showSubtitles && currentSlice?.subtitleText ? (
+                    <div className="sc-tl-subtitle-overlay">
+                      {currentSlice.speakerName ? (
+                        <strong>{currentSlice.speakerName}:</strong>
+                      ) : null}
+                      <span>{currentSlice.subtitleText}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {currentSlice ? (
+                  <div className="sc-tl-monitor__caption sc-tabular-nums">
+                    #{String(currentSlice.shot.index).padStart(2, '0')} ·{' '}
+                    {formatShotSizeLabel(currentSlice.shot.shotSize, lang)}{' '}
+                    {currentSlice.shot.focalLengthMm}mm · {currentSlice.durationSec.toFixed(1)}s
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Right Multi-Track Lanes: Ruler + Video + Dialogue + Ambience + Subtitles */}
+              <div className="sc-tl-tracks-wrap">
+                <div className="sc-tl-track-headers">
+                  <div className="sc-tl-ruler-corner sc-tabular-nums">
+                    {aspectSpec.ratio} · {fps}fps
+                  </div>
+
+                  <div className="sc-tl-track-label">
+                    <span>{m2t('trackV1')}</span>
+                  </div>
+
+                  <div className="sc-tl-track-label">
+                    <span>{m2t('trackA1')}</span>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      style={{ padding: '2px 5px' }}
+                      title={muteA1 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      onClick={() => setMuteA1((m) => !m)}
+                    >
+                      {muteA1 ? (
+                        <VolumeX size={13} color="var(--danger)" />
+                      ) : (
+                        <Volume2 size={13} />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="sc-tl-track-label">
+                    <span>{m2t('trackA2')}</span>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      style={{ padding: '2px 5px' }}
+                      title={muteA2 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      onClick={() => setMuteA2((m) => !m)}
+                    >
+                      {muteA2 ? (
+                        <VolumeX size={13} color="var(--danger)" />
+                      ) : (
+                        <Volume2 size={13} />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="sc-tl-track-label">
+                    <span>{m2t('trackS1')}</span>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      style={{ padding: '2px 5px' }}
+                      title={m2t('toggleSubtitles')}
+                      onClick={() => setShowSubtitles((s) => !s)}
+                    >
+                      {showSubtitles ? (
+                        <Eye size={13} />
+                      ) : (
+                        <EyeOff size={13} color="var(--text-muted)" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="sc-tl-scroll">
+                  <div
+                    className={`sc-tl-canvas${
+                      isDraggingTimeline ? ' sc-tl-canvas--dragging' : ''
+                    }`}
+                    style={{ width: canvasWidthPx }}
+                  >
+                    {/* Scrubbable Time Ruler */}
+                    <div className="sc-tl-ruler" onPointerDown={handleRulerPointerDown}>
+                      {rulerTicks.map((sec) => (
+                        <div
+                          key={sec}
+                          className="sc-tl-ruler__tick sc-tabular-nums"
+                          style={{ left: sec * pxPerSec }}
+                        >
+                          {sec}s
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Video Track */}
+                    <div className="sc-tl-lane">
+                      {slices.map((sl) => {
+                        const left = sl.startSec * pxPerSec;
+                        const width = Math.max(24, sl.durationSec * pxPerSec - 2);
+                        const isSelected =
+                          selectedShotId === sl.shot.id || currentSlice?.shot.id === sl.shot.id;
+                        return (
+                          <div
+                            key={sl.shot.id}
+                            className={`sc-tl-clip sc-tl-clip--v1${
+                              isSelected ? ' sc-tl-clip--v1-active' : ''
+                            }`}
+                            style={{ left, width }}
+                            onClick={() => {
+                              setPlayheadSec(sl.startSec + 0.001);
+                              onSelectShot?.(sl.shot.id);
+                            }}
+                            onDoubleClick={() => onOpenShotCabin?.(sl.shot)}
+                          >
+                            <span className="sc-tabular-nums">
+                              #{sl.shot.index}{' '}
+                              {sl.shot.title ?? formatShotSizeLabel(sl.shot.shotSize, lang)} ·{' '}
+                              {sl.durationSec.toFixed(1)}s
+                            </span>
+                            <div
+                              className="sc-tl-trim-handle"
+                              onPointerDown={(e) => handleStartTrimDrag(e, sl.shot)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Dialogue Voice Track */}
+                    <div className="sc-tl-lane">
+                      {slices.map((sl) => {
+                        const left = sl.startSec * pxPerSec;
+                        const width = Math.max(24, sl.durationSec * pxPerSec - 2);
+                        const hasAudio = Boolean(sl.dialogueAudioPath);
+                        return (
+                          <div
+                            key={sl.shot.id}
+                            className={`sc-tl-clip sc-tl-clip--a1${
+                              hasAudio ? '' : ' sc-tl-clip--empty'
+                            }`}
+                            style={{ left, width }}
+                            onClick={() => {
+                              setPlayheadSec(sl.startSec + 0.001);
+                              onSelectShot?.(sl.shot.id);
+                            }}
+                          >
+                            <span>
+                              {hasAudio
+                                ? sl.speakerName
+                                  ? `${sl.speakerName} · ${m2t('clipDialogueFallback')}`
+                                  : m2t('clipDialogueFallback')
+                                : '—'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Room / Rain Ambience Track (Plain-Language, Never Raw `A2 · demo`!) */}
+                    <div className="sc-tl-lane">
+                      {slices.map((sl) => {
+                        const left = sl.startSec * pxPerSec;
+                        const width = Math.max(24, sl.durationSec * pxPerSec - 2);
+                        const hasAmb = Boolean(sl.ambienceAudioPath);
+                        return (
+                          <div
+                            key={sl.shot.id}
+                            className={`sc-tl-clip sc-tl-clip--a2${
+                              hasAmb ? '' : ' sc-tl-clip--empty'
+                            }`}
+                            style={{ left, width }}
+                            onClick={() => {
+                              setPlayheadSec(sl.startSec + 0.001);
+                              onSelectShot?.(sl.shot.id);
+                            }}
+                          >
+                            <span>{hasAmb ? m2t('clipAmbienceLabel') : '—'}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Subtitle Track */}
+                    <div className="sc-tl-lane">
+                      {slices.map((sl) => {
+                        const left = sl.startSec * pxPerSec;
+                        const width = Math.max(24, sl.durationSec * pxPerSec - 2);
+                        const hasSub = Boolean(sl.subtitleText);
+                        return (
+                          <div
+                            key={sl.shot.id}
+                            className={`sc-tl-clip sc-tl-clip--s1${
+                              hasSub ? '' : ' sc-tl-clip--empty'
+                            }`}
+                            style={{ left, width }}
+                            onClick={() => {
+                              setPlayheadSec(sl.startSec + 0.001);
+                              onSelectShot?.(sl.shot.id);
+                            }}
+                          >
+                            <span>
+                              {hasSub
+                                ? `${sl.speakerName ? `${sl.speakerName}：` : ''}${sl.subtitleText}`
+                                : '—'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* GPU Composited Playhead Cursor */}
+                    <div
+                      className="sc-tl-playhead"
+                      style={{
+                        transform: `translate3d(${playheadSec * pxPerSec}px, 0, 0)`,
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )
-      ) : null}
+          )}
+        </div>
+      </div>
     </section>
   );
 };

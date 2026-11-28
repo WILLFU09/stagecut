@@ -2,7 +2,6 @@ import {
   Check,
   Clapperboard,
   Copy,
-  Cpu,
   Download,
   FileCode2,
   FolderOpen,
@@ -25,13 +24,13 @@ import type {
 import { fetchHardware, fetchSettings, fetchStoryboard } from '../../api';
 import { useI18n } from '../../i18n';
 import { ModalDialog } from '../ModalDialog';
+import './exporters.css';
 import {
   exportFcpxmlApi,
   exportJianyingApi,
   exportRoughCutApi,
   fetchEpisodeExportsApi,
 } from './exportersApi';
-import './exporters.css';
 
 export interface ExportModalProps {
   open: boolean;
@@ -76,6 +75,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const [encoderChoice, setEncoderChoice] = useState<EncoderOverride>('auto');
   const [busyFormat, setBusyFormat] = useState<ExportFormat | null>(null);
+  const [justFinished, setJustFinished] = useState<ExportFormat | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [previewNonce, setPreviewNonce] = useState<number>(() => Date.now());
@@ -154,7 +154,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       try {
         await navigator.clipboard.writeText(text);
         setCopiedKey(key);
-        onNotify?.(isZh ? '输出路径已复制到剪贴板' : 'Output path copied to clipboard');
+        onNotify?.(isZh ? '✓ 导出路径已复制' : '✓ Output path copied');
         window.setTimeout(() => {
           setCopiedKey((prev) => (prev === key ? '' : prev));
         }, 2000);
@@ -182,20 +182,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
 
       setResultsByFormat((prev) => ({ ...prev, [format]: result }));
+      setJustFinished(format);
+      window.setTimeout(() => {
+        setJustFinished((prev) => (prev === format ? null : prev));
+      }, 2200);
       onExportCompleted?.(result);
 
       const label =
         format === 'fcpxml'
-          ? 'FCPXML v1.9'
+          ? isZh
+            ? '达芬奇 / Premiere 专业时间线'
+            : 'DaVinci / Premiere Timeline'
           : format === 'jianying'
             ? isZh
-              ? '剪映 5.9 明文草稿'
-              : 'JianYing 5.9 Draft'
+              ? '剪映 5.9 / CapCut 草稿包'
+              : 'JianYing 5.9 / CapCut Draft'
             : isZh
-              ? `粗剪 MP4 (${result.encoderUsed ?? activeEncoderName})`
-              : `Rough-Cut MP4 (${result.encoderUsed ?? activeEncoderName})`;
+              ? '带字幕 MP4 样片'
+              : 'Subtitled MP4 Rough Cut';
 
-      onNotify?.(isZh ? `${label} 导出成功！` : `${label} exported!`);
+      onNotify?.(isZh ? `✓ ${label} 导出完成！` : `✓ ${label} exported!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
@@ -212,53 +218,50 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     <ModalDialog
       open={open}
       wide
-      title={
-        isZh
-          ? '三大后期非编工程与硬件加速粗剪导出'
-          : 'NLE Multi-Track & Hardware Rough-Cut Exporters'
-      }
+      title={isZh ? '导出成片与后期剪辑工程' : 'Export Video & Editing Projects'}
       onClose={onClose}
       closeLabel={isZh ? '关闭' : 'Close'}
       footer={
         <button type="button" className="sc-btn sc-btn--primary" onClick={onClose}>
-          {isZh ? '完成并关闭' : 'Done'}
+          {isZh ? '完成' : 'Done'}
         </button>
       }
     >
-      {/* Top Episode & Hardware Spec Bar */}
+      {/* Top Episode Summary Bar */}
       <div className="sc-export-summary">
         <div className="sc-export-summary__meta">
           <strong>
             {project?.title ?? resolvedProjectId} · {resolvedEpisodeId.toUpperCase()}
           </strong>
           <span className="sc-badge">
-            {resolvedAspect} ({aspectSpec.width}×{aspectSpec.height} · 24fps)
+            {isZh ? aspectSpec.labelZh : aspectSpec.labelEn}
           </span>
           <span className="sc-badge">
             {isZh
-              ? `${shots.length} 镜 · 总长 ${totalSec.toFixed(1)}s`
+              ? `共 ${shots.length} 镜 · 总长 ${totalSec.toFixed(1)} 秒`
               : `${shots.length} Shots · ${totalSec.toFixed(1)}s`}
           </span>
           <span className="sc-badge">
             {isZh
-              ? `视频 ${videoReadyCount}/${shots.length} · 字幕 ${dialogueCount} 条`
-              : `Videos ${videoReadyCount}/${shots.length} · Subs ${dialogueCount}`}
+              ? `已拍视频 ${videoReadyCount}/${shots.length} · 台词字幕 ${dialogueCount} 条`
+              : `Videos ${videoReadyCount}/${shots.length} · Subtitles ${dialogueCount}`}
           </span>
         </div>
 
-        <span className="sc-badge sc-badge--tier1">
-          <Cpu size={12} />
-          <span>
-            {isZh ? '当前硬编:' : 'Active Encoder:'} {activeEncoderName}
-          </span>
+        <span
+          className="sc-badge sc-badge--ready"
+          title={`${localHw?.gpuName ?? 'GPU'} · ${activeEncoderName}`}
+        >
+          <span className="sc-gpu-dot" />
+          <span>{isZh ? '显卡加速就绪' : 'GPU Acceleration Ready'}</span>
         </span>
       </div>
 
       {errorMsg ? <div className="sc-export-error">{errorMsg}</div> : null}
 
-      {/* Three Exporter Cards */}
+      {/* Three Plain-Language Exporter Cards */}
       <div className="sc-export-cards-grid">
-        {/* Card 1: DaVinci Resolve / Premiere Pro FCPXML v1.9 */}
+        {/* Card 1: DaVinci Resolve / Premiere Pro Professional Timeline */}
         <article className="sc-export-card">
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
@@ -268,30 +271,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
-                    {isZh ? '① 达芬奇 / PR 多轨 FCPXML' : '① DaVinci / Premiere FCPXML'}
+                    {isZh
+                      ? '达芬奇 / Premiere 专业时间线'
+                      : 'DaVinci / Premiere Pro Timeline'}
                   </h3>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    FCPXML v1.9 + UTF-8 .srt
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {isZh ? 'FCPXML 多轨工程 + 外挂字幕 (.srt)' : 'FCPXML v1.9 + UTF-8 .srt'}
                   </span>
                 </div>
               </div>
-              <span className="sc-badge">100/2400s</span>
             </div>
 
             <p className="sc-export-card__desc">
               {isZh
-                ? '输出严格帧对齐的 FCPXML v1.9 时间线与外挂 SRT 字幕：主轨排布视频/静帧兜底，自动挂载独立角色对白轨与纯净环境音效轨。'
-                : 'Generates rational 24fps FCPXML v1.9 + companion .srt with V1 spine video/still fallback, lane -1 dialogue, lane -2 ambience, and lane +1 titles.'}
+                ? '适合导入达芬奇、Premiere Pro 或 Final Cut Pro 做专业调色精剪：自动摆好主画面轨、角色配音轨、环境音效轨与独立字幕文件。'
+                : 'Import straight into DaVinci Resolve, Premiere Pro, or Final Cut Pro with synced video, dialogue, ambience, and subtitle tracks.'}
             </p>
 
             <div className="sc-export-specs">
               <div className="sc-export-specs__row">
-                <span>Spine / Lane +1</span>
-                <strong>V1 Video/Still + Basic Title</strong>
+                <span>{isZh ? '包含轨道' : 'Included Tracks'}</span>
+                <strong>{isZh ? '画面 + 台词 + 环境音 + 字幕' : 'Video + Voice + Ambience + SRT'}</strong>
               </div>
               <div className="sc-export-specs__row">
-                <span>Lane -1 / Lane -2</span>
-                <strong>Dialogue + Ducked Effects</strong>
+                <span>{isZh ? '未拍视频镜头' : 'Missing Video Shots'}</span>
+                <strong>{isZh ? '自动用首帧图占位' : 'Auto Keyframe Placeholder'}</strong>
               </div>
             </div>
           </div>
@@ -299,23 +303,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <button
               type="button"
-              className="sc-btn sc-btn--primary"
+              className={`sc-btn ${
+                justFinished === 'fcpxml' ? 'sc-btn--success' : 'sc-btn--primary'
+              }`}
               disabled={!resolvedProjectId || busyFormat !== null}
               onClick={() => void triggerExport('fcpxml')}
             >
               {busyFormat === 'fcpxml' ? (
                 <Loader2 size={14} className="sc-spin" />
+              ) : justFinished === 'fcpxml' ? (
+                <Check size={14} />
               ) : (
                 <Sparkles size={14} />
               )}
               <span>
                 {busyFormat === 'fcpxml'
                   ? isZh
-                    ? '正在生成 FCPXML...'
-                    : 'Exporting FCPXML...'
-                  : isZh
-                    ? '一键导出 FCPXML + SRT'
-                    : 'Export FCPXML + SRT'}
+                    ? '正在生成时间线…'
+                    : 'Generating Timeline...'
+                  : justFinished === 'fcpxml'
+                    ? isZh
+                      ? '已导出时间线'
+                      : 'Timeline Exported'
+                    : isZh
+                      ? '导出专业时间线'
+                      : 'Export Timeline (.fcpxml)'}
               </span>
             </button>
 
@@ -327,11 +339,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </code>
                   <button
                     type="button"
-                    className="sc-btn sc-btn--sm"
+                    className={`sc-btn sc-btn--sm${
+                      copiedKey === 'fcpxml' ? ' sc-btn--success' : ''
+                    }`}
                     onClick={() => void copyPath('fcpxml', fcpxmlRes.outputPath)}
                   >
                     {copiedKey === 'fcpxml' ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{isZh ? '复制路径' : 'Copy'}</span>
+                    <span>
+                      {copiedKey === 'fcpxml'
+                        ? isZh
+                          ? '已复制'
+                          : 'Copied'
+                        : isZh
+                          ? '复制路径'
+                          : 'Copy'}
+                    </span>
                   </button>
                 </div>
                 <div className="sc-export-actions-row">
@@ -343,17 +365,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       style={{ textDecoration: 'none' }}
                     >
                       <Download size={12} />
-                      <span>{isZh ? '下载 .fcpxml' : 'Download .fcpxml'}</span>
+                      <span>{isZh ? '下载工程文件' : 'Download .fcpxml'}</span>
                     </a>
                   ) : null}
                   {fcpxmlRes.subtitlePath ? (
                     <button
                       type="button"
-                      className="sc-btn sc-btn--sm sc-btn--ghost"
+                      className={`sc-btn sc-btn--sm sc-btn--ghost${
+                        copiedKey === 'fcpxml_srt' ? ' sc-btn--success' : ''
+                      }`}
                       onClick={() => void copyPath('fcpxml_srt', fcpxmlRes.subtitlePath!)}
                     >
-                      <Copy size={12} />
-                      <span>.srt</span>
+                      {copiedKey === 'fcpxml_srt' ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{isZh ? '复制字幕路径' : 'Copy .srt Path'}</span>
                     </button>
                   ) : null}
                 </div>
@@ -362,7 +386,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         </article>
 
-        {/* Card 2: JianYing Pro 5.9 / CapCut Plain-Text Draft */}
+        {/* Card 2: JianYing 5.9 / CapCut Draft */}
         <article className="sc-export-card">
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
@@ -372,39 +396,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
-                    {isZh ? '② 剪映 5.9 / CapCut 草稿' : '② JianYing 5.9 / CapCut Draft'}
+                    {isZh ? '剪映 5.9 / CapCut 草稿包' : 'JianYing 5.9 / CapCut Draft'}
                   </h3>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    draft_content.json + draft_meta_info.json
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {isZh ? '自带全部媒体素材 · 打开剪映直接改' : 'Bundled Media + 4 Synced Tracks'}
                   </span>
                 </div>
               </div>
-              <span className="sc-badge">1e6 µs</span>
             </div>
 
             <p className="sc-export-card__desc">
               {isZh
-                ? '生成免加密明文多轨草稿包（自带本地 assets 媒体副本），微秒级对齐画面轨、花字字幕轨、角色配音轨与自动闪避环境音轨。'
-                : 'Exports unencrypted plain-text CapCut / JianYing 5.9 draft folder with bundled assets and 4 microsecond-synced tracks.'}
+                ? '适合短剧团队快速包装加特效：一键生成包含全部视频、花字字幕、配音与自动压低环境音的完整剪映草稿文件夹。'
+                : 'Ready-to-edit JianYing 5.9 / CapCut draft folder with bundled clips, editable captions, dialogue, and ducked ambience.'}
             </p>
 
             <div className="sc-export-specs">
               <div className="sc-export-specs__row">
-                <span>{isZh ? '轨道结构' : 'Tracks'}</span>
-                <strong>Video + Text + Dialogue + Ambience</strong>
+                <span>{isZh ? '草稿内容' : 'Draft Contents'}</span>
+                <strong>{isZh ? '画面 + 可改字幕 + 双音轨' : 'Clips + Editable Text + Audio'}</strong>
               </div>
               <div className="sc-export-specs__row">
-                <span>{isZh ? '同步剪映目录' : 'Draft Root Sync'}</span>
-                <strong
-                  style={{
-                    maxWidth: 145,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={localSettings?.jianyingDraftRoot || 'Project Exports'}
-                >
-                  {localSettings?.jianyingDraftRoot ? 'Auto-Mirror' : 'Local Exports'}
+                <span>{isZh ? '剪映目录同步' : 'Folder Sync'}</span>
+                <strong>
+                  {localSettings?.jianyingDraftRoot
+                    ? isZh
+                      ? '自动同步至剪映'
+                      : 'Auto-Synced'
+                    : isZh
+                      ? '保存在项目导出夹'
+                      : 'Saved in Project Exports'}
                 </strong>
               </div>
             </div>
@@ -413,23 +434,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <button
               type="button"
-              className="sc-btn sc-btn--primary"
+              className={`sc-btn ${
+                justFinished === 'jianying' ? 'sc-btn--success' : 'sc-btn--primary'
+              }`}
               disabled={!resolvedProjectId || busyFormat !== null}
               onClick={() => void triggerExport('jianying')}
             >
               {busyFormat === 'jianying' ? (
                 <Loader2 size={14} className="sc-spin" />
+              ) : justFinished === 'jianying' ? (
+                <Check size={14} />
               ) : (
                 <FolderOpen size={14} />
               )}
               <span>
                 {busyFormat === 'jianying'
                   ? isZh
-                    ? '正在组装剪映草稿...'
-                    : 'Building Draft...'
-                  : isZh
-                    ? '一键导出剪映明文草稿'
-                    : 'Export JianYing Draft'}
+                    ? '正在打包剪映草稿…'
+                    : 'Packaging Draft...'
+                  : justFinished === 'jianying'
+                    ? isZh
+                      ? '已生成草稿包'
+                      : 'Draft Ready'
+                    : isZh
+                      ? '导出剪映草稿包'
+                      : 'Export JianYing Draft'}
               </span>
             </button>
 
@@ -441,11 +470,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </code>
                   <button
                     type="button"
-                    className="sc-btn sc-btn--sm"
+                    className={`sc-btn sc-btn--sm${
+                      copiedKey === 'jianying' ? ' sc-btn--success' : ''
+                    }`}
                     onClick={() => void copyPath('jianying', jianyingRes.outputPath)}
                   >
                     {copiedKey === 'jianying' ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{isZh ? '复制目录' : 'Copy Dir'}</span>
+                    <span>
+                      {copiedKey === 'jianying'
+                        ? isZh
+                          ? '已复制'
+                          : 'Copied'
+                        : isZh
+                          ? '复制文件夹路径'
+                          : 'Copy Folder'}
+                    </span>
                   </button>
                 </div>
                 {jianyingRes.warnings.length > 0 ? (
@@ -456,7 +495,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         </article>
 
-        {/* Card 3: FFmpeg Hardware-Accelerated Rough-Cut MP4 */}
+        {/* Card 3: Direct Subtitled MP4 Rough Cut */}
         <article className="sc-export-card sc-export-card--highlight">
           <div className="sc-export-card__top">
             <div className="sc-export-card__header">
@@ -466,64 +505,80 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
                 <div>
                   <h3 className="sc-export-card__title">
-                    {isZh ? '③ FFmpeg 硬编带字幕粗剪 MP4' : '③ FFmpeg Hardware Rough-Cut MP4'}
+                    {isZh ? '直接生成带字幕 MP4 样片' : 'Render Subtitled MP4 Rough Cut'}
                   </h3>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {activeEncoderName} · 48kHz Ducking · Burned SRT
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {isZh ? '无需剪辑软件 · 导出即可直接播放分享' : 'Instant Playable MP4 with Subtitles'}
                   </span>
                 </div>
               </div>
-              <span className="sc-badge sc-badge--ready">{activeEncoderName}</span>
+              <span className="sc-badge sc-badge--ready">
+                {isZh ? '推荐审片' : 'Recommended'}
+              </span>
             </div>
 
             <p className="sc-export-card__desc">
               {isZh
-                ? '逐镜归一化偶数画幅并混合对白(1.0)与压低环境音(0.45)，采用导出目录 cwd 隔离烧录硬字幕，100% 免疫 Windows 中文路径与 C: 冒号报错。'
-                : 'Normalizes shots to even dimensions, ducks ambience (0.45) under dialogue (1.0), and burns SRT via cwd-isolated FFmpeg with automatic libx264 fallback.'}
+                ? '直接把整集镜头拼接成一条完整 MP4 视频：说话时自动压低背景环境音，并在画面底部烧录清晰对白字幕。'
+                : 'Renders all shots into a single ready-to-share MP4 video with balanced dialogue, ducked ambience, and burned-in subtitles.'}
             </p>
 
-            <label className="sc-field" style={{ gap: 4 }}>
-              <span className="sc-field__label" style={{ fontSize: 11 }}>
-                {isZh ? 'H.264 编码器选择（失败自动回退 libx264）' : 'H.264 Encoder (auto-fallback to libx264)'}
-              </span>
-              <select
-                className="sc-select"
-                style={{ padding: '5px 8px', fontSize: 12 }}
-                value={encoderChoice}
-                onChange={(e) => setEncoderChoice(e.target.value as EncoderOverride)}
-              >
-                <option value="auto">
-                  Auto ({localHw?.preferredEncoder ?? 'libx264'})
-                </option>
-                <option value="h264_nvenc">h264_nvenc (NVIDIA NVENC)</option>
-                <option value="h264_videotoolbox">h264_videotoolbox (Apple Silicon)</option>
-                <option value="h264_amf">h264_amf (AMD AMF)</option>
-                <option value="h264_qsv">h264_qsv (Intel QSV)</option>
-                <option value="libx264">libx264 (CPU Software)</option>
-              </select>
-            </label>
+            <details className="sc-disclosure">
+              <summary>
+                {isZh
+                  ? `高级：指定视频编码器（当前默认自动加速）`
+                  : `Advanced: Video Encoder (${activeEncoderName})`}
+              </summary>
+              <label className="sc-field" style={{ marginTop: 8 }}>
+                <select
+                  className="sc-select"
+                  style={{ padding: '5px 8px', fontSize: 12 }}
+                  value={encoderChoice}
+                  onChange={(e) => setEncoderChoice(e.target.value as EncoderOverride)}
+                >
+                  <option value="auto">
+                    {isZh
+                      ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
+                      : `Automatic (${localHw?.preferredEncoder ?? 'libx264'})`}
+                  </option>
+                  <option value="h264_nvenc">NVIDIA NVENC (h264_nvenc)</option>
+                  <option value="h264_videotoolbox">Apple VideoToolbox</option>
+                  <option value="h264_amf">AMD AMF (h264_amf)</option>
+                  <option value="h264_qsv">Intel QuickSync (h264_qsv)</option>
+                  <option value="libx264">CPU 通用软件编码 (libx264)</option>
+                </select>
+              </label>
+            </details>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <button
               type="button"
-              className="sc-btn sc-btn--primary"
+              className={`sc-btn ${
+                justFinished === 'ffmpeg_mp4' ? 'sc-btn--success' : 'sc-btn--primary'
+              }`}
               disabled={!resolvedProjectId || busyFormat !== null}
               onClick={() => void triggerExport('ffmpeg_mp4')}
             >
               {busyFormat === 'ffmpeg_mp4' ? (
                 <Loader2 size={14} className="sc-spin" />
+              ) : justFinished === 'ffmpeg_mp4' ? (
+                <Check size={14} />
               ) : (
                 <Play size={14} />
               )}
               <span>
                 {busyFormat === 'ffmpeg_mp4'
                   ? isZh
-                    ? `正在合成粗剪成片 (${activeEncoderName})...`
-                    : `Rendering MP4 (${activeEncoderName})...`
-                  : isZh
-                    ? '一键渲染带字幕粗剪 MP4'
-                    : 'Render Subtitled Rough-Cut MP4'}
+                    ? '正在合成样片…'
+                    : 'Rendering MP4...'
+                  : justFinished === 'ffmpeg_mp4'
+                    ? isZh
+                      ? '样片已生成'
+                      : 'MP4 Rendered'
+                    : isZh
+                      ? '一键合成 MP4 样片'
+                      : 'Render Subtitled MP4'}
               </span>
             </button>
 
@@ -535,17 +590,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </code>
                   <button
                     type="button"
-                    className="sc-btn sc-btn--sm"
+                    className={`sc-btn sc-btn--sm${
+                      copiedKey === 'roughcut' ? ' sc-btn--success' : ''
+                    }`}
                     onClick={() => void copyPath('roughcut', roughCutRes.outputPath)}
                   >
                     {copiedKey === 'roughcut' ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{isZh ? '复制路径' : 'Copy'}</span>
+                    <span>
+                      {copiedKey === 'roughcut'
+                        ? isZh
+                          ? '已复制'
+                          : 'Copied'
+                        : isZh
+                          ? '复制路径'
+                          : 'Copy'}
+                    </span>
                   </button>
                 </div>
                 <div className="sc-export-actions-row">
-                  <span className="sc-badge sc-badge--ready">
-                    Encoder: {roughCutRes.encoderUsed ?? activeEncoderName}
-                  </span>
                   {roughCutRes.relativeUrl ? (
                     <a
                       className="sc-btn sc-btn--sm"
@@ -554,7 +616,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       style={{ textDecoration: 'none' }}
                     >
                       <Download size={12} />
-                      <span>{isZh ? '下载 .mp4' : 'Download .mp4'}</span>
+                      <span>{isZh ? '下载 MP4 样片' : 'Download .mp4'}</span>
                     </a>
                   ) : null}
                 </div>
@@ -572,13 +634,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="sc-roughcut-preview">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <strong>
-              {isZh
-                ? '粗剪成片即时审片预览 (内嵌硬字幕 + 对白混音闪避)'
-                : 'Rendered Rough-Cut MP4 Inline Preview'}
+              {isZh ? '样片直接试看（已合成配音与字幕）' : 'MP4 Rough Cut Preview'}
             </strong>
             <span className="sc-badge">
-              {aspectSpec.width}×{aspectSpec.height} · {roughCutRes.durationSec}s ·{' '}
-              {roughCutRes.encoderUsed ?? activeEncoderName}
+              {aspectSpec.width}×{aspectSpec.height} · {roughCutRes.durationSec}s
             </span>
           </div>
           <video

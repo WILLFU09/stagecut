@@ -1,9 +1,18 @@
-import { AlertTriangle, CheckCircle2, Columns, Sparkles, Star, Trash2, Upload } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Columns,
+  Sparkles,
+  Star,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
 import type { AspectRatio, MediaCandidate, VideoCandidate } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
-import { useM2I18n } from './m2I18n';
+import { formatCandidateSourceLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
 
 export type CandidateSlotKind = 'keyframe_a' | 'keyframe_b' | 'video';
@@ -39,15 +48,26 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
   onQueueRedraw,
   onErrorNotify,
 }) => {
-  const { m2t } = useM2I18n();
+  const { lang, m2t } = useM2I18n();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const redrawTimerRef = useRef<number | null>(null);
 
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareLeftId, setCompareLeftId] = useState<string>('');
   const [compareRightId, setCompareRightId] = useState<string>('');
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [queuedFeedback, setQueuedFeedback] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (redrawTimerRef.current !== null) {
+        window.clearTimeout(redrawTimerRef.current);
+      }
+    };
+  }, []);
 
   const slotTitle =
     kind === 'keyframe_a'
@@ -57,7 +77,9 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
         : m2t('slotVideoTitle');
 
   const acceptMime =
-    kind === 'video' ? 'video/mp4,video/webm,.mp4,.webm' : 'image/png,image/jpeg,image/webp,image/svg+xml';
+    kind === 'video'
+      ? 'video/mp4,video/webm,.mp4,.webm'
+      : 'image/png,image/jpeg,image/webp,image/svg+xml';
 
   const handleIncomingFile = async (file: File | undefined): Promise<void> => {
     if (!file) return;
@@ -80,6 +102,17 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleQueueWithFeedback = (): void => {
+    onQueueRedraw();
+    setQueuedFeedback(true);
+    if (redrawTimerRef.current !== null) {
+      window.clearTimeout(redrawTimerRef.current);
+    }
+    redrawTimerRef.current = window.setTimeout(() => {
+      setQueuedFeedback(false);
+    }, 2000);
   };
 
   const toggleCompare = (): void => {
@@ -118,7 +151,11 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
         e.preventDefault();
         setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
@@ -129,7 +166,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
       <div className="sc-slot-strip__header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <strong>{slotTitle}</strong>
-          <span className="sc-badge">{candidates.length}</span>
+          <span className="sc-badge sc-tabular-nums">{candidates.length}</span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -150,9 +187,13 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
             <span>{m2t('btnUploadCandidate')}</span>
           </button>
 
-          <button type="button" className="sc-btn sc-btn--sm" onClick={onQueueRedraw}>
-            <Sparkles size={13} />
-            <span>{m2t('btnQueueRedraw')}</span>
+          <button
+            type="button"
+            className={`sc-btn sc-btn--sm${queuedFeedback ? ' sc-btn--feedback-ok' : ''}`}
+            onClick={handleQueueWithFeedback}
+          >
+            {queuedFeedback ? <Check size={13} /> : <Sparkles size={13} />}
+            <span>{queuedFeedback ? m2t('btnQueuedInline') : m2t('btnQueueRedraw')}</span>
           </button>
 
           <input
@@ -189,13 +230,13 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                 <span className="sc-field__label">{pane.label}</span>
                 <select
                   className="sc-select"
-                  style={{ width: 185, padding: '3px 7px', fontSize: 12 }}
+                  style={{ width: 195, padding: '3px 7px', fontSize: 12 }}
                   value={pane.selected.id}
                   onChange={(e) => pane.onSelect(e.target.value)}
                 >
                   {candidates.map((cand, cIdx) => (
                     <option key={cand.id} value={cand.id}>
-                      v{cIdx + 1} · {cand.source} ({cand.id.slice(-6)})
+                      v{cIdx + 1} · {formatCandidateSourceLabel(cand.source, lang)}
                     </option>
                   ))}
                 </select>
@@ -211,8 +252,8 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {pane.selected.source}
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {formatCandidateSourceLabel(pane.selected.source, lang)}
                   {isVideoCandidate(pane.selected)
                     ? ` · ${pane.selected.durationSec.toFixed(1)}s`
                     : ''}
@@ -239,14 +280,13 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
       ) : null}
 
       {candidates.length === 0 ? (
-        <div className="sc-prompt-box" style={{ textAlign: 'center', padding: '16px 12px' }}>
-          {m2t('emptyCandidatesHint')}
-        </div>
+        <div className="sc-empty-hint-box">{m2t('emptyCandidatesHint')}</div>
       ) : (
         <div className="sc-candidate-cards">
           {candidates.map((item, idx) => {
             const isActive = item.id === activeId;
             const mismatch = hasAspectMismatch(item);
+            const isConfirming = confirmRemoveId === item.id;
             return (
               <div
                 key={item.id}
@@ -254,7 +294,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontSize: 12, fontWeight: 600 }}>
-                    v{idx + 1} · {item.source}
+                    v{idx + 1} · {formatCandidateSourceLabel(item.source, lang)}
                   </span>
                   {isActive ? (
                     <span className="sc-badge sc-badge--ready">
@@ -296,14 +336,18 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: 6,
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {isVideoCandidate(item) ? `${item.durationSec.toFixed(1)}s` : item.id.slice(-8)}
+                  <span
+                    className="sc-tabular-nums"
+                    style={{ fontSize: 11.5, color: 'var(--text-muted)' }}
+                  >
+                    {isVideoCandidate(item) ? `${item.durationSec.toFixed(1)}s` : `v${idx + 1}`}
                   </span>
 
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    {!isActive ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    {!isActive && !isConfirming ? (
                       <button
                         type="button"
                         className="sc-btn sc-btn--sm"
@@ -313,14 +357,37 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                         <span>{m2t('btnSetActiveTake')}</span>
                       </button>
                     ) : null}
-                    <button
-                      type="button"
-                      className="sc-btn sc-btn--danger sc-btn--sm"
-                      title={m2t('btnRemoveCandidate')}
-                      onClick={() => onRemove(item.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+
+                    {!isConfirming ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm"
+                        title={m2t('btnRemoveCandidate')}
+                        onClick={() => setConfirmRemoveId(item.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    ) : (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="sc-btn sc-btn--sm sc-shot-popover__confirm-btn"
+                          onClick={() => {
+                            setConfirmRemoveId(null);
+                            onRemove(item.id);
+                          }}
+                        >
+                          <span>{m2t('btnConfirmRemoveCandidate')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="sc-btn sc-btn--ghost sc-btn--sm"
+                          onClick={() => setConfirmRemoveId(null)}
+                        >
+                          <span>{m2t('btnCancelDelete')}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

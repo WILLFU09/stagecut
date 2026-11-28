@@ -10,7 +10,7 @@ import {
   isCameraCrossing180Axis,
   type Axis180Geometry,
 } from './poseRigging';
-import { getStage3DText } from './stage3dI18n';
+import { formatPlainCameraPresetLabel, getStage3DText } from './stage3dI18n';
 
 interface SingleFrustumProps {
   rig: StageCameraRig;
@@ -152,7 +152,7 @@ const SingleFrustumWireframe: React.FC<SingleFrustumProps> = ({
             }`}
             style={{ borderColor: effectiveColor }}
           >
-            {label} · {rig.focalLengthMm}mm
+            {label}
           </span>
         </Html>
       </group>
@@ -293,7 +293,7 @@ export const CameraFrustumGizmo: React.FC<CameraFrustumGizmoProps> = ({
                 rig={cam}
                 aspectNum={aspectNum}
                 color="#94a3b8"
-                label={cam.preset.toUpperCase()}
+                label={formatPlainCameraPresetLabel(cam.preset, cam.focalLengthMm, lang)}
                 active={false}
                 crossedAxis={isCameraCrossing180Axis(
                   cam.position,
@@ -312,7 +312,11 @@ export const CameraFrustumGizmo: React.FC<CameraFrustumGizmoProps> = ({
         rig={cameraRigA}
         aspectNum={aspectNum}
         color="#22d3ee"
-        label="RIG A"
+        label={
+          interpolationMode === 'start_end'
+            ? `${txt.frustumStartA} · ${cameraRigA.focalLengthMm}mm`
+            : `${txt.frustumCurrentCam} · ${cameraRigA.focalLengthMm}mm`
+        }
         active={activeSlot === 'A' || interpolationMode === 'single'}
         crossedAxis={crossedA}
         coneLength={1.4}
@@ -327,7 +331,7 @@ export const CameraFrustumGizmo: React.FC<CameraFrustumGizmoProps> = ({
             rig={cameraRigB}
             aspectNum={aspectNum}
             color="#fbbf24"
-            label="RIG B"
+            label={`${txt.frustumEndB} · ${cameraRigB.focalLengthMm}mm`}
             active={activeSlot === 'B'}
             crossedAxis={crossedB}
             coneLength={1.32}

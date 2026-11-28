@@ -217,9 +217,14 @@ export const FallbackSandbox2D: React.FC<FallbackSandbox2DProps> = ({
       ctx.restore();
     };
 
-    drawCam2D(cameraRigA, '#22d3ee', 'Rig A', activeSlot === 'A' || interpolationMode === 'single');
+    drawCam2D(
+      cameraRigA,
+      '#22d3ee',
+      interpolationMode === 'start_end' ? txt.frustumStartA : txt.frustumCurrentCam,
+      activeSlot === 'A' || interpolationMode === 'single',
+    );
     if (interpolationMode === 'start_end' && cameraRigB) {
-      drawCam2D(cameraRigB, '#fbbf24', 'Rig B', activeSlot === 'B');
+      drawCam2D(cameraRigB, '#fbbf24', txt.frustumEndB, activeSlot === 'B');
       const [ax, az] = worldToScreen(cameraRigA.position[0], cameraRigA.position[2], w, h);
       const [bx, bz] = worldToScreen(cameraRigB.position[0], cameraRigB.position[2], w, h);
       ctx.save();

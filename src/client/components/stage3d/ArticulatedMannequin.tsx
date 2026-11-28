@@ -6,6 +6,7 @@ import { MANNEQUIN_POSES } from '../../../shared/presets';
 import type { StageActorState, Vec3Tuple } from '../../../shared/types';
 import type { Locale } from '../../i18n';
 import { clamp, degToRad } from './poseRigging';
+import { getStage3DText } from './stage3dI18n';
 
 export interface ArticulatedMannequinProps {
   actor: StageActorState;
@@ -29,6 +30,7 @@ export const ArticulatedMannequin: React.FC<ArticulatedMannequinProps> = ({
   groupRefCallback,
 }) => {
   const poseSpec = MANNEQUIN_POSES[actor.pose] ?? MANNEQUIN_POSES.standing_neutral;
+  const txt = getStage3DText(lang);
   const heightM = clamp((actor.heightCm || 175) / 100, 1.25, 2.25);
 
   // Proportional anatomical segments scaled to total heightM
@@ -316,9 +318,7 @@ export const ArticulatedMannequin: React.FC<ArticulatedMannequinProps> = ({
           >
             <span className="sc-stage3d-actor-dot" style={{ backgroundColor: actor.color }} />
             <strong>{actor.label}</strong>
-            <span>
-              {actor.heightCm}cm · {lang === 'zh' ? poseSpec.nameZh : poseSpec.nameEn}
-            </span>
+            <span>{txt.poseLabels[actor.pose] ?? (lang === 'zh' ? poseSpec.nameZh : poseSpec.nameEn)}</span>
           </div>
         </Html>
       ) : null}

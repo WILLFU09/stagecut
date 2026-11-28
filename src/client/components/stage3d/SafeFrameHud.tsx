@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import React from 'react';
-import { ASPECT_SPECS, computeVerticalFovDeg, type AspectRatio } from '../../../shared/presets';
+import { ASPECT_SPECS, type AspectRatio } from '../../../shared/presets';
 import type { InterpolationMode, StageCameraRig } from '../../../shared/types';
 import type { Locale } from '../../i18n';
 import { getStage3DText } from './stage3dI18n';
@@ -31,8 +31,8 @@ export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
   }
 
   const spec = ASPECT_SPECS[aspectRatio] ?? ASPECT_SPECS['16:9'];
-  const vFov = computeVerticalFovDeg(activeRig.focalLengthMm, spec.aspectNum);
   const txt = getStage3DText(lang);
+  const lensInfo = txt.lensLabels[activeRig.focalLengthMm] ?? txt.lensLabels[35];
 
   return (
     <div className="sc-stage3d-hud" aria-hidden="true">
@@ -50,14 +50,13 @@ export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
             <div className="sc-stage3d-hud__crosshair" />
           </div>
 
-          {/* 80% Title / Subtitle Safe Bottom Zone Tick */}
+          {/* 80% Title / Subtitle Safe Inner Zone */}
           <div className="sc-stage3d-hud__title-safe" />
 
-          {/* Top Telemetry Pills */}
+          {/* Clean Plain-Language Telemetry Pills (Zero raw vFOV math!) */}
           <div className="sc-stage3d-hud__topbar">
             <span className="sc-stage3d-hud__pill">
-              <strong>{activeRig.focalLengthMm}mm</strong> · vFOV {vFov}° · {spec.ratio} (
-              {spec.previewWidth}×{spec.previewHeight})
+              <strong>{lensInfo.short}</strong> · {spec.ratio}
             </span>
 
             <span
@@ -70,18 +69,18 @@ export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
               }`}
             >
               {isPreviewingMotion
-                ? 'A ➔ B MOTION'
+                ? txt.hudMotionPreview
                 : interpolationMode === 'start_end'
                   ? activeSlot === 'B'
                     ? txt.slotFrameB
                     : txt.slotFrameA
-                  : txt.slotFrameA}
+                  : txt.hudLiveFrame}
             </span>
           </div>
         </>
       ) : null}
 
-      {/* Non-Blocking 180° Axis Violation Banner */}
+      {/* Non-Blocking 180° Safe Line Banner */}
       {crossedAxis ? (
         <div className="sc-stage3d-hud__axis-alert">
           <AlertTriangle size={14} />

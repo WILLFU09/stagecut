@@ -1,4 +1,4 @@
-import { Film, RefreshCw } from 'lucide-react';
+import { Check, Film, RefreshCw, X } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../shared/presets';
 import {
@@ -56,6 +56,7 @@ import {
 } from './components/storyboard/StoryboardView';
 import { TimelineDock } from './components/timeline/TimelineDock';
 import { I18nProvider, useI18n } from './i18n';
+import { ThemeProvider } from './theme';
 
 const EMPTY_BIBLE: SeriesBible = {
   schemaVersion: SCHEMA_VERSION,
@@ -64,8 +65,11 @@ const EMPTY_BIBLE: SeriesBible = {
   props: [],
 };
 
+const QUICKSTART_DISMISS_KEY = 'stagecut_quickstart_dismissed';
+
 const StudioShell: React.FC = () => {
   const { lang, t } = useI18n();
+  const isZh = lang === 'zh';
 
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [settings, setSettings] = useState<LocalComputeSettings | null>(null);
@@ -82,9 +86,21 @@ const StudioShell: React.FC = () => {
   const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [queue, setQueue] = useState<AgentQueueFile | null>(null);
 
+  // Quick-start 3-step onboarding strip (persisted dismiss)
+  const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return window.localStorage.getItem(QUICKSTART_DISMISS_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
   // Shot Refinement Cabin modal state
   const [cabinShotId, setCabinShotId] = useState<string | null>(null);
-  const [cabinInitialTab, setCabinInitialTab] = useState<CabinTab>('candidates');
+  const [cabinInitialTab, setCabinInitialTab] = useState<CabinTab | undefined>(undefined);
 
   const [toast, setToast] = useState<string>('');
   const toastTimerRef = useRef<number | null>(null);
@@ -99,6 +115,7 @@ const StudioShell: React.FC = () => {
   );
 
   const [hwModalOpen, setHwModalOpen] = useState(false);
+  const [hwRefreshedOk, setHwRefreshedOk] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [workshopModalOpen, setWorkshopModalOpen] = useState(false);
@@ -112,6 +129,15 @@ const StudioShell: React.FC = () => {
       setToast('');
     }, 2800);
   }, []);
+
+  const handleDismissQuickStart = (): void => {
+    setQuickStartDismissed(true);
+    try {
+      window.localStorage.setItem(QUICKSTART_DISMISS_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
@@ -300,9 +326,9 @@ const StudioShell: React.FC = () => {
     const updated = await updateProjectApi(activeProject.id, { aspectRatio: nextRatio });
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     showToast(
-      lang === 'zh'
-        ? `画幅已切换为 ${ASPECT_SPECS[nextRatio].labelZh}`
-        : `Aspect ratio switched to ${ASPECT_SPECS[nextRatio].labelEn}`,
+      isZh
+        ? `✓ 画面比例已切换为 ${ASPECT_SPECS[nextRatio].labelZh}`
+        : `✓ Aspect ratio switched to ${ASPECT_SPECS[nextRatio].labelEn}`,
     );
   };
 
@@ -409,9 +435,9 @@ const StudioShell: React.FC = () => {
     });
     setFocusedShotId(status.focus?.shotId ?? shot.id);
     showToast(
-      lang === 'zh'
-        ? `已复制 Veo 3.1 提示词并锁定下载夹吸片至 ${shot.id}`
-        : `Copied Veo 3.1 prompt & armed Downloads Auto-Ingest for ${shot.id}`,
+      isZh
+        ? `✓ 已复制拍片提示词，下载视频后将自动归入镜头 ${shot.id}`
+        : `✓ Prompt copied! Next downloaded video will auto-import into ${shot.id}`,
     );
   };
 
@@ -423,6 +449,8 @@ const StudioShell: React.FC = () => {
   const handleRefreshHardware = async (): Promise<void> => {
     const refreshed = await fetchHardware(true);
     setHardware(refreshed);
+    setHwRefreshedOk(true);
+    window.setTimeout(() => setHwRefreshedOk(false), 1800);
   };
 
   const pendingQueueCount =
@@ -458,6 +486,71 @@ const StudioShell: React.FC = () => {
       />
 
       <main className="sc-main">
+        {/* Sleek, Non-Blocking, Dismissible 3-Step Quick Start Banner */}
+        {!quickStartDismissed ? (
+          <section
+            className="sc-quickstart"
+            aria-label={isZh ? '三步上手指引' : '3-Step Quick Start Guide'}
+          >
+            <div className="sc-quickstart__steps">
+              <button
+                type="button"
+                className={`sc-quickstart__step${
+                  activeTab === 'bible' ? ' sc-quickstart__step--active' : ''
+                }`}
+                onClick={() => setActiveTab('bible')}
+              >
+                {isZh
+                  ? '① 先在「角色与布景」定好演员长相和房间'
+                  : '① Lock cast faces & rooms in "Cast & Sets"'}
+              </button>
+
+              <span className="sc-quickstart__arrow" aria-hidden="true">
+                ➔
+              </span>
+
+              <button
+                type="button"
+                className={`sc-quickstart__step${
+                  activeTab === 'storyboard' || activeTab === 'stage3d'
+                    ? ' sc-quickstart__step--active'
+                    : ''
+                }`}
+                onClick={() => setActiveTab('storyboard')}
+              >
+                {isZh
+                  ? '② 在「分镜与时间轴」排戏（点任意镜头可进 3D 摆机位）'
+                  : '② Arrange shots in "Storyboard" (click any shot for 3D Stage)'}
+              </button>
+
+              <span className="sc-quickstart__arrow" aria-hidden="true">
+                ➔
+              </span>
+
+              <button
+                type="button"
+                className="sc-quickstart__step"
+                onClick={() => setExportModalOpen(true)}
+              >
+                {isZh
+                  ? '③ 点「复制提示词去拍片」去 Google Flow 下载视频自动入库，最后「导出成片」'
+                  : '③ Copy prompt to shoot in Google Flow (auto-catches downloads), then "Export"'}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="sc-icon-btn"
+              style={{ width: 26, height: 26 }}
+              title={isZh ? '不再显示上手指引' : 'Dismiss Quick Start'}
+              aria-label={isZh ? '关闭上手指引' : 'Dismiss Quick Start'}
+              onClick={handleDismissQuickStart}
+            >
+              <X size={13} />
+            </button>
+          </section>
+        ) : null}
+
         {/* M2 Default Flagship View: Storyboard Kanban + Bottom Multi-Track Timeline Dock */}
         {activeTab === 'storyboard' && activeProject ? (
           <>
@@ -481,7 +574,7 @@ const StudioShell: React.FC = () => {
               onFocusShotChange={setFocusedShotId}
               onOpenShotCabin={(shot, initialTab) => {
                 setSelectedShotId(shot.id);
-                setCabinInitialTab(initialTab ?? 'candidates');
+                setCabinInitialTab(initialTab);
                 setCabinShotId(shot.id);
               }}
               onOpenStage3D={(sceneId, shotId) => {
@@ -532,19 +625,19 @@ const StudioShell: React.FC = () => {
             {storyboard && storyboard.shots.length > 1 ? (
               <div className="sc-section-bar" style={{ padding: '10px 14px' }}>
                 <span style={{ fontWeight: 600, fontSize: 13 }}>
-                  {lang === 'zh' ? '当前排演镜头：' : 'Active Stage Shot:'}
+                  {isZh ? '当前排演镜头：' : 'Active Shot:'}
                 </span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div className="sc-segmented" style={{ flexWrap: 'wrap' }}>
                   {storyboard.shots.map((sh) => (
                     <button
                       key={sh.id}
                       type="button"
-                      className={`sc-btn sc-btn--sm${
-                        sh.id === activeStageShot.id ? ' sc-btn--primary' : ''
+                      className={`sc-segmented__btn${
+                        sh.id === activeStageShot.id ? ' sc-segmented__btn--active' : ''
                       }`}
                       onClick={() => setSelectedShotId(sh.id)}
                     >
-                      #{sh.index} {sh.title ?? sh.id} ({sh.focalLengthMm}mm)
+                      #{sh.index} {sh.title ?? sh.id} · {sh.focalLengthMm}mm
                     </button>
                   ))}
                 </div>
@@ -585,7 +678,11 @@ const StudioShell: React.FC = () => {
         ) : null}
       </main>
 
-      {toast ? <div className="sc-toast">{toast}</div> : null}
+      {toast ? (
+        <div className="sc-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      ) : null}
 
       {/* Shared Shot Refinement Cabin Modal (accessible from both StoryboardView & TimelineDock) */}
       {activeProject ? (
@@ -629,6 +726,7 @@ const StudioShell: React.FC = () => {
             <button
               type="button"
               className="sc-btn sc-btn--primary"
+              disabled={!newProjTitle.trim()}
               onClick={() => void handleCreateProject()}
             >
               <Film size={14} />
@@ -641,9 +739,10 @@ const StudioShell: React.FC = () => {
           <span className="sc-field__label">{t('fieldProjectTitle')} *</span>
           <input
             className="sc-input"
+            autoFocus
             value={newProjTitle}
             onChange={(e) => setNewProjTitle(e.target.value)}
-            placeholder="如：《雾港追踪：第一季》"
+            placeholder={isZh ? '例如：《雾港追踪：第一季》' : 'e.g., Harbor Fog: Season 1'}
           />
         </label>
 
@@ -654,11 +753,15 @@ const StudioShell: React.FC = () => {
             value={newProjAspect}
             onChange={(e) => setNewProjAspect(e.target.value as AspectRatio)}
           >
-            {Object.values(ASPECT_SPECS).map((spec) => (
-              <option key={spec.ratio} value={spec.ratio}>
-                {lang === 'zh' ? spec.labelZh : spec.labelEn}
-              </option>
-            ))}
+            <option value="9:16">
+              {isZh ? '9:16 竖屏短剧（手机全屏）' : '9:16 Vertical Short Drama'}
+            </option>
+            <option value="16:9">
+              {isZh ? '16:9 横屏短片（标准高清）' : '16:9 Widescreen HD'}
+            </option>
+            <option value="2.39:1">
+              {isZh ? '2.39:1 电影宽银幕' : '2.39:1 Cinema Scope'}
+            </option>
           </select>
         </label>
 
@@ -668,20 +771,30 @@ const StudioShell: React.FC = () => {
             className="sc-textarea"
             value={newProjSynopsis}
             onChange={(e) => setNewProjSynopsis(e.target.value)}
+            placeholder={
+              isZh
+                ? '用一两句话记下本剧的核心人物与冲突，方便后续 AI 写剧本时自动对齐……'
+                : 'Briefly describe the core premise and conflict...'
+            }
           />
         </label>
 
-        <label className="sc-field">
-          <span className="sc-field__label">{t('fieldStylePrompt')}</span>
-          <textarea
-            className="sc-textarea"
-            value={newProjStyle}
-            onChange={(e) => setNewProjStyle(e.target.value)}
-          />
-        </label>
+        <details className="sc-disclosure">
+          <summary>
+            {isZh ? '自定义全剧视觉画风（已预填电影级默认画风）' : 'Customize Global Visual Style'}
+          </summary>
+          <label className="sc-field" style={{ marginTop: 10 }}>
+            <span className="sc-field__label">{t('fieldStylePrompt')}</span>
+            <textarea
+              className="sc-textarea"
+              value={newProjStyle}
+              onChange={(e) => setNewProjStyle(e.target.value)}
+            />
+          </label>
+        </details>
       </ModalDialog>
 
-      {/* Hardware Profiler Modal */}
+      {/* Hardware Details Modal (Power-User Inspection behind Clean Header Pill) */}
       <ModalDialog
         open={hwModalOpen}
         title={t('modalHardwareTitle')}
@@ -691,11 +804,17 @@ const StudioShell: React.FC = () => {
           <>
             <button
               type="button"
-              className="sc-btn"
+              className={`sc-btn${hwRefreshedOk ? ' sc-btn--success' : ''}`}
               onClick={() => void handleRefreshHardware()}
             >
-              <RefreshCw size={14} />
-              <span>{t('btnRefreshHw')}</span>
+              {hwRefreshedOk ? <Check size={14} /> : <RefreshCw size={14} />}
+              <span>
+                {hwRefreshedOk
+                  ? isZh
+                    ? '已刷新状态'
+                    : 'Refreshed'
+                  : t('btnRefreshHw')}
+              </span>
             </button>
             <button
               type="button"
@@ -708,32 +827,45 @@ const StudioShell: React.FC = () => {
         }
       >
         {hardware ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="sc-prompt-box">
-              {lang === 'zh' ? hardware.summaryZh : hardware.summaryEn}
+              {isZh ? hardware.summaryZh : hardware.summaryEn}
             </div>
             <div className="sc-grid-2">
               <div className="sc-variant-card">
-                <span className="sc-field__label">GPU / Backend</span>
+                <span className="sc-field__label">
+                  {isZh ? '本机显卡型号' : 'Graphics Card'}
+                </span>
                 <strong>
                   {hardware.gpuName} ({hardware.computeBackend.toUpperCase()})
                 </strong>
-                <span>
-                  VRAM: {hardware.vramMb} MiB{' '}
-                  {hardware.cudaArch ? `· Arch: ${hardware.cudaArch}` : ''}
+                <span className="sc-tabular" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  {hardware.vramMb > 0
+                    ? `${isZh ? '显存' : 'VRAM'}: ${(hardware.vramMb / 1024).toFixed(1)} GB (${hardware.vramMb} MiB)`
+                    : isZh
+                      ? '系统共享显存'
+                      : 'Unified / Shared Memory'}
+                  {hardware.cudaArch ? ` · ${hardware.cudaArch}` : ''}
                 </span>
               </div>
               <div className="sc-variant-card">
-                <span className="sc-field__label">FFmpeg & Encoders</span>
-                <strong>Preferred: {hardware.preferredEncoder}</strong>
-                <span>Available: {hardware.availableEncoders.join(', ') || 'none'}</span>
+                <span className="sc-field__label">
+                  {isZh ? '视频导出硬件编码' : 'Video Export Acceleration'}
+                </span>
+                <strong>
+                  {hardware.gpuName} · {hardware.preferredEncoder}
+                </strong>
+                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  {isZh ? '可用编码器：' : 'Available: '}
+                  {hardware.availableEncoders.join(', ') || 'libx264'}
+                </span>
               </div>
             </div>
           </div>
         ) : null}
       </ModalDialog>
 
-      {/* M4 Settings Modal (Hardware Tier + Downloads Ingest + Tier 2 Pluggable ComfyUI & Voice Clone) */}
+      {/* M4 Settings Modal */}
       <SettingsModal
         open={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
@@ -744,7 +876,7 @@ const StudioShell: React.FC = () => {
         onNotify={showToast}
       />
 
-      {/* M5 Exporters Modal (FCPXML v1.9 + JianYing 5.9 Draft + Hardware Rough-Cut MP4) */}
+      {/* M5 Exporters Modal */}
       <ExportModal
         open={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
@@ -757,7 +889,7 @@ const StudioShell: React.FC = () => {
         onNotify={showToast}
       />
 
-      {/* M5 Dual-Entry Script Workshop Modal (Idea2Drama & Novel2Drama) */}
+      {/* M5 Dual-Entry Script Workshop Modal */}
       <ScriptWorkshopModal
         open={workshopModalOpen}
         onClose={() => setWorkshopModalOpen(false)}
@@ -782,9 +914,11 @@ const StudioShell: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <I18nProvider>
-    <StudioShell />
-  </I18nProvider>
+  <ThemeProvider>
+    <I18nProvider>
+      <StudioShell />
+    </I18nProvider>
+  </ThemeProvider>
 );
 
 export default App;

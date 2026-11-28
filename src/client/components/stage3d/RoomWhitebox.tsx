@@ -5,7 +5,7 @@ import { ROOM_PRESETS, type RoomPresetId } from '../../../shared/presets';
 import type { StageFixture } from '../../../shared/types';
 import type { Locale } from '../../i18n';
 import { degToRad, mergeRoomFixtures } from './poseRigging';
-import { getStage3DText } from './stage3dI18n';
+import { formatCleanLandmarkLabel, getStage3DText } from './stage3dI18n';
 
 export interface RoomWhiteboxProps {
   roomPreset: RoomPresetId;
@@ -243,7 +243,10 @@ const FixtureGeometry: React.FC<{
           style={{ pointerEvents: 'none', userSelect: 'none' }}
         >
           <span className="sc-stage3d-fixture-tag">
-            {lang === 'zh' ? fixture.labelZh : fixture.labelEn}
+            {formatCleanLandmarkLabel(
+              lang === 'zh' ? fixture.labelZh : fixture.labelEn,
+              lang,
+            )}
           </span>
         </Html>
       ) : null}

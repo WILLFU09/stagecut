@@ -2,19 +2,20 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Box,
+  Check,
   CheckCircle2,
   Clapperboard,
   Copy,
-  Crosshair,
+  MoreHorizontal,
   Plus,
-  Sliders,
   Trash2,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
 import type { AspectRatio, SeriesBible, ShotItem } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
-import { useM2I18n } from './m2I18n';
+import { formatShotSizeLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
 
 export interface ShotCardProps {
@@ -64,15 +65,56 @@ export const ShotCard: React.FC<ShotCardProps> = ({
   onDeleteShot,
   onErrorNotify,
 }) => {
-  const { m2t } = useM2I18n();
+  const { lang, m2t } = useM2I18n();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
 
   const [dragOver, setDragOver] = useState(false);
   const [dialogueDraft, setDialogueDraft] = useState(shot.dialogue);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [justCopied, setJustCopied] = useState(false);
+
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setDialogueDraft(shot.dialogue);
   }, [shot.dialogue]);
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Dismiss `⋯` menu on outside pointerdown or Escape key
+  useEffect(() => {
+    if (!menuOpen) {
+      setConfirmingDelete(false);
+      return;
+    }
+
+    const handlePointerDownOutside = (e: PointerEvent): void => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDownOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDownOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const activeVideo =
     shot.videoCandidates.find((v) => v.id === shot.activeVideoId) ?? shot.videoCandidates[0];
@@ -121,11 +163,26 @@ export const ShotCard: React.FC<ShotCardProps> = ({
     void onDropMediaFile(shot, file);
   };
 
+  const handlePrimaryCopyAndCatch = async (): Promise<void> => {
+    await onShootInFlow(shot);
+    setJustCopied(true);
+    if (copyFeedbackTimerRef.current !== null) {
+      window.clearTimeout(copyFeedbackTimerRef.current);
+    }
+    copyFeedbackTimerRef.current = window.setTimeout(() => {
+      setJustCopied(false);
+    }, 2200);
+  };
+
+  const showArmedState = isFocusedForIngest || justCopied;
+  const readableShotSize = formatShotSizeLabel(shot.shotSize, lang);
+
   const cardClassNames = [
     'sc-shot-card',
     isSelected || isTimelineActive ? 'sc-shot-card--selected' : '',
     isFocusedForIngest ? 'sc-shot-card--focused' : '',
     dragOver ? 'sc-shot-card--dragover' : '',
+    menuOpen ? 'sc-shot-card--menu-open' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -141,10 +198,14 @@ export const ShotCard: React.FC<ShotCardProps> = ({
         e.preventDefault();
         setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
       onDrop={handleDrop}
     >
-      {/* Top Header: Checkbox + Index + Size/FocalLength/Duration Pills */}
+      {/* Top Header: Checkbox + Index + Plain-Language Lens/Duration Pills + Compact `⋯` Menu */}
       <div className="sc-shot-card__top" onClick={(e) => e.stopPropagation()}>
         <label className="sc-shot-card__check-wrap">
           <input
@@ -159,9 +220,116 @@ export const ShotCard: React.FC<ShotCardProps> = ({
 
         <div className="sc-shot-card__pills">
           <span className="sc-badge sc-badge--lens">
-            {shot.shotSize} · {shot.focalLengthMm}mm
+            {readableShotSize} · {shot.focalLengthMm}mm
           </span>
-          <span className="sc-badge">{shot.durationSec.toFixed(1)}s</span>
+          <span className="sc-badge sc-tabular-nums">{shot.durationSec.toFixed(1)}s</span>
+
+          <div className="sc-shot-menu-wrap" ref={menuWrapRef}>
+            <button
+              type="button"
+              className={`sc-shot-more-btn${menuOpen ? ' sc-shot-more-btn--open' : ''}`}
+              aria-label={m2t('btnMoreActions')}
+              aria-expanded={menuOpen}
+              title={m2t('btnMoreActions')}
+              onClick={() => setMenuOpen((prev) => !prev)}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+
+            {menuOpen ? (
+              <div className="sc-shot-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-shot-popover__item"
+                  disabled={!canMoveUp}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onMoveShot(shot.id, -1);
+                  }}
+                >
+                  <ArrowUp size={13} />
+                  <span>{m2t('btnMoveUp')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-shot-popover__item"
+                  disabled={!canMoveDown}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onMoveShot(shot.id, 1);
+                  }}
+                >
+                  <ArrowDown size={13} />
+                  <span>{m2t('btnMoveDown')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-shot-popover__item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onDuplicateShot(shot);
+                  }}
+                >
+                  <Copy size={13} />
+                  <span>{m2t('btnDuplicateShot')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-shot-popover__item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onAddShotAfter(shot);
+                  }}
+                >
+                  <Plus size={13} />
+                  <span>{m2t('btnInsertShotBelow')}</span>
+                </button>
+
+                <div className="sc-shot-popover__divider" />
+
+                {!confirmingDelete ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-shot-popover__item sc-shot-popover__item--danger"
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    <Trash2 size={13} />
+                    <span>{m2t('btnDeleteShot')}</span>
+                  </button>
+                ) : (
+                  <div className="sc-shot-popover__confirm-row">
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--sm sc-shot-popover__confirm-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setConfirmingDelete(false);
+                        void onDeleteShot(shot.id);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      <span>{m2t('btnConfirmDeleteShot')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => setConfirmingDelete(false)}
+                    >
+                      <span>{m2t('btnCancelDelete')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -193,25 +361,27 @@ export const ShotCard: React.FC<ShotCardProps> = ({
         <div className="sc-aspect-viewport__overlays">
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             {shot.interpolationMode === 'start_end' ? (
-              <span className="sc-badge sc-badge--ab">{m2t('badgeStartEnd')}</span>
+              <span className="sc-badge sc-badge--hud sc-badge--ab">{m2t('badgeStartEnd')}</span>
             ) : null}
             {isBlockoutOnly ? (
-              <span className="sc-badge">{m2t('badgeBlockoutFallback')}</span>
+              <span className="sc-badge sc-badge--hud">{m2t('badgeBlockoutFallback')}</span>
             ) : null}
             {hasQueuedTask ? (
-              <span className="sc-badge sc-badge--queued">{m2t('badgeQueuedTask')}</span>
+              <span className="sc-badge sc-badge--hud sc-badge--queued">
+                {m2t('badgeQueuedTask')}
+              </span>
             ) : null}
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             {shot.continuityAudit ? (
               shot.continuityAudit.passed ? (
-                <span className="sc-badge sc-badge--ready">
+                <span className="sc-badge sc-badge--hud sc-badge--ready">
                   <CheckCircle2 size={11} />
                   <span>{m2t('badgeAuditPassed')}</span>
                 </span>
               ) : (
-                <span className="sc-badge sc-badge--danger">
+                <span className="sc-badge sc-badge--hud sc-badge--danger">
                   <AlertTriangle size={11} />
                   <span>
                     {m2t('badgeAuditIssues')} ({shot.continuityAudit.issues.length})
@@ -233,7 +403,12 @@ export const ShotCard: React.FC<ShotCardProps> = ({
           </div>
         ) : null}
 
-        {dragOver ? <div className="sc-drop-mask">{m2t('dropOverlayHint')}</div> : null}
+        <div
+          className={`sc-drop-mask${dragOver ? ' sc-drop-mask--visible' : ''}`}
+          aria-hidden={!dragOver}
+        >
+          {m2t('dropOverlayHint')}
+        </div>
       </div>
 
       {/* Body: Action Summary, Cast/Location Tags, Inline Editable Speaker & Dialogue */}
@@ -304,78 +479,33 @@ export const ShotCard: React.FC<ShotCardProps> = ({
         </div>
       </div>
 
-      {/* Footer: Shoot in Flow, Refinement Cabin / 3D Stage, Reorder / Add / Delete */}
+      {/* Clean 2-Button Apple Footer: Primary Copy & Auto-Catch + Secondary 3D Stage & Versions */}
       <div className="sc-shot-card__footer" onClick={(e) => e.stopPropagation()}>
-        <div className="sc-shot-card__footer-row">
+        <div className="sc-shot-card__footer-ctas">
           <button
             type="button"
-            className={`sc-btn sc-btn--sm${isFocusedForIngest ? ' sc-btn--primary' : ''}`}
-            style={{ flex: 1 }}
-            title={m2t('btnShootInFlow')}
-            onClick={() => void onShootInFlow(shot)}
+            className={`sc-btn sc-btn--sm sc-shot-cta-primary${
+              showArmedState ? ' sc-shot-cta-primary--armed' : ' sc-btn--primary'
+            }`}
+            title={showArmedState ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlow')}
+            onClick={() => void handlePrimaryCopyAndCatch()}
           >
-            <Crosshair size={13} />
-            <span>{m2t('btnShootInFlowShort')}</span>
+            <span className="sc-shot-cta-icon" key={showArmedState ? 'armed' : 'idle'}>
+              {showArmedState ? <Check size={13} /> : <Copy size={13} />}
+            </span>
+            <span className="sc-shot-cta-label">
+              {showArmedState ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlowShort')}
+            </span>
           </button>
 
           <button
             type="button"
-            className="sc-btn sc-btn--primary sc-btn--sm"
+            className="sc-btn sc-btn--sm sc-shot-cta-secondary"
             onClick={() => onOpenCabin(shot)}
           >
-            <Sliders size={13} />
+            <Box size={13} />
             <span>{m2t('btnOpenCabin')}</span>
           </button>
-        </div>
-
-        <div className="sc-shot-card__footer-row">
-          <div style={{ display: 'flex', gap: 4 }}>
-            <button
-              type="button"
-              className="sc-btn sc-btn--ghost sc-btn--sm"
-              disabled={!canMoveUp}
-              title={m2t('btnMoveUp')}
-              onClick={() => void onMoveShot(shot.id, -1)}
-            >
-              <ArrowUp size={13} />
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn--ghost sc-btn--sm"
-              disabled={!canMoveDown}
-              title={m2t('btnMoveDown')}
-              onClick={() => void onMoveShot(shot.id, 1)}
-            >
-              <ArrowDown size={13} />
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 4 }}>
-            <button
-              type="button"
-              className="sc-btn sc-btn--ghost sc-btn--sm"
-              title={m2t('btnAddShot')}
-              onClick={() => void onAddShotAfter(shot)}
-            >
-              <Plus size={13} />
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn--ghost sc-btn--sm"
-              title={m2t('btnDuplicateShot')}
-              onClick={() => void onDuplicateShot(shot)}
-            >
-              <Copy size={13} />
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm"
-              title={m2t('btnDeleteShot')}
-              onClick={() => void onDeleteShot(shot.id)}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
         </div>
       </div>
     </article>

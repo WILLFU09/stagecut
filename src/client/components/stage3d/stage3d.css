@@ -1,12 +1,43 @@
 /* ============================================================================
-   StageCut M3 · Dual-Screen 3D Director Stage Styles
+   StageCut · Apple Camera / Final Cut Pro Inspired Dual-Screen 3D Stage Styles
    ============================================================================ */
 
 .sc-stage3d {
+  --sc-stage-ease: cubic-bezier(0.32, 0.72, 0, 1);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
+  min-width: 0;
+}
+
+/* Tactile Apple Press & Smooth Transition Token */
+.sc-stage3d-tactile {
+  transition:
+    transform 160ms var(--sc-stage-ease),
+    background-color 160ms var(--sc-stage-ease),
+    border-color 160ms var(--sc-stage-ease),
+    color 160ms var(--sc-stage-ease),
+    box-shadow 160ms var(--sc-stage-ease),
+    opacity 160ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-tactile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* ============================================================================
+   Top Context Strip & 3-Preset Quick Preview Sub-Row
+   ============================================================================ */
+
+.sc-stage3d-top-shell {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .sc-stage3d-topbar {
@@ -14,18 +45,202 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  gap: 10px;
+  padding: 10px 14px;
 }
 
-.sc-stage3d-topbar__group {
+.sc-stage3d-topbar__left,
+.sc-stage3d-topbar__right {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+
+.sc-stage3d-shot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  max-width: 240px;
+}
+
+.sc-stage3d-shot-pill__icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.sc-stage3d-shot-pill__title {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-stage3d-room-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.sc-stage3d-room-picker__label {
+  white-space: nowrap;
+}
+
+.sc-stage3d-room-select {
+  width: auto;
+  min-width: 132px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+}
+
+/* 1-Click Hero 3-Camera Setup Button */
+.sc-stage3d-hero-rig-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-strong);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.24);
+  transition:
+    transform 160ms var(--sc-stage-ease),
+    background-color 180ms var(--sc-stage-ease),
+    border-color 180ms var(--sc-stage-ease),
+    box-shadow 180ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-hero-rig-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.32);
+}
+
+.sc-stage3d-hero-rig-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sc-stage3d-hero-rig-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.sc-stage3d-hero-rig-btn--done {
+  background: #059669;
+  border-color: #10b981;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.28);
+}
+
+.sc-stage3d-save-btn--saved {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #10b981;
+}
+
+/* 3-Camera Preset Quick-Preview Sub-Bar */
+.sc-stage3d-preset-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.sc-stage3d-preset-strip__cams,
+.sc-stage3d-preset-strip__side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-stage3d-preset-strip__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.sc-stage3d-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sc-stage3d-preset-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-preset-pill--active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sc-stage3d-side-flip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sc-stage3d-side-flip-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-pair-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sc-stage3d-mini-select {
+  width: auto;
+  padding: 3px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .sc-stage3d-fallback-banner {
@@ -36,23 +251,26 @@
   gap: 10px;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  background: rgba(251, 191, 36, 0.1);
-  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.36);
   color: var(--text-primary);
   font-size: 12px;
 }
 
-/* Dual-Viewport Split Grid */
+/* ============================================================================
+   Dual-Viewport Split Grid & Cards (Light & Dark Adaptive!)
+   ============================================================================ */
+
 .sc-stage3d-viewports {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
   gap: 14px;
-  align-items: stretch;
+  align-items: start;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1120px) {
   .sc-stage3d-viewports {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -64,6 +282,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .sc-stage3d-pane__header {
@@ -74,23 +293,158 @@
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(22, 32, 51, 0.55);
+  background: var(--bg-elevated);
+}
+
+.sc-stage3d-pane__header--monitor {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.sc-stage3d-monitor-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .sc-stage3d-pane__title {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
 }
 
 .sc-stage3d-pane__title strong {
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .sc-stage3d-pane__title span {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
+
+.sc-stage3d-header-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ============================================================================
+   Apple Sliding Segmented Control & Toggle Pills
+   ============================================================================ */
+
+.sc-stage3d-segmented {
+  --seg-count: 2;
+  --seg-index: 0;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(var(--seg-count), minmax(0, 1fr));
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  isolation: isolate;
+}
+
+.sc-stage3d-segmented--lenses {
+  display: grid;
+  width: 100%;
+  border-radius: 9px;
+}
+
+.sc-stage3d-segmented__thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / var(--seg-count));
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 4px rgba(2, 6, 23, 0.14);
+  transform: translateX(calc(var(--seg-index) * 100%));
+  transition: transform 220ms var(--sc-stage-ease);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.sc-stage3d-segmented__btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 160ms var(--sc-stage-ease),
+    transform 120ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-segmented__btn:hover {
+  color: var(--text-primary);
+}
+
+.sc-stage3d-segmented__btn:active {
+  transform: scale(0.97);
+}
+
+.sc-stage3d-segmented__btn.is-active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.sc-stage3d-lens-pill {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.sc-stage3d-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sc-stage3d-toggle-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.sc-stage3d-toggle-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ============================================================================
+   Inner 3D Cinema Viewports (Always Dark Monitor Wells + Strict Z-Isolation!)
+   ============================================================================ */
 
 .sc-stage3d-sandbox-wrap {
   position: relative;
@@ -98,9 +452,23 @@
   z-index: 1;
   contain: paint;
   width: 100%;
-  height: 340px;
+  height: 320px;
   background: #070b13;
   overflow: hidden;
+}
+
+.sc-stage3d-viewport-caption {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  z-index: 4;
+  pointer-events: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  font-size: 10.5px;
 }
 
 .sc-stage3d-fallback-canvas {
@@ -121,7 +489,7 @@
   z-index: 1;
   contain: paint;
   width: 100%;
-  height: 340px;
+  height: 320px;
   padding: 12px;
   background: #04070d;
   display: flex;
@@ -147,7 +515,22 @@
   display: block;
 }
 
-/* Pure HTML Cinema HUD Overlay (Physically isolated from WebGL canvas!) */
+@media (max-width: 640px) {
+  .sc-stage3d-sandbox-wrap,
+  .sc-stage3d-monitor-well {
+    height: 256px;
+  }
+
+  .sc-stage3d-lens-pill {
+    font-size: 11px;
+    padding: 5px 4px;
+  }
+}
+
+/* ============================================================================
+   Pure HTML Cinema HUD & 3D Floating Badges (Inside Dark Viewport Well)
+   ============================================================================ */
+
 .sc-stage3d-hud {
   position: absolute;
   inset: 0;
@@ -158,7 +541,7 @@
 .sc-stage3d-hud__action-safe {
   position: absolute;
   inset: 5%;
-  border: 1px solid rgba(248, 250, 252, 0.24);
+  border: 1px solid rgba(248, 250, 252, 0.22);
 }
 
 .sc-stage3d-hud__title-safe {
@@ -170,7 +553,7 @@
 .sc-stage3d-hud__third-v,
 .sc-stage3d-hud__third-h {
   position: absolute;
-  background: rgba(248, 250, 252, 0.14);
+  background: rgba(248, 250, 252, 0.13);
 }
 
 .sc-stage3d-hud__third-v {
@@ -205,8 +588,8 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   transform: translate(-50%, -50%);
 }
 
@@ -214,20 +597,20 @@
 .sc-stage3d-hud__crosshair::after {
   content: '';
   position: absolute;
-  background: rgba(56, 189, 248, 0.68);
+  background: rgba(56, 189, 248, 0.65);
 }
 
 .sc-stage3d-hud__crosshair::before {
-  left: 7px;
+  left: 6px;
   top: 0;
   width: 2px;
-  height: 16px;
+  height: 14px;
 }
 
 .sc-stage3d-hud__crosshair::after {
-  top: 7px;
+  top: 6px;
   left: 0;
-  width: 16px;
+  width: 14px;
   height: 2px;
 }
 
@@ -243,35 +626,39 @@
 }
 
 .sc-stage3d-hud__pill {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(8, 12, 20, 0.78);
+  background: rgba(9, 13, 22, 0.78);
+  backdrop-filter: blur(6px);
   border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #e2e8f0;
+  color: #f1f5f9;
   font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .sc-stage3d-hud__pill--a {
-  border-color: rgba(34, 211, 238, 0.65);
-  color: #22d3ee;
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #67e8f9;
 }
 
 .sc-stage3d-hud__pill--b {
-  border-color: rgba(251, 191, 36, 0.7);
-  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
 }
 
 .sc-stage3d-hud__pill--preview {
   border-color: rgba(52, 211, 153, 0.75);
-  color: #34d399;
+  color: #6ee7b7;
 }
 
 .sc-stage3d-hud__axis-alert {
   position: absolute;
   bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 10px;
+  right: 10px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100% - 20px);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -282,38 +669,46 @@
   color: #fecaca;
   font-size: 11px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 3D Sandbox Floating HTML Labels */
+/* Clean Minimal Translucent Compass & Landmark Pills inside 3D Room */
 .sc-stage3d-compass {
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.76);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  color: #e2e8f0;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .sc-stage3d-compass--n {
-  border-color: #38bdf8;
-  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #7dd3fc;
 }
 
 .sc-stage3d-compass--s {
-  border-color: rgba(52, 211, 153, 0.45);
+  border-color: rgba(52, 211, 153, 0.55);
   color: #6ee7b7;
 }
 
 .sc-stage3d-fixture-tag {
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
   background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  color: #94a3b8;
-  font-size: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -321,7 +716,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: rgba(9, 13, 22, 0.86);
   border: 1px solid #38bdf8;
@@ -331,7 +726,7 @@
 }
 
 .sc-stage3d-actor-badge--active {
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
 }
 
 .sc-stage3d-actor-badge span {
@@ -340,19 +735,21 @@
 }
 
 .sc-stage3d-actor-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .sc-stage3d-cam-tag {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(9, 13, 22, 0.85);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.84);
   border: 1px solid #22d3ee;
-  color: #e2e8f0;
-  font-size: 10px;
-  font-weight: 700;
+  color: #f1f5f9;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -366,99 +763,149 @@
 }
 
 .sc-stage3d-safe-pill {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(6, 78, 59, 0.75);
-  border: 1px solid rgba(52, 211, 153, 0.5);
+  background: rgba(6, 78, 59, 0.78);
+  border: 1px solid rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-/* Bottom Inspector Columns */
-.sc-stage3d-inspectors {
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
+/* ============================================================================
+   Integrated Card Body Controls, Actor Pills, 12-Pose Grid & Capture CTA
+   ============================================================================ */
+
+.sc-stage3d-pane__body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-surface);
 }
 
-@media (max-width: 1180px) {
-  .sc-stage3d-inspectors {
-    grid-template-columns: 1fr;
-  }
+.sc-stage3d-empty-cast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.sc-stage3d-actor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .sc-stage3d-actor-chips,
-.sc-stage3d-cam-chips,
-.sc-stage3d-lens-row {
+.sc-stage3d-lookat-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.sc-stage3d-chip {
+.sc-stage3d-actor-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
+  padding: 5px 12px;
+  border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease,
-    color 0.15s ease;
 }
 
-.sc-stage3d-chip:hover {
+.sc-stage3d-actor-pill:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
-.sc-stage3d-chip--active {
+.sc-stage3d-actor-pill.is-active {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--text-primary);
+  box-shadow: 0 1px 6px rgba(2, 132, 199, 0.14);
 }
 
-.sc-stage3d-chip--amber.sc-stage3d-chip--active {
-  background: rgba(251, 191, 36, 0.16);
-  border-color: #fbbf24;
-  color: #fde68a;
+.sc-stage3d-lookat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
+.sc-stage3d-lookat-btn:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #ffffff;
+}
+
+.sc-stage3d-lookat-btn.is-done {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #10b981;
+}
+
+/* 12 Pose Segmented Grid */
 .sc-stage3d-pose-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .sc-stage3d-pose-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .sc-stage3d-pose-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .sc-stage3d-pose-btn {
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
+  background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
-  text-align: left;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  transition:
-    border-color 0.12s ease,
-    background-color 0.12s ease,
-    color 0.12s ease;
 }
 
 .sc-stage3d-pose-btn:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .sc-stage3d-pose-btn--active {
@@ -468,19 +915,205 @@
   font-weight: 700;
 }
 
+/* Conditional A ➔ B Camera Move Panel */
+.sc-stage3d-ab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-stage3d-ab-panel__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sc-stage3d-trajectory-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-stage3d-trajectory-slider {
+  flex: 1;
+  min-width: 90px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.sc-stage3d-trajectory-pct {
+  min-width: 36px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* Primary Capture Blockout CTA Button */
+.sc-stage3d-capture-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--accent-strong);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.24);
+}
+
+.sc-stage3d-capture-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.32);
+}
+
+.sc-stage3d-capture-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sc-stage3d-capture-btn.is-exported {
+  background: #059669;
+  border-color: #10b981;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+}
+
+/* Captured Blockout Draft Thumbnails */
+.sc-stage3d-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px;
+}
+
+.sc-stage3d-thumb-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-stage3d-thumb-card img {
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+  display: block;
+  background: #090d16;
+}
+
+.sc-stage3d-thumb-card span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success);
+}
+
+/* ============================================================================
+   Smooth Progressive Disclosure Collapsible Drawers
+   ============================================================================ */
+
+.sc-stage3d-disclosure {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.sc-stage3d-disclosure__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 160ms var(--sc-stage-ease),
+    color 160ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-disclosure__trigger:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.sc-stage3d-disclosure__trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-stage3d-disclosure__chevron {
+  flex-shrink: 0;
+  transition: transform 220ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-disclosure__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.sc-stage3d-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 240ms var(--sc-stage-ease),
+    opacity 200ms var(--sc-stage-ease);
+}
+
+.sc-stage3d-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sc-stage3d-collapse__inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-stage3d-disclosure .sc-stage3d-collapse.is-open .sc-stage3d-collapse__inner {
+  padding-top: 8px;
+}
+
 .sc-stage3d-sliders-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+  gap: 8px;
 }
 
 .sc-stage3d-slider-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 7px 9px;
   border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 
@@ -488,6 +1121,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 11px;
   color: var(--text-secondary);
 }
@@ -495,6 +1129,7 @@
 .sc-stage3d-slider-item__head code {
   color: var(--text-primary);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .sc-stage3d-slider-item input[type='range'] {
@@ -503,39 +1138,51 @@
   cursor: pointer;
 }
 
-.sc-stage3d-export-bar {
+.sc-stage3d-fine-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 4px;
 }
 
-.sc-stage3d-thumbs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+.sc-stage3d-add-cast-inline,
+.sc-stage3d-confirm-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.sc-stage3d-thumb-card {
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.sc-stage3d-thumb-card img {
-  width: 100%;
-  height: 92px;
-  object-fit: cover;
-  display: block;
-}
-
-.sc-stage3d-thumb-card span {
+.sc-stage3d-confirm-strip {
   padding: 4px 8px;
-  font-size: 11px;
-  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+/* ============================================================================
+   Accessibility: Respect System Reduced Motion
+   ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-stage3d-tactile,
+  .sc-stage3d-hero-rig-btn,
+  .sc-stage3d-segmented__thumb,
+  .sc-stage3d-segmented__btn,
+  .sc-stage3d-disclosure__trigger,
+  .sc-stage3d-disclosure__chevron,
+  .sc-stage3d-collapse {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .sc-stage3d-tactile:active:not(:disabled),
+  .sc-stage3d-hero-rig-btn:active:not(:disabled),
+  .sc-stage3d-segmented__btn:active {
+    transform: none !important;
+  }
 }

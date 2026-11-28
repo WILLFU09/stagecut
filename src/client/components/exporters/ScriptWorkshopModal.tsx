@@ -8,17 +8,16 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react';
-import React, { useState } from 'react';
-import { ASPECT_SPECS } from '../../../shared/presets';
+import React, { useEffect, useState } from 'react';
 import type { AspectRatio, ProjectMeta } from '../../../shared/types';
 import { useI18n } from '../../i18n';
 import { ModalDialog } from '../ModalDialog';
+import './exporters.css';
 import {
   runScriptWorkshopApi,
   type ScriptWorkshopResponse,
   type WorkshopMode,
 } from './exportersApi';
-import './exporters.css';
 
 export interface ScriptWorkshopModalProps {
   open: boolean;
@@ -71,12 +70,19 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
   const [ideaText, setIdeaText] = useState<string>('');
   const [novelText, setNovelText] = useState<string>('');
   const [episodeTitle, setEpisodeTitle] = useState<string>('');
-  const [genre, setGenre] = useState<string>('高张力悬疑反转短剧 / High-Tension Thriller');
+  const [genre, setGenre] = useState<string>('高张力悬疑反转短剧');
   const [targetShotCount, setTargetShotCount] = useState<number>(6);
   const [createNewEpisode, setCreateNewEpisode] = useState<boolean>(true);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(
     project?.aspectRatio ?? '9:16',
   );
+
+  // Auto-sync aspectRatio from active project (UX Rule 1: 系统能判断的，不留给用户)
+  useEffect(() => {
+    if (project?.aspectRatio) {
+      setAspectRatio(project.aspectRatio);
+    }
+  }, [project?.aspectRatio]);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -91,11 +97,11 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
       setErrorMsg(
         mode === 'idea2drama'
           ? isZh
-            ? '请先输入一句话故事核心灵感'
-            : 'Please enter a one-line story premise'
+            ? '请先输入一句话故事灵感，或点击上方的示例灵感快速体验'
+            : 'Please enter a one-line story idea first'
           : isZh
-            ? '请先粘贴需要改编的小说章节正文'
-            : 'Please paste the novel chapter text',
+            ? '请先粘贴需要拆解的小说或剧本正文'
+            : 'Please paste the novel chapter or scene text first',
       );
       return;
     }
@@ -119,8 +125,8 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
       await onWorkshopCompleted?.(res);
       onNotify?.(
         isZh
-          ? `已生成 ${res.episodeId} 分镜骨架 (${res.shotCount} 镜) 并派发编剧精修工单！`
-          : `Created ${res.episodeId} (${res.shotCount} shots) & queued Agent polish task!`,
+          ? `✓ 已自动拆好 ${res.episodeId}（共 ${res.shotCount} 个镜头）！`
+          : `✓ Created ${res.episodeId} (${res.shotCount} shots)!`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -136,8 +142,8 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
       setCopiedCmd(true);
       onNotify?.(
         isZh
-          ? '已复制宿主 AI 编剧唤醒指令（可粘贴至 Antigravity / Claude Code / Codex）'
-          : 'Copied Host Agent command to clipboard',
+          ? '✓ 已复制 AI 编剧润色指令，粘贴给 AI 助手即可深度打磨台词与分镜'
+          : '✓ Copied AI screenwriter polish command',
       );
       window.setTimeout(() => setCopiedCmd(false), 2000);
     } catch {
@@ -155,11 +161,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
     <ModalDialog
       open={open}
       wide
-      title={
-        isZh
-          ? '双入口 AI 剧本工坊：一句话灵感原创 & 小说章节拆集改编'
-          : 'Dual-Entry Script Workshop: Idea2Drama & Novel2Drama'
-      }
+      title={isZh ? '✨ 写剧本 / 拆小说（AI 自动排分镜）' : 'Script & Novel-to-Storyboard Workshop'}
       onClose={onClose}
       closeLabel={isZh ? '关闭' : 'Close'}
       footer={
@@ -177,44 +179,48 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             <span>
               {submitting
                 ? isZh
-                  ? '正在拆解场次与 180° 机位...'
-                  : 'Breaking down scenes & 180° rigs...'
+                  ? '正在拆解镜头与排布机位…'
+                  : 'Breaking down scenes & shots...'
                 : mode === 'idea2drama'
                   ? isZh
-                    ? '生成原创分镜并派发工单'
-                    : 'Generate Original Storyboard & Queue'
+                    ? '生成剧本与分镜表'
+                    : 'Generate Script & Storyboard'
                   : isZh
-                    ? '拆解小说章节并提取资产入库'
-                    : 'Adapt Chapter & Extract Bible Stubs'}
+                    ? '自动拆成分镜并提取角色场地'
+                    : 'Adapt Chapter & Extract Cast/Sets'}
             </span>
           </button>
         </>
       }
     >
-      {/* Dual-Entry Tab Switcher */}
-      <div className="sc-workshop-tabs">
+      {/* Apple Segmented Dual-Entry Switcher */}
+      <div className="sc-segmented sc-segmented--full" role="tablist">
         <button
           type="button"
-          className={`sc-workshop-tab${mode === 'idea2drama' ? ' sc-workshop-tab--active' : ''}`}
+          role="tab"
+          aria-selected={mode === 'idea2drama'}
+          className={`sc-segmented__btn${mode === 'idea2drama' ? ' sc-segmented__btn--active' : ''}`}
           onClick={() => {
             setMode('idea2drama');
             setErrorMsg('');
           }}
         >
           <Lightbulb size={15} />
-          <span>{isZh ? '一句话灵感原创 (Idea2Drama)' : 'Idea2Drama (One-Line Premise)'}</span>
+          <span>{isZh ? '一句话写原创短剧' : 'One-Line Idea to Drama'}</span>
         </button>
 
         <button
           type="button"
-          className={`sc-workshop-tab${mode === 'novel2drama' ? ' sc-workshop-tab--active' : ''}`}
+          role="tab"
+          aria-selected={mode === 'novel2drama'}
+          className={`sc-segmented__btn${mode === 'novel2drama' ? ' sc-segmented__btn--active' : ''}`}
           onClick={() => {
             setMode('novel2drama');
             setErrorMsg('');
           }}
         >
           <BookOpen size={15} />
-          <span>{isZh ? '小说章节拆集改编 (Novel2Drama)' : 'Novel2Drama (Chapter Breakdown)'}</span>
+          <span>{isZh ? '粘贴小说自动拆镜' : 'Adapt Novel Chapter'}</span>
         </button>
       </div>
 
@@ -225,13 +231,13 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="sc-workshop-presets">
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {isZh ? '快速填入示例脑洞:' : 'Sample Loglines:'}
+              {isZh ? '点选示例快速体验：' : 'Try a sample idea:'}
             </span>
             {SAMPLE_IDEAS_ZH.map((sample) => (
               <button
                 key={sample.label}
                 type="button"
-                className="sc-btn sc-btn--sm"
+                className="sc-btn sc-btn--sm sc-btn--pill"
                 onClick={() => {
                   setIdeaText(sample.text);
                   setGenre(sample.genre);
@@ -245,9 +251,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
 
           <label className="sc-field">
             <span className="sc-field__label">
-              {isZh
-                ? '一句话故事高概念 / 核心冲突钩子 *'
-                : 'One-Sentence High-Concept Premise / Hook *'}
+              {isZh ? '一句话故事灵感 / 核心冲突 *' : 'One-Sentence Story Idea *'}
             </span>
             <textarea
               className="sc-textarea"
@@ -276,26 +280,26 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             <div className="sc-workshop-presets">
               <button
                 type="button"
-                className="sc-btn sc-btn--sm"
+                className="sc-btn sc-btn--sm sc-btn--pill"
                 onClick={() => setNovelText(SAMPLE_NOVEL_ZH)}
               >
                 <BookOpen size={12} />
-                <span>{isZh ? '填入示例小说段落' : 'Insert Sample Novel Chapter'}</span>
+                <span>{isZh ? '填入示例小说段落' : 'Insert Sample Novel Passage'}</span>
               </button>
               <span className="sc-badge">
                 {isZh
-                  ? '自动抽取新角色/新场景安全并入 bible.json'
-                  : 'Auto-extracts character/location stubs into bible.json'}
+                  ? '新角色与新场地会自动补充进「角色与布景」'
+                  : 'Auto-adds new characters & sets into Cast & Sets'}
               </span>
             </div>
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            <span className="sc-tabular" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {novelText.length} {isZh ? '字' : 'chars'}
             </span>
           </div>
 
           <label className="sc-field">
             <span className="sc-field__label">
-              {isZh ? '小说章节原文粘贴区 *' : 'Raw Novel Chapter Text *'}
+              {isZh ? '粘贴小说章节或剧本正文 *' : 'Paste Novel Chapter or Scene Prose *'}
             </span>
             <textarea
               className="sc-textarea"
@@ -304,8 +308,8 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
               onChange={(e) => setNovelText(e.target.value)}
               placeholder={
                 isZh
-                  ? '粘贴网文或小说章节正文，系统将自动识别人物对白与动作节拍，拆分为绑定 180° 安全机位的分镜表……'
-                  : 'Paste raw novel prose and dialogue here to split into scenes, 180°-safe shots, and Series Bible stubs...'
+                  ? '直接粘贴小说正文，系统会自动识别人物对白与动作节拍，拆成排好正反打安全机位的分镜卡片……'
+                  : 'Paste novel prose and dialogue here to split into scenes, shots, and cast/set cards...'
               }
             />
           </label>
@@ -315,7 +319,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
       {/* Episode & Shot Controls */}
       <div className="sc-grid-2">
         <label className="sc-field">
-          <span className="sc-field__label">{isZh ? '目标剧集分集策略' : 'Target Episode Mode'}</span>
+          <span className="sc-field__label">{isZh ? '保存到哪一集' : 'Save Destination'}</span>
           <select
             className="sc-select"
             value={createNewEpisode ? 'new' : 'current'}
@@ -323,33 +327,33 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
           >
             <option value="new">
               {isZh
-                ? `新建独立分集 (如 ep0${(project?.episodes.length ?? 1) + 1})`
-                : 'Create New Episode'}
+                ? `新建独立一集（如 第 ${(project?.episodes.length ?? 1) + 1} 集）`
+                : 'Create as New Episode'}
             </option>
             <option value="current">
               {isZh
-                ? `写入当前选中分集 (${currentEpisodeId})`
-                : `Overwrite Active Episode (${currentEpisodeId})`}
+                ? `覆盖当前正在看的分集 (${currentEpisodeId})`
+                : `Replace Current Episode (${currentEpisodeId})`}
             </option>
           </select>
         </label>
 
         <label className="sc-field">
           <span className="sc-field__label">
-            {isZh ? '分集标题（留空自动拟定）' : 'Episode Title (Optional)'}
+            {isZh ? '本集标题（选填，留空自动起名）' : 'Episode Title (Optional)'}
           </span>
           <input
             className="sc-input"
             value={episodeTitle}
             onChange={(e) => setEpisodeTitle(e.target.value)}
-            placeholder={isZh ? '如：第 2 集 · 雨夜暗巷回响' : 'e.g., Ep 02 · Neon Echoes'}
+            placeholder={isZh ? '例如：第 2 集 · 雨夜暗巷回响' : 'e.g., Ep 02 · Neon Echoes'}
           />
         </label>
       </div>
 
       <div className="sc-grid-2">
         <label className="sc-field">
-          <span className="sc-field__label">{isZh ? '题材与视觉调性' : 'Genre & Tone'}</span>
+          <span className="sc-field__label">{isZh ? '题材与风格基调' : 'Genre & Tone'}</span>
           <input
             className="sc-input"
             value={genre}
@@ -359,8 +363,8 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
 
         <div className="sc-grid-2">
           <label className="sc-field">
-            <span className="sc-field__label">
-              {isZh ? `拆解镜头数 (${targetShotCount} 镜)` : `Shot Count (${targetShotCount})`}
+            <span className="sc-field__label sc-tabular">
+              {isZh ? `预计拆解镜头数：${targetShotCount} 镜` : `Target Shots: ${targetShotCount}`}
             </span>
             <input
               type="range"
@@ -372,49 +376,45 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
           </label>
 
           <label className="sc-field">
-            <span className="sc-field__label">{isZh ? '画幅锁定' : 'Aspect Ratio'}</span>
+            <span className="sc-field__label">{isZh ? '画面比例' : 'Aspect Ratio'}</span>
             <select
               className="sc-select"
               value={aspectRatio}
               onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
             >
-              {Object.values(ASPECT_SPECS).map((spec) => (
-                <option key={spec.ratio} value={spec.ratio}>
-                  {spec.ratio} ({spec.width}×{spec.height})
-                </option>
-              ))}
+              <option value="9:16">{isZh ? '9:16 竖屏短剧' : '9:16 Vertical'}</option>
+              <option value="16:9">{isZh ? '16:9 横屏短片' : '16:9 Widescreen'}</option>
+              <option value="2.39:1">{isZh ? '2.39:1 电影宽银幕' : '2.39:1 Scope'}</option>
             </select>
           </label>
         </div>
       </div>
 
-      {/* Breakdown & Agent Queue Result Card */}
+      {/* Breakdown Result Card */}
       {result ? (
         <div className="sc-workshop-result">
           <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <strong>
               {isZh
-                ? `已立项落盘：${result.episodeTitle} (${result.episodeId})`
-                : `Breakdown Ready: ${result.episodeTitle} (${result.episodeId})`}
+                ? `✓ 已生成分集：${result.episodeTitle} (${result.episodeId})`
+                : `✓ Episode Ready: ${result.episodeTitle} (${result.episodeId})`}
             </strong>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <span className="sc-badge sc-badge--ready">
                 {result.sceneCount} {isZh ? '场' : 'Scenes'} · {result.shotCount}{' '}
                 {isZh ? '镜' : 'Shots'}
               </span>
-              <span className="sc-badge sc-badge--queued">
-                Queue: {result.queuedTask.type}
-              </span>
             </div>
           </div>
 
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
             <div>
-              Markdown 剧本: <code>projects/{result.projectId}/{result.scriptRelativePath}</code>
+              {isZh ? '剧本文件：' : 'Screenplay: '}
+              <code>projects/{result.projectId}/{result.scriptRelativePath}</code>
             </div>
             {result.addedCharacters.length > 0 || result.addedLocations.length > 0 ? (
               <div style={{ marginTop: 4 }}>
-                {isZh ? '新增入库圣经资产: ' : 'Extracted Bible Stubs: '}
+                {isZh ? '已自动补充的新角色与新场地：' : 'Added Cast & Sets: '}
                 <strong>
                   {[...result.addedCharacters, ...result.addedLocations].join('、')}
                 </strong>
@@ -427,14 +427,18 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="sc-btn sc-btn--sm"
+              className={`sc-btn sc-btn--sm${copiedCmd ? ' sc-btn--success' : ''}`}
               onClick={() => void handleCopyAgentCommand()}
             >
               {copiedCmd ? <Check size={12} /> : <Copy size={12} />}
               <span>
-                {isZh
-                  ? '一键复制宿主 AI 编剧精修指令'
-                  : 'Copy Host Agent Polish Command'}
+                {copiedCmd
+                  ? isZh
+                    ? '已复制润色指令'
+                    : 'Command Copied'
+                  : isZh
+                    ? '复制 AI 编剧深度润色指令'
+                    : 'Copy AI Polish Command'}
               </span>
             </button>
 
@@ -447,7 +451,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
                 <Film size={12} />
                 <span>
                   {isZh
-                    ? `立即打开 ${result.episodeId} 分镜台`
+                    ? `立即去排 ${result.episodeId} 分镜`
                     : `Open ${result.episodeId} Storyboard`}
                 </span>
               </button>

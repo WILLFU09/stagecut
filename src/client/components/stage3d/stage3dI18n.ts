@@ -1,16 +1,33 @@
+import type {
+  CameraPresetType,
+  FocalLengthMm,
+  MannequinPoseId,
+  RoomPresetId,
+} from '../../../shared/types';
 import type { Locale } from '../../i18n';
 
+export interface StageLensCopy {
+  pill: string;
+  short: string;
+}
+
 export interface Stage3DText {
-  stageHeaderTitle: string;
-  stageHeaderSub: string;
-  sandboxTitle: string;
-  sandboxSub: string;
-  monitorTitle: string;
-  monitorSub: string;
+  // Top Context Strip & Preset Bar
   roomPresetLabel: string;
+  roomNames: Record<RoomPresetId, string>;
+  roomSummaries: Record<RoomPresetId, string>;
+  btnGenerate180Rigs: string;
+  btnRigReadyDone: string;
+  presetStripLabel: string;
+  btnFlipSafeSide: string;
+  axisPairLabel: string;
+  axisSingleActorHint: string;
   btnLoadResetLayout: string;
   btnSaveLayout: string;
   savingLayout: string;
+  savedLayoutInline: string;
+
+  // Toasts
   toastLayoutSaved: string;
   toastLayoutReset: string;
   toastRigGenerated: string;
@@ -19,238 +36,421 @@ export interface Stage3DText {
   toastFrameABSaved: string;
   toastExportError: string;
 
-  // Transform & Sandbox Toolbar
+  // Left Card — God's-Eye Sandbox
+  sandboxTitle: string;
   modeTranslate: string;
   modeRotate: string;
-  toggleAxis180: string;
-  btnFlipSafeSide: string;
-  safeSidePlus: string;
-  safeSideMinus: string;
-  btnGenerate180Rigs: string;
-  axisPairLabel: string;
+  toggleAxis180Short: string;
+  toggleAxis180Tooltip: string;
   axisSafeZone: string;
   axisViolationWarning: string;
-  axisSingleActorHint: string;
+  sandboxOrbitHint: string;
 
-  // Actor Inspector
-  actorsPanelTitle: string;
-  addActorPlaceholder: string;
-  btnAddActor: string;
-  btnRemoveActor: string;
+  // Actor Controls & Progressive Disclosure
   noActorsHint: string;
   btnAutoPopulateActors: string;
   poseSectionLabel: string;
+  poseLabels: Record<MannequinPoseId, string>;
   btnLookAtPartner: string;
+  lookAtDoneInline: string;
   btnResetHead: string;
-  sliderPosX: string;
-  sliderPosZ: string;
-  sliderBodyYaw: string;
+  actorFineTuneExpand: string;
+  actorFineTuneCollapse: string;
+  addActorPlaceholder: string;
+  btnAddActor: string;
+  btnRemoveActor: string;
+  confirmRemovePrompt: string;
+  btnConfirmRemove: string;
+  btnCancelRemove: string;
   sliderHeadYaw: string;
   sliderHeadPitch: string;
+  sliderBodyYaw: string;
+  sliderPosX: string;
+  sliderPosZ: string;
   heightBadgeUnit: string;
 
-  // Camera & Monitor Controls
-  camerasPanelTitle: string;
-  lensSectionLabel: string;
+  // Right Card — Camera Viewfinder
+  monitorTitle: string;
+  lensLabels: Record<FocalLengthMm, StageLensCopy>;
   modeSingleFrame: string;
   modeStartEnd: string;
   slotFrameA: string;
   slotFrameB: string;
+  hudLiveFrame: string;
+  hudMotionPreview: string;
+  toggleHud: string;
+  toggleHudTooltip: string;
   btnCopyAtoB: string;
   btnPreviewMotion: string;
   btnStopPreview: string;
-  toggleHud: string;
-  camPosX: string;
-  camPosY: string;
-  camPosZ: string;
-  camTargetX: string;
-  camTargetY: string;
-  camTargetZ: string;
-  camRoll: string;
-  btnApplyPresetCam: string;
-  btnExportFrameA: string;
-  btnExportFrameAB: string;
+  scrubTrajectoryLabel: string;
+  btnExportSingle: string;
+  btnExportStartEnd: string;
   exportingBusy: string;
+  exportedDoneInline: string;
   savedBadgeA: string;
   savedBadgeB: string;
 
-  // Compass & Fallback
+  // Camera Fine-Tuning Disclosure
+  camFineTuneExpand: string;
+  camFineTuneCollapse: string;
+  camPosY: string;
+  camPosZ: string;
+  camPosX: string;
+  camTargetY: string;
+  camTargetX: string;
+  camTargetZ: string;
+  camRoll: string;
+  btnResetCamRoll: string;
+
+  // 3D Frustum & Compass Plain Labels
+  frustumCurrentCam: string;
+  frustumStartA: string;
+  frustumEndB: string;
   compassN: string;
   compassS: string;
   compassE: string;
   compassW: string;
+
+  // 2D Compatibility Fallback
   fallbackBannerTitle: string;
   fallbackBannerDesc: string;
   btnRetryWebGL: string;
+  compatSectionLabel: string;
   mode2dToggle: string;
   mode3dToggle: string;
 }
 
 const STAGE3D_TEXT: Record<Locale, Stage3DText> = {
   zh: {
-    stageHeaderTitle: '双屏 3D 空间导演台 · 方位锁与起止帧草图台',
-    stageHeaderSub: '左屏固定罗盘上帝沙盘排演走位与 180° 轴线，右屏按真实电影定焦导出纯净构图锚点 PNG',
-    sandboxTitle: '左屏 · 上帝视角三维沙盘 (God’s-Eye Sandbox)',
-    sandboxSub: '拖拽木偶走位 · 固定东南西北白模 · 视锥体联动',
-    monitorTitle: '右屏 · 真实光学焦段监视器 (Director’s Monitor)',
-    monitorSub: '纯净渲染缓冲 · 物理隔离安全框 HUD',
-    roomPresetLabel: '场景 3D 方位白模',
-    btnLoadResetLayout: '还原已存布局',
-    btnSaveLayout: '保存 stage_layout.json',
+    roomPresetLabel: '拍摄场地',
+    roomNames: {
+      interrogation_room: '审讯室',
+      neon_cafe_booth: '霓虹咖啡馆',
+      executive_office: '总裁办公室',
+      rainy_bedroom: '雨夜卧室',
+      alleyway_corner: '暗巷街角',
+    },
+    roomSummaries: {
+      interrogation_room: '北侧单向观察镜 · 东侧重型铁门 · 中央审讯桌',
+      neon_cafe_booth: '西侧霓虹雨窗 · 北侧复古吧台 · 双人卡座',
+      executive_office: '北侧天际线落地窗 · 老板台 · 西侧会客沙发',
+      rainy_bedroom: '东侧雨夜飘窗 · 北侧双人床 · 西侧房门',
+      alleyway_corner: '北端霓虹灯牌 · 东西砖墙掩体 · 潮湿路面',
+    },
+    btnGenerate180Rigs: '一键摆好正反打三机位',
+    btnRigReadyDone: '三机位已摆好',
+    presetStripLabel: '点击切换机位',
+    btnFlipSafeSide: '翻转机位侧',
+    axisPairLabel: '对话双方',
+    axisSingleActorHint: '场上至少有 2 位演员时，可一键摆好正反打三机位',
+    btnLoadResetLayout: '还原站位',
+    btnSaveLayout: '保存场地站位',
     savingLayout: '保存中...',
-    toastLayoutSaved: '场次 3D 舞台布局已保存至 stage_layout.json',
-    toastLayoutReset: '已还原至当前场次上次保存的舞台状态',
-    toastRigGenerated: '已按 180° 安全侧生成 Master / OTS-A / OTS-B 正反打三机位',
-    toastLookAtApplied: '已自动校准头部偏航与俯仰角对视目标角色',
-    toastFrameASaved: '单首帧构图草图 (Frame A) 已纯净导出并回填分镜',
-    toastFrameABSaved: 'A ➔ B 起止双帧构图草图已连续导出并绑定分镜',
-    toastExportError: '导出构图草图失败，请检查本地服务连接',
+    savedLayoutInline: '已保存',
 
-    modeTranslate: '平移走位 (XZ)',
-    modeRotate: '旋转朝向 (Yaw)',
-    toggleAxis180: '180° 轴线层',
-    btnFlipSafeSide: '翻转安全侧',
-    safeSidePlus: '安全侧 +1',
-    safeSideMinus: '安全侧 -1',
-    btnGenerate180Rigs: '一键 180° 正反打三机位',
-    axisPairLabel: '主轴角色对',
-    axisSafeZone: '180° 安全机位区',
-    axisViolationWarning: '越轴警告：当前机位已跨过 180° 动作轴线！',
-    axisSingleActorHint: '场上满 2 名角色即可启用 180° 对话轴线与正反打三机位',
+    toastLayoutSaved: '当前场地与演员站位已保存',
+    toastLayoutReset: '已恢复到上次保存的场地站位',
+    toastRigGenerated: '已摆好主全景与左右过肩三机位，点击下方机位即可预览',
+    toastLookAtApplied: '已让当前演员自然转向并对视对方',
+    toastFrameASaved: '当前构图已存入本镜草图，可直接用于 AI 生图',
+    toastFrameABSaved: '起止两张构图已存入本镜草图，可用于首尾帧运镜',
+    toastExportError: '保存构图草图失败，请检查本地服务状态',
 
-    actorsPanelTitle: '场上演员与 12 电影姿态控制',
-    addActorPlaceholder: '选择剧集圣经角色上场...',
+    sandboxTitle: '摆演员与机位（上帝沙盘）',
+    modeTranslate: '拖动位置',
+    modeRotate: '旋转朝向',
+    toggleAxis180Short: '防跳轴线',
+    toggleAxis180Tooltip: '防跳轴辅助线：保持机位在同一侧，剪辑对切不穿帮',
+    axisSafeZone: '安全机位侧',
+    axisViolationWarning: '提示：机位越过了防跳轴辅助线，对切时人物左右视线可能跳反',
+    sandboxOrbitHint: '左键旋转视角 · 滚轮缩放 · 点击小人切换控制',
+
+    noActorsHint: '场上还没有演员，一键把本镜出场角色请上台即可开始排演。',
+    btnAutoPopulateActors: '请本镜演员上场',
+    poseSectionLabel: '演员动作姿态',
+    poseLabels: {
+      standing_neutral: '自然站立',
+      standing_confident: '叉腰站立',
+      pointing_forward: '抬手质问',
+      arms_crossed: '抱臂审视',
+      sitting_upright: '端坐对峙',
+      sitting_slumped: '疲惫颓坐',
+      leaning_forward: '撑桌前倾',
+      kneeling: '跪地',
+      lying_down: '倒地仰卧',
+      walking_stride: '迈步走位',
+      defensive_step_back: '后撤防御',
+      looking_over_shoulder: '背身回眸',
+    },
+    btnLookAtPartner: '一键对视对方',
+    lookAtDoneInline: '已对视',
+    btnResetHead: '回正视线',
+    actorFineTuneExpand: '展开精细微调（转头视线 / 增删演员 / 2D 兼容）',
+    actorFineTuneCollapse: '收起精细微调',
+    addActorPlaceholder: '选择角色上场...',
     btnAddActor: '添加上场',
     btnRemoveActor: '移出舞台',
-    noActorsHint: '当前场次暂无木偶，可从剧集圣经一键导入出场角色。',
-    btnAutoPopulateActors: '导入本镜角色默认站位',
-    poseSectionLabel: '12 种电影肢体姿态一键切换',
-    btnLookAtPartner: '一键对视目标',
-    btnResetHead: '回正视线',
-    sliderPosX: '东西坐标 X (m)',
-    sliderPosZ: '南北坐标 Z (m)',
-    sliderBodyYaw: '身体朝向角 (°)',
-    sliderHeadYaw: '头部偏航 Yaw (°)',
-    sliderHeadPitch: '头部俯仰 Pitch (°)',
+    confirmRemovePrompt: '确认将该演员移出当前场地？',
+    btnConfirmRemove: '确认移出',
+    btnCancelRemove: '取消',
+    sliderHeadYaw: '左右转头',
+    sliderHeadPitch: '抬头 / 低头',
+    sliderBodyYaw: '身体朝向',
+    sliderPosX: '左右位置（西 ↔ 东）',
+    sliderPosZ: '前后深浅（北 ↔ 南）',
     heightBadgeUnit: 'cm',
 
-    camerasPanelTitle: '光学镜头、A➔B 运镜与纯净草图导出',
-    lensSectionLabel: '全画幅等效定焦镜头',
-    modeSingleFrame: '单首帧 (Single)',
-    modeStartEnd: 'A ➔ B 起止双帧',
-    slotFrameA: 'Frame A (首帧)',
-    slotFrameB: 'Frame B (尾帧)',
-    btnCopyAtoB: '由 A 生成推镜 B',
-    btnPreviewMotion: '预演 A➔B 运镜',
-    btnStopPreview: '停止预演',
-    toggleHud: '安全框 HUD',
-    camPosX: '机位 X (m)',
-    camPosY: '机位高 Y (m)',
-    camPosZ: '机位 Z (m)',
-    camTargetX: '注视点 X (m)',
-    camTargetY: '注视高 Y (m)',
-    camTargetZ: '注视点 Z (m)',
-    camRoll: '荷兰角 Roll (°)',
-    btnApplyPresetCam: '载入场次预设机位',
-    btnExportFrameA: '导出单首帧草图 (Frame A)',
-    btnExportFrameAB: '导出 A ➔ B 起止双帧草图',
-    exportingBusy: '渲染导出中...',
-    savedBadgeA: '首帧草图已就绪',
-    savedBadgeB: '尾帧草图已就绪',
+    monitorTitle: '摄影机取景框（所见即所得）',
+    lensLabels: {
+      16: { pill: '16mm 广角', short: '16mm 广角' },
+      35: { pill: '35mm 全景', short: '35mm 全景' },
+      50: { pill: '50mm 标准', short: '50mm 标准' },
+      85: { pill: '85mm 特写', short: '85mm 特写' },
+    },
+    modeSingleFrame: '单张首帧',
+    modeStartEnd: 'A ➔ B 起止运镜',
+    slotFrameA: '首帧 A',
+    slotFrameB: '尾帧 B',
+    hudLiveFrame: '实时取景',
+    hudMotionPreview: '运镜预演中',
+    toggleHud: '构图线',
+    toggleHudTooltip: '显示或隐藏九宫格与安全取景框（不会拍进导出的底稿里）',
+    btnCopyAtoB: '由首帧自动生成推镜尾帧',
+    btnPreviewMotion: '预演运镜',
+    btnStopPreview: '停止',
+    scrubTrajectoryLabel: '运镜轨迹预演',
+    btnExportSingle: '📸 拍下当前构图（作为 AI 生图底稿）',
+    btnExportStartEnd: '📸 拍下起止两张构图（用于首尾帧运镜）',
+    exportingBusy: '导出中...',
+    exportedDoneInline: '已存入本镜草图',
+    savedBadgeA: '首帧底稿已存入',
+    savedBadgeB: '尾帧底稿已存入',
 
-    compassN: 'N 北 (-Z)',
-    compassS: 'S 南 (+Z)',
-    compassE: 'E 东 (+X)',
-    compassW: 'W 西 (-X)',
-    fallbackBannerTitle: '已启用轻量 2D 导演沙盘与透视取景降级引擎',
-    fallbackBannerDesc: '当前环境未开启硬件 WebGL 上下文，您仍可拖拽演员走位、计算 180° 正反打三机位并正常导出纯净 Frame A / B 构图草图 PNG。',
-    btnRetryWebGL: '重试 3D WebGL',
-    mode2dToggle: '切换 2D 兼容视图',
-    mode3dToggle: '切换 3D 实时视图',
+    camFineTuneExpand: '微调机位高度与距离',
+    camFineTuneCollapse: '收起机位微调',
+    camPosY: '机位高度',
+    camPosZ: '前后距离',
+    camPosX: '左右横移',
+    camTargetY: '画面注视高度',
+    camTargetX: '视线左右偏移',
+    camTargetZ: '视线前后焦点',
+    camRoll: '镜头倾斜角',
+    btnResetCamRoll: '回正水平',
+
+    frustumCurrentCam: '当前机位',
+    frustumStartA: '首帧 A',
+    frustumEndB: '尾帧 B',
+    compassN: '北',
+    compassS: '南',
+    compassE: '东',
+    compassW: '西',
+
+    fallbackBannerTitle: '已自动切换为 2D 俯视兼容模式',
+    fallbackBannerDesc: '当前浏览器未开启 3D 硬件加速，您仍可正常摆演员走位、切换镜头并拍下构图底稿。',
+    btnRetryWebGL: '重试开启 3D 视图',
+    compatSectionLabel: '视图兼容模式',
+    mode2dToggle: '切换 2D 俯视兼容模式',
+    mode3dToggle: '切回 3D 实时沙盘',
   },
   en: {
-    stageHeaderTitle: 'Dual-Screen 3D Director Stage · Compass Continuity & Blockout Exporter',
-    stageHeaderSub: 'Stage actors & 180° rigs in the compass-locked sandbox (Left); capture pure optical blockout PNGs (Right)',
-    sandboxTitle: 'Left · God’s-Eye 3D Sandbox',
-    sandboxSub: 'Transform gizmos · Compass-locked whitebox · Live camera frustums',
-    monitorTitle: 'Right · Optical Focal-Length Director’s Monitor',
-    monitorSub: 'Pure WebGL buffer · Non-destructive HTML Cinema HUD',
-    roomPresetLabel: '3D Room Preset',
-    btnLoadResetLayout: 'Revert Saved',
-    btnSaveLayout: 'Save stage_layout.json',
+    roomPresetLabel: 'Scene Set',
+    roomNames: {
+      interrogation_room: 'Interrogation Room',
+      neon_cafe_booth: 'Neon Cafe',
+      executive_office: 'Executive Office',
+      rainy_bedroom: 'Rainy Bedroom',
+      alleyway_corner: 'Wet Alleyway',
+    },
+    roomSummaries: {
+      interrogation_room: 'North one-way mirror · East heavy steel door · Metal table',
+      neon_cafe_booth: 'West neon rain window · North counter · Leather booth',
+      executive_office: 'North skyline window · Walnut desk · West lounge sofa',
+      rainy_bedroom: 'East rain bay window · North bed · West door',
+      alleyway_corner: 'North neon sign · Brick canyon walls · Wet asphalt',
+    },
+    btnGenerate180Rigs: 'Auto-Place 3-Cam Setup',
+    btnRigReadyDone: '3-Cam Setup Ready',
+    presetStripLabel: 'Preview Angle',
+    btnFlipSafeSide: 'Flip Camera Side',
+    axisPairLabel: 'Dialogue Pair',
+    axisSingleActorHint: 'Place at least 2 actors on stage to auto-place the 3-camera setup',
+    btnLoadResetLayout: 'Revert',
+    btnSaveLayout: 'Save Stage Blocking',
     savingLayout: 'Saving...',
-    toastLayoutSaved: 'Scene stage layout saved to stage_layout.json',
-    toastLayoutReset: 'Reverted to last saved stage layout',
-    toastRigGenerated: 'Generated 180°-safe Master (35mm), OTS A->B (50mm) & OTS B->A (50mm) rigs',
-    toastLookAtApplied: 'Aligned head yaw & pitch to look at partner’s eyes',
-    toastFrameASaved: 'Clean Frame A blockout PNG exported and linked to shot',
-    toastFrameABSaved: 'Clean A ➔ B start/end blockout PNGs exported and linked to shot',
-    toastExportError: 'Blockout export failed; check local server status',
+    savedLayoutInline: 'Saved',
 
-    modeTranslate: 'Translate (XZ)',
-    modeRotate: 'Rotate (Yaw)',
-    toggleAxis180: '180° Axis',
-    btnFlipSafeSide: 'Flip Safe Side',
-    safeSidePlus: 'Safe Side +1',
-    safeSideMinus: 'Safe Side -1',
-    btnGenerate180Rigs: '1-Click 180° 3-Cam Rig',
-    axisPairLabel: 'Axis Pair',
-    axisSafeZone: '180° Safe Camera Zone',
-    axisViolationWarning: '180° Axis Crossed: Active camera is in violation zone!',
-    axisSingleActorHint: 'Place at least 2 actors on stage to unlock 180° Line-of-Action & 3-camera rig',
+    toastLayoutSaved: 'Stage blocking saved',
+    toastLayoutReset: 'Reverted to last saved stage blocking',
+    toastRigGenerated: 'Master & Over-the-Shoulder 3-camera setup ready — click any preset below to preview',
+    toastLookAtApplied: 'Aligned actor gaze toward partner',
+    toastFrameASaved: 'Composition saved to shot draft for AI keyframe generation',
+    toastFrameABSaved: 'Start & End compositions saved to shot draft for A ➔ B camera move',
+    toastExportError: 'Failed to save composition draft; check local server connection',
 
-    actorsPanelTitle: 'Stage Actors & 12 Cinema Poses',
-    addActorPlaceholder: 'Select Bible character...',
-    btnAddActor: 'Add Actor',
-    btnRemoveActor: 'Remove',
-    noActorsHint: 'No actors on stage yet. Populate from Series Bible with one click.',
-    btnAutoPopulateActors: 'Populate Shot Cast',
-    poseSectionLabel: '12 Cinema Mannequin Poses',
-    btnLookAtPartner: 'Look At Partner',
+    sandboxTitle: 'Stage Actors & Cameras (3D Sandbox)',
+    modeTranslate: 'Move',
+    modeRotate: 'Rotate',
+    toggleAxis180Short: '180° Safe Line',
+    toggleAxis180Tooltip: '180° Safe Line: keep cameras on the green side so eyelines stay consistent',
+    axisSafeZone: 'Safe Camera Side',
+    axisViolationWarning: 'Heads up: Camera crossed the 180° safe line — screen direction may flip',
+    sandboxOrbitHint: 'Drag to orbit · Scroll to zoom · Click an actor to pose',
+
+    noActorsHint: 'No actors on stage yet. Bring this shot’s cast onto the set in one click.',
+    btnAutoPopulateActors: 'Place Shot Cast on Stage',
+    poseSectionLabel: 'Actor Posture',
+    poseLabels: {
+      standing_neutral: 'Stand Neutral',
+      standing_confident: 'Confident',
+      pointing_forward: 'Point Forward',
+      arms_crossed: 'Arms Crossed',
+      sitting_upright: 'Sit Upright',
+      sitting_slumped: 'Sit Slumped',
+      leaning_forward: 'Lean Forward',
+      kneeling: 'Kneel',
+      lying_down: 'Lie Down',
+      walking_stride: 'Walk Stride',
+      defensive_step_back: 'Step Back',
+      looking_over_shoulder: 'Look Back',
+    },
+    btnLookAtPartner: 'Look at Partner',
+    lookAtDoneInline: 'Aligned',
     btnResetHead: 'Reset Gaze',
-    sliderPosX: 'East/West X (m)',
-    sliderPosZ: 'North/South Z (m)',
-    sliderBodyYaw: 'Body Yaw (°)',
-    sliderHeadYaw: 'Head Yaw (°)',
-    sliderHeadPitch: 'Head Pitch (°)',
+    actorFineTuneExpand: 'Fine-Tune Gaze, Cast & 2D Compatibility',
+    actorFineTuneCollapse: 'Hide Fine-Tuning',
+    addActorPlaceholder: 'Choose character...',
+    btnAddActor: 'Add to Stage',
+    btnRemoveActor: 'Remove from Stage',
+    confirmRemovePrompt: 'Remove this actor from the stage?',
+    btnConfirmRemove: 'Confirm Remove',
+    btnCancelRemove: 'Cancel',
+    sliderHeadYaw: 'Turn Head L/R',
+    sliderHeadPitch: 'Tilt Head Up/Down',
+    sliderBodyYaw: 'Body Facing',
+    sliderPosX: 'Left / Right (W ↔ E)',
+    sliderPosZ: 'Depth (N ↔ S)',
     heightBadgeUnit: 'cm',
 
-    camerasPanelTitle: 'Optical Lenses, A➔B Motion & Blockout Export',
-    lensSectionLabel: 'Full-Frame Prime Lenses',
+    monitorTitle: 'Camera Viewfinder (WYSIWYG)',
+    lensLabels: {
+      16: { pill: '16mm Wide', short: '16mm Wide' },
+      35: { pill: '35mm Full', short: '35mm Full' },
+      50: { pill: '50mm Std', short: '50mm Std' },
+      85: { pill: '85mm Close', short: '85mm Close' },
+    },
     modeSingleFrame: 'Single Frame',
-    modeStartEnd: 'A ➔ B Start/End',
-    slotFrameA: 'Frame A (Start)',
-    slotFrameB: 'Frame B (End)',
-    btnCopyAtoB: 'Generate Push-In B',
-    btnPreviewMotion: 'Preview A➔B',
-    btnStopPreview: 'Stop Preview',
-    toggleHud: 'Cinema HUD',
-    camPosX: 'Cam X (m)',
-    camPosY: 'Cam Height Y (m)',
-    camPosZ: 'Cam Z (m)',
-    camTargetX: 'Target X (m)',
-    camTargetY: 'Target Y (m)',
-    camTargetZ: 'Target Z (m)',
-    camRoll: 'Dutch Roll (°)',
-    btnApplyPresetCam: 'Stage Camera Presets',
-    btnExportFrameA: 'Export Frame A Blockout',
-    btnExportFrameAB: 'Export A ➔ B Dual Blockout',
-    exportingBusy: 'Exporting PNG...',
-    savedBadgeA: 'Blockout A Ready',
-    savedBadgeB: 'Blockout B Ready',
+    modeStartEnd: 'A ➔ B Camera Move',
+    slotFrameA: 'Start A',
+    slotFrameB: 'End B',
+    hudLiveFrame: 'Live View',
+    hudMotionPreview: 'Previewing Move',
+    toggleHud: 'Guides',
+    toggleHudTooltip: 'Toggle rule-of-thirds & safe frame guides (never baked into captured PNG)',
+    btnCopyAtoB: 'Auto Push-In End B',
+    btnPreviewMotion: 'Preview Move',
+    btnStopPreview: 'Stop',
+    scrubTrajectoryLabel: 'Trajectory Preview',
+    btnExportSingle: '📸 Capture Frame (AI Keyframe Guide)',
+    btnExportStartEnd: '📸 Capture Start & End Frames (A ➔ B Guide)',
+    exportingBusy: 'Capturing...',
+    exportedDoneInline: 'Saved to Shot Draft',
+    savedBadgeA: 'Start Frame Saved',
+    savedBadgeB: 'End Frame Saved',
 
-    compassN: 'N (-Z)',
-    compassS: 'S (+Z)',
-    compassE: 'E (+X)',
-    compassW: 'W (-X)',
-    fallbackBannerTitle: 'Interactive 2D Top-Down & Perspective Fallback Active',
-    fallbackBannerDesc: 'WebGL is unavailable in this environment. You can still stage actors, solve 180° rigs, and export clean Frame A / B PNG blockouts.',
-    btnRetryWebGL: 'Retry 3D WebGL',
-    mode2dToggle: '2D Fallback Mode',
-    mode3dToggle: '3D WebGL Mode',
+    camFineTuneExpand: 'Fine-Tune Camera Height & Distance',
+    camFineTuneCollapse: 'Hide Camera Fine-Tuning',
+    camPosY: 'Camera Height',
+    camPosZ: 'Camera Depth',
+    camPosX: 'Truck Left / Right',
+    camTargetY: 'Look Height',
+    camTargetX: 'Pan Left / Right',
+    camTargetZ: 'Focus Depth',
+    camRoll: 'Horizon Tilt',
+    btnResetCamRoll: 'Level Horizon',
+
+    frustumCurrentCam: 'Active Cam',
+    frustumStartA: 'Start A',
+    frustumEndB: 'End B',
+    compassN: 'N',
+    compassS: 'S',
+    compassE: 'E',
+    compassW: 'W',
+
+    fallbackBannerTitle: '2D Compatibility View Active',
+    fallbackBannerDesc: 'Hardware WebGL is unavailable. You can still stage actors, switch lenses, and capture clean composition drafts.',
+    btnRetryWebGL: 'Retry 3D View',
+    compatSectionLabel: 'Compatibility Mode',
+    mode2dToggle: 'Switch to 2D Top-Down Mode',
+    mode3dToggle: 'Switch Back to 3D Stage',
   },
 };
 
 export function getStage3DText(lang: Locale): Stage3DText {
   return STAGE3D_TEXT[lang] ?? STAGE3D_TEXT.zh;
+}
+
+/**
+ * Formats a plain-language director label for any stage camera preset (`主全景 35mm`, `过肩拍右 50mm`, `过肩拍左 50mm`)
+ * with zero raw engine enum tokens (`OTS_A`, `RIG A`, etc.).
+ */
+export function formatPlainCameraPresetLabel(
+  preset: CameraPresetType,
+  focalLengthMm: FocalLengthMm,
+  lang: Locale,
+): string {
+  if (lang === 'zh') {
+    switch (preset) {
+      case 'master':
+        return `主全景 ${focalLengthMm}mm`;
+      case 'ots_a':
+        return `过肩拍右 ${focalLengthMm}mm`;
+      case 'ots_b':
+        return `过肩拍左 ${focalLengthMm}mm`;
+      case 'closeup_a':
+      case 'closeup_b':
+        return `近景特写 ${focalLengthMm}mm`;
+      case 'low_angle':
+        return `低机位仰拍 ${focalLengthMm}mm`;
+      case 'high_angle':
+        return `高机位俯拍 ${focalLengthMm}mm`;
+      case 'tracking':
+        return `跟拍机位 ${focalLengthMm}mm`;
+      case 'custom':
+      default:
+        return `自定义机位 ${focalLengthMm}mm`;
+    }
+  }
+
+  switch (preset) {
+    case 'master':
+      return `Master ${focalLengthMm}mm`;
+    case 'ots_a':
+      return `Over-Shoulder R ${focalLengthMm}mm`;
+    case 'ots_b':
+      return `Over-Shoulder L ${focalLengthMm}mm`;
+    case 'closeup_a':
+    case 'closeup_b':
+      return `Close-Up ${focalLengthMm}mm`;
+    case 'low_angle':
+      return `Low Angle ${focalLengthMm}mm`;
+    case 'high_angle':
+      return `High Angle ${focalLengthMm}mm`;
+    case 'tracking':
+      return `Tracking ${focalLengthMm}mm`;
+    case 'custom':
+    default:
+      return `Custom ${focalLengthMm}mm`;
+  }
+}
+
+/**
+ * Strips redundant compass-wall prefixes from builtin room fixture labels so 3D landmark tags
+ * read cleanly as `单向观察镜`, `重型铁门`, `One-Way Mirror`, `Heavy Steel Door`.
+ */
+export function formatCleanLandmarkLabel(rawLabel: string, lang: Locale): string {
+  if (lang === 'zh') {
+    return rawLabel.replace(/^[东西南北](?:墙|侧|端)/u, '').trim() || rawLabel;
+  }
+  return rawLabel.replace(/^(?:North|South|East|West)\s+/iu, '').trim() || rawLabel;
 }

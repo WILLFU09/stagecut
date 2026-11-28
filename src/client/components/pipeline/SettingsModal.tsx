@@ -1,5 +1,6 @@
 import {
   Activity,
+  Check,
   CheckCircle2,
   Cpu,
   FolderDown,
@@ -66,7 +67,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<LocalComputeSettings>(settings ?? DEFAULT_SETTINGS);
   const [localHw, setLocalHw] = useState<HardwareProfile | null>(hardware);
   const [saving, setSaving] = useState<boolean>(false);
+  const [savedFlash, setSavedFlash] = useState<boolean>(false);
   const [probingHw, setProbingHw] = useState<boolean>(false);
+  const [probedOk, setProbedOk] = useState<boolean>(false);
 
   const [testingComfy, setTestingComfy] = useState<boolean>(false);
   const [comfyTestRes, setComfyTestRes] = useState<LocalConnectionTestDto | null>(null);
@@ -97,7 +100,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const refreshed = await fetchHardware(true);
         setLocalHw(refreshed);
       }
-      onNotify?.(isZh ? '显卡与编码器体检已刷新' : 'Hardware profile refreshed');
+      setProbedOk(true);
+      window.setTimeout(() => setProbedOk(false), 1800);
+      onNotify?.(isZh ? '✓ 显卡与视频加速状态已刷新' : '✓ GPU status refreshed');
     } finally {
       setProbingHw(false);
     }
@@ -150,12 +155,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const saved = await updateSettings(draft);
       setDraft(saved);
       await onSaveSettings?.(saved);
-      onNotify?.(
-        isZh
-          ? '本地算力与下载夹监听配置已持久化至 config/settings.json'
-          : 'Settings saved to config/settings.json',
-      );
-      onClose();
+      setSavedFlash(true);
+      onNotify?.(isZh ? '✓ 偏好设置已保存' : '✓ Preferences saved');
+      window.setTimeout(() => {
+        setSavedFlash(false);
+        onClose();
+      }, 320);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onNotify?.(isZh ? `保存设置失败：${msg}` : `Failed to save settings: ${msg}`);
@@ -163,13 +168,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSaving(false);
     }
   };
-
-  const tierBadgeClass =
-    localHw?.tier === 'tier2'
-      ? 'sc-badge sc-badge--tier2'
-      : localHw?.tier === 'tier1'
-        ? 'sc-badge sc-badge--tier1'
-        : 'sc-badge sc-badge--tier0';
 
   return (
     <ModalDialog
@@ -185,45 +183,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
           <button
             type="button"
-            className="sc-btn sc-btn--primary"
+            className={`sc-btn ${savedFlash ? 'sc-btn--success' : 'sc-btn--primary'}`}
             disabled={saving}
             onClick={() => void handleSave()}
           >
-            <Save size={14} />
-            <span>{saving ? (isZh ? '正在保存...' : 'Saving...') : t('btnSave')}</span>
+            {savedFlash ? <Check size={14} /> : <Save size={14} />}
+            <span>
+              {savedFlash
+                ? isZh
+                  ? '已保存'
+                  : 'Saved'
+                : saving
+                  ? isZh
+                    ? '正在保存…'
+                    : 'Saving...'
+                  : t('btnSave')}
+            </span>
           </button>
         </>
       }
     >
-      {/* 1. Hardware Tier & Blackwell / NVENC / uv Overview */}
+      {/* 1. GPU & Hardware Acceleration Overview */}
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
             <Cpu size={16} color="var(--accent)" />
             <span>
-              {isZh
-                ? '硬件自适应分级总览 (Tier 0 / Tier 1 / Tier 2)'
-                : 'Hardware Auto-Tiering Overview'}
+              {isZh ? '本机显卡与视频导出加速' : 'GPU & Video Acceleration'}
             </span>
           </h3>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {localHw ? (
-              <span className={tierBadgeClass}>{localHw.tier.toUpperCase()}</span>
-            ) : null}
-            {localHw?.isBlackwell ? (
-              <span className="sc-badge sc-badge--blackwell">
-                RTX 50 Blackwell · sm_120 (cu128)
+              <span className="sc-badge sc-badge--ready">
+                {isZh ? '显卡加速就绪' : 'GPU Ready'}
               </span>
             ) : null}
             <button
               type="button"
-              className="sc-btn sc-btn--sm"
+              className={`sc-btn sc-btn--sm${probedOk ? ' sc-btn--success' : ''}`}
               disabled={probingHw}
               onClick={() => void handleReprobeHardware()}
             >
-              <RefreshCw size={12} />
-              <span>{t('btnRefreshHw')}</span>
+              {probedOk ? <Check size={12} /> : <RefreshCw size={12} />}
+              <span>
+                {probedOk ? (isZh ? '已刷新' : 'Updated') : t('btnRefreshHw')}
+              </span>
             </button>
           </div>
         </div>
@@ -235,42 +240,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div className="sc-hw-specs-grid">
               <div className="sc-hw-metric">
-                <span className="sc-hw-metric__label">GPU / Compute Backend</span>
+                <span className="sc-hw-metric__label">
+                  {isZh ? '显卡型号' : 'Graphics Card'}
+                </span>
                 <span className="sc-hw-metric__val">
                   {localHw.gpuName} ({localHw.computeBackend.toUpperCase()})
                 </span>
               </div>
               <div className="sc-hw-metric">
-                <span className="sc-hw-metric__label">VRAM &amp; CUDA Arch</span>
+                <span className="sc-hw-metric__label">
+                  {isZh ? '可用显存' : 'Video Memory'}
+                </span>
                 <span className="sc-hw-metric__val">
                   {localHw.vramMb > 0
                     ? `${(localHw.vramMb / 1024).toFixed(1)} GB (${localHw.vramMb} MiB)`
                     : isZh
-                      ? '共享显存'
+                      ? '系统共享内存'
                       : 'Shared Memory'}
-                  {localHw.cudaArch ? ` · ${localHw.cudaArch}` : ''}
                 </span>
               </div>
               <div className="sc-hw-metric">
-                <span className="sc-hw-metric__label">FFmpeg Hardware Encoder</span>
+                <span className="sc-hw-metric__label">
+                  {isZh ? '默认视频硬件编码' : 'Video Encoder'}
+                </span>
                 <span className="sc-hw-metric__val">
                   {localHw.ffmpegAvailable
-                    ? `${localHw.preferredEncoder} (${localHw.availableEncoders.join(', ')})`
+                    ? localHw.preferredEncoder
                     : isZh
                       ? '未检测到 FFmpeg'
                       : 'FFmpeg not found'}
                 </span>
               </div>
               <div className="sc-hw-metric">
-                <span className="sc-hw-metric__label">uv Isolated Python</span>
+                <span className="sc-hw-metric__label">
+                  {isZh ? '本地配音与人声分离环境' : 'Local Voice & Stem Engine'}
+                </span>
                 <span className="sc-hw-metric__val">
                   {localHw.uvAvailable
                     ? isZh
-                      ? `已就绪${localHw.isBlackwell ? ' · 自动启用 cu128 源' : ' · 支持 edge-tts / Demucs'}`
-                      : `Ready${localHw.isBlackwell ? ' · cu128 PyTorch index' : ' · edge-tts & Demucs'}`
+                      ? '已就绪（支持自动配音与高精分轨）'
+                      : 'Ready (TTS & Stem Separation)'
                     : isZh
-                      ? '未安装（自动启用 FFmpeg 离线兜底）'
-                      : 'Not installed (FFmpeg fallback active)'}
+                      ? '基础离线模式（自动启用快速分轨）'
+                      : 'Standard Mode (Fast Stem Fallback)'}
                 </span>
               </div>
             </div>
@@ -284,9 +296,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <h3 className="sc-settings-section__title">
             <FolderDown size={16} color="var(--accent)" />
             <span>
-              {isZh
-                ? '下载夹焦点自动吸片 (Google Flow Auto-Ingest)'
-                : 'Downloads Focus Auto-Ingest'}
+              {isZh ? '下载视频自动入库' : 'Downloads Video Auto-Ingest'}
             </span>
           </h3>
 
@@ -298,23 +308,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 setDraft({ ...draft, autoIngestDownloads: e.target.checked })
               }
             />
-            <span>{isZh ? '启用焦点自动吸片监听' : 'Enable Focus Auto-Ingest'}</span>
+            <span>{isZh ? '拍片下载完成后自动归入镜头' : 'Auto-catch downloaded videos'}</span>
           </label>
         </div>
 
-        <label className="sc-field">
-          <span className="sc-field__label">
-            {isZh
-              ? '系统下载夹监听路径（自动跳过 .crdownload / .part / .tmp 未完成文件）'
-              : 'Downloads Watch Folder (skips .crdownload / .part / .tmp partial files)'}
-          </span>
-          <input
-            className="sc-input"
-            value={draft.downloadsWatchDir}
-            onChange={(e) => setDraft({ ...draft, downloadsWatchDir: e.target.value })}
-            placeholder="C:\Users\...\Downloads"
-          />
-        </label>
+        {draft.autoIngestDownloads ? (
+          <label className="sc-field">
+            <span className="sc-field__label">
+              {isZh
+                ? '浏览器默认下载文件夹路径（未下载完的临时文件会自动跳过）'
+                : 'Browser Downloads Folder Path (skips incomplete downloads automatically)'}
+            </span>
+            <input
+              className="sc-input"
+              value={draft.downloadsWatchDir}
+              onChange={(e) => setDraft({ ...draft, downloadsWatchDir: e.target.value })}
+              placeholder="C:\Users\...\Downloads"
+            />
+          </label>
+        ) : null}
       </div>
 
       {/* 3. JianYing Draft Root & Hardware Encoder Override */}
@@ -323,9 +335,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <h3 className="sc-settings-section__title">
             <Sliders size={16} color="var(--accent)" />
             <span>
-              {isZh
-                ? '剪映草稿目录与视频硬件编码器偏好'
-                : 'JianYing Draft Root & Video Encoder Override'}
+              {isZh ? '剪映草稿目录与导出加速方式' : 'JianYing Folder & Export Acceleration'}
             </span>
           </h3>
         </div>
@@ -333,18 +343,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="sc-grid-2">
           <label className="sc-field">
             <span className="sc-field__label">
-              {isZh ? '剪映专业版 5.9 / CapCut 草稿根目录' : 'JianYing 5.9 / CapCut Draft Root'}
+              {isZh
+                ? '剪映专业版 / CapCut 草稿目录（填写后导出草稿自动同步过去）'
+                : 'JianYing / CapCut Drafts Folder (Optional Auto-Sync)'}
             </span>
             <input
               className="sc-input"
               value={draft.jianyingDraftRoot}
               onChange={(e) => setDraft({ ...draft, jianyingDraftRoot: e.target.value })}
+              placeholder={
+                isZh
+                  ? '选填：如 C:\\Users\\...\\JianyingPro Drafts'
+                  : 'Optional path to JianyingPro Drafts'
+              }
             />
           </label>
 
           <label className="sc-field">
             <span className="sc-field__label">
-              {isZh ? '粗剪导出 H.264 编码器覆盖' : 'Preferred H.264 Video Encoder'}
+              {isZh ? '合成 MP4 样片加速方式' : 'MP4 Export Acceleration'}
             </span>
             <select
               className="sc-select"
@@ -358,31 +375,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <option value="auto">
                 {isZh
-                  ? `自动选择最优 (${localHw?.preferredEncoder ?? 'libx264'})`
-                  : `Auto (${localHw?.preferredEncoder ?? 'libx264'})`}
+                  ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
+                  : `Automatic Best (${localHw?.preferredEncoder ?? 'libx264'})`}
               </option>
-              <option value="h264_nvenc">h264_nvenc (NVIDIA NVENC)</option>
-              <option value="h264_videotoolbox">h264_videotoolbox (Apple Silicon)</option>
-              <option value="h264_amf">h264_amf (AMD AMF)</option>
-              <option value="h264_qsv">h264_qsv (Intel QuickSync)</option>
-              <option value="libx264">libx264 (CPU Software Baseline)</option>
+              <option value="h264_nvenc">NVIDIA 显卡硬件加速 (h264_nvenc)</option>
+              <option value="h264_videotoolbox">Apple 芯片硬件加速 (VideoToolbox)</option>
+              <option value="h264_amf">AMD 显卡硬件加速 (h264_amf)</option>
+              <option value="h264_qsv">Intel 核显硬件加速 (QuickSync)</option>
+              <option value="libx264">CPU 通用软件编码 (libx264)</option>
             </select>
           </label>
         </div>
       </div>
 
-      {/* 4. Tier 2 Pluggable Local Compute Cards */}
+      {/* 4. Optional Local Compute Extensions (Progressive Disclosure: hide URLs when disabled!) */}
       <div className="sc-settings-section">
         <div className="sc-settings-section__header">
           <h3 className="sc-settings-section__title">
             <Server size={16} color="var(--magenta)" />
             <span>
               {isZh
-                ? 'Tier 2 可插拔本地算力扩展（离线自动无感降级回 Tier 0）'
-                : 'Tier 2 Pluggable Local Compute (Graceful Fallback to Tier 0)'}
+                ? '高级扩展：连接本机 ComfyUI 绘图或声音克隆（选填）'
+                : 'Optional Local Extensions: ComfyUI & Voice Clone'}
             </span>
           </h3>
-          <span className="sc-badge">Zero Paid API Keys</span>
+          <span className="sc-badge">{isZh ? '完全免费 · 本地直连' : '100% Local & Free'}</span>
         </div>
 
         <div className="sc-compute-cards">
@@ -393,9 +410,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <div className="sc-compute-card__top">
-              <strong>
-                {isZh ? '本地 ComfyUI 生图服务' : 'Local ComfyUI Keyframe Server'}
-              </strong>
+              <strong>{isZh ? '本地 ComfyUI 自动出图' : 'Local ComfyUI Image Server'}</strong>
               <label className="sc-toggle-row">
                 <input
                   type="checkbox"
@@ -404,58 +419,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setDraft({ ...draft, comfyuiEnabled: e.target.checked })
                   }
                 />
-                <span>{isZh ? '启用' : 'Enabled'}</span>
+                <span>{isZh ? '启用' : 'Enable'}</span>
               </label>
             </div>
 
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {isZh
-                ? '直连本地/局域网 ComfyUI 渲染分镜首尾帧；未启动时继续使用 agent_queue.json 工单流。'
-                : 'Render shot keyframes via local ComfyUI HTTP API; falls back cleanly to Agent Queue.'}
+                ? '如你在本机运行了 ComfyUI，开启后可直接渲染分镜首尾帧；不开启时默认由 AI 任务箱完成出图。'
+                : 'Connect a local ComfyUI server for keyframe rendering; when off, AI Tasks handles generation.'}
             </span>
 
-            <label className="sc-field">
-              <span className="sc-field__label">ComfyUI HTTP URL</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  className="sc-input"
-                  value={draft.comfyuiUrl}
-                  onChange={(e) => setDraft({ ...draft, comfyuiUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:8188"
-                />
-                <button
-                  type="button"
-                  className="sc-btn"
-                  disabled={testingComfy}
-                  onClick={() => void handleTestComfy()}
-                >
-                  <Activity size={14} />
-                  <span>
-                    {testingComfy
-                      ? isZh
-                        ? '探测中...'
-                        : 'Testing...'
-                      : isZh
-                        ? '测试连接'
-                        : 'Test Connection'}
+            {draft.comfyuiEnabled ? (
+              <>
+                <label className="sc-field">
+                  <span className="sc-field__label">
+                    {isZh ? '本地服务地址' : 'ComfyUI Server URL'}
                   </span>
-                </button>
-              </div>
-            </label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="sc-input"
+                      value={draft.comfyuiUrl}
+                      onChange={(e) => setDraft({ ...draft, comfyuiUrl: e.target.value })}
+                      placeholder="http://127.0.0.1:8188"
+                    />
+                    <button
+                      type="button"
+                      className="sc-btn"
+                      disabled={testingComfy}
+                      onClick={() => void handleTestComfy()}
+                    >
+                      <Activity size={14} />
+                      <span>
+                        {testingComfy
+                          ? isZh
+                            ? '检测中…'
+                            : 'Checking...'
+                          : isZh
+                            ? '测试连接'
+                            : 'Test'}
+                      </span>
+                    </button>
+                  </div>
+                </label>
 
-            {comfyTestRes ? (
-              <div
-                className={`sc-ping-result ${
-                  comfyTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
-                }`}
-              >
-                {comfyTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                <span>{comfyTestRes.message}</span>
-              </div>
+                {comfyTestRes ? (
+                  <div
+                    className={`sc-ping-result ${
+                      comfyTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
+                    }`}
+                  >
+                    {comfyTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                    <span>{comfyTestRes.message}</span>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </div>
 
-          {/* Card B: Voice Clone (CosyVoice / GPT-SoVITS) */}
+          {/* Card B: Voice Clone */}
           <div
             className={`sc-compute-card${
               draft.voiceCloneEnabled ? ' sc-compute-card--enabled' : ''
@@ -464,11 +485,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="sc-compute-card__top">
               <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Mic size={14} />
-                <span>
-                  {isZh
-                    ? '本地零样本语音克隆服务'
-                    : 'Local Zero-Shot Voice Clone'}
-                </span>
+                <span>{isZh ? '本地角色声音克隆' : 'Local Voice Cloning'}</span>
               </strong>
               <label className="sc-toggle-row">
                 <input
@@ -478,72 +495,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setDraft({ ...draft, voiceCloneEnabled: e.target.checked })
                   }
                 />
-                <span>{isZh ? '启用' : 'Enabled'}</span>
+                <span>{isZh ? '启用' : 'Enable'}</span>
               </label>
             </div>
 
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {isZh
-                ? '读取角色卡参考音频调用本地克隆端点产出 stems/<shotId>_cloned.wav；若不可达自动回退 edge-tts。'
-                : 'Clones character voice to stems/<shotId>_cloned.wav; auto-degrades to edge-tts when offline.'}
+                ? '连接本机 CosyVoice 或 GPT-SoVITS 定制演员专属声线；未开启时自动使用系统内置多角色配音。'
+                : 'Connect local CosyVoice or GPT-SoVITS; when off, built-in character voices are used automatically.'}
             </span>
 
-            <div className="sc-field">
-              <span className="sc-field__label">
-                {isZh ? '推理引擎与服务地址' : 'Engine & Endpoint URL'}
-              </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select
-                  className="sc-select"
-                  style={{ width: 138 }}
-                  value={draft.voiceCloneEngine}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      voiceCloneEngine: e.target.value as VoiceCloneEngine,
-                    })
-                  }
-                >
-                  <option value="cosyvoice">CosyVoice</option>
-                  <option value="gpt-sovits">GPT-SoVITS</option>
-                </select>
-
-                <input
-                  className="sc-input"
-                  value={draft.voiceCloneUrl}
-                  onChange={(e) => setDraft({ ...draft, voiceCloneUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:9880"
-                />
-
-                <button
-                  type="button"
-                  className="sc-btn"
-                  disabled={testingVoice}
-                  onClick={() => void handleTestVoiceClone()}
-                >
-                  <Activity size={14} />
-                  <span>
-                    {testingVoice
-                      ? isZh
-                        ? '探测中...'
-                        : 'Testing...'
-                      : isZh
-                        ? '测试连接'
-                        : 'Test Connection'}
+            {draft.voiceCloneEnabled ? (
+              <>
+                <div className="sc-field">
+                  <span className="sc-field__label">
+                    {isZh ? '声音引擎与服务地址' : 'Voice Engine & URL'}
                   </span>
-                </button>
-              </div>
-            </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <select
+                      className="sc-select"
+                      style={{ width: 138 }}
+                      value={draft.voiceCloneEngine}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          voiceCloneEngine: e.target.value as VoiceCloneEngine,
+                        })
+                      }
+                    >
+                      <option value="cosyvoice">CosyVoice</option>
+                      <option value="gpt-sovits">GPT-SoVITS</option>
+                    </select>
 
-            {voiceTestRes ? (
-              <div
-                className={`sc-ping-result ${
-                  voiceTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
-                }`}
-              >
-                {voiceTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                <span>{voiceTestRes.message}</span>
-              </div>
+                    <input
+                      className="sc-input"
+                      style={{ flex: 1, minWidth: 160 }}
+                      value={draft.voiceCloneUrl}
+                      onChange={(e) => setDraft({ ...draft, voiceCloneUrl: e.target.value })}
+                      placeholder="http://127.0.0.1:9880"
+                    />
+
+                    <button
+                      type="button"
+                      className="sc-btn"
+                      disabled={testingVoice}
+                      onClick={() => void handleTestVoiceClone()}
+                    >
+                      <Activity size={14} />
+                      <span>
+                        {testingVoice
+                          ? isZh
+                            ? '检测中…'
+                            : 'Checking...'
+                          : isZh
+                            ? '测试连接'
+                            : 'Test'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {voiceTestRes ? (
+                  <div
+                    className={`sc-ping-result ${
+                      voiceTestRes.ok ? 'sc-ping-result--ok' : 'sc-ping-result--err'
+                    }`}
+                  >
+                    {voiceTestRes.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                    <span>{voiceTestRes.message}</span>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </div>
         </div>

@@ -1,6 +1,17 @@
 /* ============================================================================
-   M2 Storyboard Kanban, Candidate Comparison Strips & Shot Refinement Cabin
+   M2 Storyboard Kanban, ShotCard, Floating Batch Bar & Shot Refinement Cabin
+   Apple UX Simplicity + State-Driven Motion Polish (Dark & Light Mode Native)
    ============================================================================ */
+
+.sc-sb-layout,
+.sc-cabin-root {
+  --sc-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --sc-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sc-tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
 
 dialog.sc-dialog:has(.sc-cabin-root) {
   max-width: min(1280px, calc(100vw - 28px));
@@ -8,7 +19,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-sb-layout {
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: 262px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -19,7 +30,34 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   }
 }
 
-/* Left Episode & Scene Tree Sidebar */
+/* Tactile Apple Press State across Storyboard & Cabin Buttons */
+.sc-sb-layout .sc-btn,
+.sc-cabin-root .sc-btn,
+.sc-dialog__footer .sc-btn {
+  transition:
+    background-color 0.16s var(--sc-ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 0.16s var(--sc-ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 0.16s var(--sc-ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow 0.16s var(--sc-ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 0.12s var(--sc-ease-apple, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.sc-sb-layout .sc-btn:active:not(:disabled),
+.sc-cabin-root .sc-btn:active:not(:disabled),
+.sc-dialog__footer .sc-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sc-btn--feedback-ok {
+  background: color-mix(in srgb, var(--success) 16%, var(--bg-elevated)) !important;
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border-subtle)) !important;
+  color: var(--success) !important;
+}
+
+/* ============================================================================
+   Left macOS-Style Episode & Scene Sidebar
+   ============================================================================ */
+
 .sc-sb-sidebar {
   position: sticky;
   top: 68px;
@@ -33,11 +71,18 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   box-shadow: var(--shadow-card);
 }
 
+@media (max-width: 1024px) {
+  .sc-sb-sidebar {
+    position: static;
+  }
+}
+
 .sc-sb-sidebar__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0 2px;
 }
 
 .sc-sb-sidebar__title {
@@ -45,15 +90,28 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: -0.01em;
+}
+
+.sc-sb-ep-summary {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .sc-sb-ep-list,
 .sc-sb-scene-tree {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+}
+
+.sc-sb-ep-list {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sc-sb-tree-item {
@@ -62,8 +120,9 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -71,14 +130,19 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
+    background-color 0.16s var(--sc-ease-out-expo),
+    border-color 0.16s var(--sc-ease-out-expo),
+    color 0.16s var(--sc-ease-out-expo),
+    transform 0.12s var(--sc-ease-apple);
 }
 
 .sc-sb-tree-item:hover {
   background: var(--bg-elevated);
   color: var(--text-primary);
+}
+
+.sc-sb-tree-item:active {
+  transform: scale(0.985);
 }
 
 .sc-sb-tree-item--active {
@@ -88,10 +152,33 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   font-weight: 600;
 }
 
+.sc-sb-tree-item__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sc-sb-scene-row {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+
+.sc-sb-scene-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.sc-sb-tree-item--active .sc-sb-scene-title {
+  color: var(--accent);
 }
 
 .sc-sb-scene-meta {
@@ -99,9 +186,40 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   color: var(--text-muted);
   display: block;
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Main Kanban Area & Batch Toolbar */
+.sc-sb-scene-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.45;
+  transition: opacity 0.16s var(--sc-ease-out-expo);
+}
+
+.sc-sb-scene-row:hover .sc-sb-scene-actions,
+.sc-sb-scene-row:focus-within .sc-sb-scene-actions,
+.sc-sb-scene-row--active .sc-sb-scene-actions {
+  opacity: 1;
+}
+
+.sc-sb-icon-btn {
+  padding: 5px 6px;
+}
+
+.sc-sb-scene-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  animation: sc-pop-in 0.18s var(--sc-ease-apple);
+}
+
+/* ============================================================================
+   Main Kanban Toolbar & Apple Segmented Filter Pills
+   ============================================================================ */
+
 .sc-sb-main {
   display: flex;
   flex-direction: column;
@@ -112,11 +230,11 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-sb-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-sb-toolbar__row {
@@ -127,27 +245,219 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 10px;
 }
 
-.sc-sb-toolbar__group {
+.sc-sb-toolbar__group,
+.sc-sb-toolbar__actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
+/* Apple Segmented Control (Scoped to Storyboard Toolbar & Refinement Cabin) */
+.sc-sb-toolbar .sc-segmented,
+.sc-cabin-segmented {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-sb-toolbar .sc-segmented__pill,
+.sc-cabin-segmented .sc-segmented__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.18s var(--sc-ease-apple),
+    color 0.18s var(--sc-ease-apple),
+    border-color 0.18s var(--sc-ease-apple),
+    box-shadow 0.18s var(--sc-ease-apple),
+    transform 0.12s var(--sc-ease-apple);
+}
+
+.sc-sb-toolbar .sc-segmented__pill:hover,
+.sc-cabin-segmented .sc-segmented__pill:hover {
+  color: var(--text-primary);
+}
+
+.sc-sb-toolbar .sc-segmented__pill:active,
+.sc-cabin-segmented .sc-segmented__pill:active {
+  transform: scale(0.97);
+}
+
+.sc-sb-toolbar .sc-segmented__pill--active,
+.sc-cabin-segmented .sc-segmented__pill--active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+
+.sc-sb-toolbar .sc-segmented__count,
+.sc-cabin-segmented .sc-segmented__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-secondary);
+}
+
+.sc-sb-toolbar .sc-segmented__pill--active .sc-segmented__count,
+.sc-cabin-segmented .sc-segmented__pill--active .sc-segmented__count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sc-sb-toolbar .sc-segmented__pill--warn .sc-segmented__count,
+.sc-cabin-segmented .sc-segmented__pill--warn .sc-segmented__count {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+
 .sc-sb-focus-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  color: #f472b6;
-  background: rgba(244, 114, 182, 0.14);
-  border: 1px solid rgba(244, 114, 182, 0.45);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 13%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--success) 42%, var(--border-subtle));
+  animation: sc-pop-in 0.22s var(--sc-ease-apple);
 }
 
-/* Scene Section */
+.sc-sb-focus-pill__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.sc-sb-focus-pill__close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+}
+
+/* ============================================================================
+   Spring Floating Batch Action Pill Bar (Revealed ONLY when >0 Selected)
+   ============================================================================ */
+
+@keyframes sc-batch-bar-spring-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sc-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.sc-sb-floating-batch {
+  position: sticky;
+  top: 66px;
+  z-index: 30;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
+  animation: sc-batch-bar-spring-in 0.28s var(--sc-ease-apple);
+}
+
+@media (max-width: 720px) {
+  .sc-sb-floating-batch {
+    border-radius: var(--radius-md);
+    width: 100%;
+  }
+}
+
+.sc-sb-floating-batch__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 4px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.sc-sb-floating-batch__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.sc-sb-floating-batch__buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-sb-floating-batch__buttons .sc-btn {
+  border-radius: 999px;
+}
+
+.sc-sb-floating-batch__sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+/* ============================================================================
+   Scene Block & ShotCard Apple Micro-Interactions
+   ============================================================================ */
+
 .sc-scene-block {
   display: flex;
   flex-direction: column;
@@ -156,6 +466,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-scene-block__header {
@@ -179,20 +490,20 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
-/* Kanban Grid adapting cleanly to 9:16 vertical vs 16:9 / 2.39:1 horizontal */
 .sc-shot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(314px, 1fr));
   gap: 16px;
 }
 
 .sc-shot-grid--vertical {
-  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
 }
 
-/* Shot Card */
+/* Shot Card (No outer overflow:hidden so top-right `⋯` popover never clips!) */
 .sc-shot-card {
   position: relative;
   display: flex;
@@ -200,30 +511,35 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  overflow: hidden;
   transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease,
-    transform 0.12s ease;
+    border-color 0.2s var(--sc-ease-out-expo),
+    box-shadow 0.22s var(--sc-ease-out-expo),
+    transform 0.22s var(--sc-ease-out-expo);
 }
 
 .sc-shot-card:hover {
-  border-color: rgba(148, 163, 184, 0.34);
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.sc-shot-card--menu-open {
+  z-index: 22;
 }
 
 .sc-shot-card--selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-card);
 }
 
 .sc-shot-card--focused {
-  border-color: var(--magenta);
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.45);
+  border-color: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 38%, transparent);
 }
 
 .sc-shot-card--dragover {
-  border-color: var(--success);
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.55);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
 }
 
 .sc-shot-card__top {
@@ -231,9 +547,11 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 9px 11px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(8, 12, 20, 0.38);
+  background: var(--bg-surface);
+  border-top-left-radius: calc(var(--radius-md) - 1px);
+  border-top-right-radius: calc(var(--radius-md) - 1px);
 }
 
 .sc-shot-card__check-wrap {
@@ -241,8 +559,10 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  flex: 1;
   font-weight: 700;
   font-size: 13px;
+  color: var(--text-primary);
   cursor: pointer;
 }
 
@@ -255,17 +575,126 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-shot-card__pills {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 5px;
 }
 
-/* Aspect-Locked Viewport (strictly letterboxed/pillarboxed via object-fit: contain) */
+/* Compact `⋯` More Menu & Popover */
+.sc-shot-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.sc-shot-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--sc-ease-out-expo),
+    color 0.15s var(--sc-ease-out-expo),
+    transform 0.12s var(--sc-ease-apple);
+}
+
+.sc-shot-more-btn:hover,
+.sc-shot-more-btn--open {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.sc-shot-more-btn:active {
+  transform: scale(0.94);
+}
+
+.sc-shot-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  transform-origin: top right;
+  animation: sc-pop-in 0.18s var(--sc-ease-out-expo);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sc-shot-popover__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sc-shot-popover__item:hover:not(:disabled) {
+  background: var(--bg-elevated);
+}
+
+.sc-shot-popover__item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sc-shot-popover__item--danger {
+  color: var(--danger);
+}
+
+.sc-shot-popover__item--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.sc-shot-popover__divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-subtle);
+}
+
+.sc-shot-popover__confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 4px;
+  animation: sc-pop-in 0.16s var(--sc-ease-apple);
+}
+
+.sc-shot-popover__confirm-btn {
+  background: var(--danger) !important;
+  border-color: var(--danger) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+
+/* Aspect-Locked Cinema Viewport (Inner frame stays cinema-black like an optical monitor) */
 .sc-aspect-viewport {
   position: relative;
   width: 100%;
   max-height: 360px;
   margin: 0 auto;
-  background: #05080f;
+  background: #070b13;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -283,7 +712,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   height: 100%;
   object-fit: contain;
   display: block;
-  background: #04070d;
+  background: #050810;
 }
 
 .sc-aspect-viewport__overlays {
@@ -298,6 +727,14 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   pointer-events: none;
 }
 
+/* HUD badges rendered over dark cinema video monitor */
+.sc-badge--hud {
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(8px);
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.32);
+}
+
 .sc-aspect-viewport__pip-b {
   position: absolute;
   right: 8px;
@@ -307,7 +744,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border: 1px solid rgba(244, 114, 182, 0.7);
   background: #05080f;
   overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
 }
 
@@ -330,13 +767,24 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: 16px;
   text-align: center;
-  background: rgba(6, 78, 59, 0.82);
-  color: #ecfdf5;
+  background: rgba(2, 132, 199, 0.84);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
   font-weight: 700;
   font-size: 13px;
+  opacity: 0;
+  transform: scale(0.98);
   pointer-events: none;
+  transition:
+    opacity 0.18s var(--sc-ease-apple),
+    transform 0.18s var(--sc-ease-apple);
+}
+
+.sc-drop-mask--visible {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .sc-shot-card__body {
@@ -377,38 +825,75 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   font-size: 12px;
 }
 
+/* Clean 2-Button Card Footer */
 .sc-shot-card__footer {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 12px 11px;
+  padding: 9px 11px 11px;
   border-top: 1px solid var(--border-subtle);
-  background: rgba(8, 12, 20, 0.25);
+  background: var(--bg-surface);
+  border-bottom-left-radius: calc(var(--radius-md) - 1px);
+  border-bottom-right-radius: calc(var(--radius-md) - 1px);
 }
 
-.sc-shot-card__footer-row {
+.sc-shot-card__footer-ctas {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 7px;
+}
+
+.sc-shot-cta-primary {
+  flex: 1.25;
+  min-width: 0;
+  justify-content: center;
+}
+
+.sc-shot-cta-primary--armed {
+  background: color-mix(in srgb, var(--success) 16%, var(--bg-elevated));
+  border-color: color-mix(in srgb, var(--success) 52%, var(--border-subtle));
+  color: var(--success);
+  font-weight: 600;
+}
+
+.sc-shot-cta-primary--armed:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 22%, var(--bg-elevated));
+  border-color: var(--success);
+}
+
+.sc-shot-cta-icon {
+  display: inline-flex;
+  align-items: center;
+  animation: sc-pop-in 0.2s var(--sc-ease-apple);
+}
+
+.sc-shot-cta-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-shot-cta-secondary {
+  flex: 0.95;
+  min-width: 0;
+  justify-content: center;
+}
+
+/* Theme-Adaptive Lens & Alert Badges (Crisp in BOTH Light & Dark Modes!) */
+.sc-badge--lens {
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+  font-weight: 600;
 }
 
 .sc-badge--ab {
   color: #f472b6;
-  border-color: rgba(244, 114, 182, 0.45);
+  border-color: rgba(244, 114, 182, 0.5);
   background: rgba(15, 23, 42, 0.86);
-}
-
-.sc-badge--lens {
-  color: #e2e8f0;
-  border-color: rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.82);
 }
 
 .sc-badge--danger {
   color: var(--danger);
-  border-color: rgba(248, 113, 113, 0.42);
-  background: rgba(248, 113, 113, 0.14);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-elevated));
 }
 
 /* ============================================================================
@@ -421,13 +906,67 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 16px;
 }
 
-.sc-cabin-tabs {
+.sc-cabin-segmented {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.sc-cabin-segmented .sc-segmented__pill {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.sc-cabin-quick-framing {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-cabin-quick-framing__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sc-select--compact,
+.sc-input--compact {
+  width: auto;
+  padding: 4px 9px;
+  font-size: 12.5px;
+}
+
+.sc-cabin-startend-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.sc-empty-hint-box {
+  padding: 14px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: center;
 }
 
 .sc-cabin-grid-2 {
@@ -448,7 +987,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 8px;
   padding: 10px;
   border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
 
@@ -469,11 +1008,12 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
+  transition: border-color 0.16s var(--sc-ease-out-expo), box-shadow 0.16s var(--sc-ease-out-expo);
 }
 
 .sc-slot-strip--dragover {
-  border-color: var(--success);
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
 .sc-slot-strip__header {
@@ -490,8 +1030,9 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 14px;
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--bg-input);
+  background: var(--bg-surface);
   border: 1px solid var(--border-strong);
+  animation: sc-pop-in 0.2s var(--sc-ease-apple);
 }
 
 @media (max-width: 760px) {
@@ -502,7 +1043,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-candidate-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
   gap: 12px;
 }
 
@@ -514,6 +1055,15 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  transition:
+    border-color 0.16s var(--sc-ease-out-expo),
+    box-shadow 0.16s var(--sc-ease-out-expo),
+    transform 0.16s var(--sc-ease-out-expo);
+}
+
+.sc-candidate-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
 }
 
 .sc-candidate-card--active {
@@ -523,7 +1073,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-audio-stem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 12px;
 }
 
@@ -533,7 +1083,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 8px;
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
 
@@ -548,7 +1098,8 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   gap: 8px;
   padding: 9px 12px;
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--accent);
   font-size: 13px;
 }
@@ -559,4 +1110,37 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-audit-issue--warning {
   border-left-color: var(--warning);
+}
+
+/* ============================================================================
+   Reduced Motion Accessibility Compliance
+   ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-sb-floating-batch,
+  .sc-shot-popover,
+  .sc-shot-popover__confirm-row,
+  .sc-sb-scene-confirm,
+  .sc-sb-focus-pill,
+  .sc-shot-cta-icon,
+  .sc-slot-compare-grid {
+    animation: none !important;
+  }
+
+  .sc-shot-card,
+  .sc-candidate-card,
+  .sc-sb-tree-item,
+  .sc-segmented__pill,
+  .sc-drop-mask,
+  .sc-sb-layout .sc-btn,
+  .sc-cabin-root .sc-btn {
+    transition: none !important;
+  }
+
+  .sc-shot-card:hover,
+  .sc-candidate-card:hover,
+  .sc-sb-layout .sc-btn:active:not(:disabled),
+  .sc-cabin-root .sc-btn:active:not(:disabled) {
+    transform: none !important;
+  }
 }

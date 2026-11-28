@@ -2,8 +2,9 @@ import { OrbitControls, TransformControls } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
 import {
   Camera,
+  Check,
+  ChevronDown,
   Compass,
-  Download,
   Eye,
   FlipHorizontal,
   Grid,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -43,6 +45,7 @@ import {
 import {
   isRoomPresetId,
   SCHEMA_VERSION,
+  type CharacterAsset,
   type InterpolationMode,
   type SeriesBible,
   type ShotItem,
@@ -83,7 +86,7 @@ import {
 } from './poseRigging';
 import { RoomWhitebox } from './RoomWhitebox';
 import { SafeFrameHud } from './SafeFrameHud';
-import { getStage3DText } from './stage3dI18n';
+import { formatPlainCameraPresetLabel, getStage3DText } from './stage3dI18n';
 import './stage3d.css';
 
 export interface DualScreenStage3DProps {
@@ -248,6 +251,15 @@ const SandboxTransformBridge: React.FC<SandboxTransformBridgeProps> = ({
 const POSE_IDS = Object.keys(MANNEQUIN_POSES) as MannequinPoseId[];
 const ROOM_IDS = Object.keys(ROOM_PRESETS) as RoomPresetId[];
 
+function isRigNearPreset(rig: StageCameraRig, presetCam: StageCameraRig): boolean {
+  const posDist = Math.hypot(
+    rig.position[0] - presetCam.position[0],
+    rig.position[1] - presetCam.position[1],
+    rig.position[2] - presetCam.position[2],
+  );
+  return posDist < 0.08 && rig.focalLengthMm === presetCam.focalLengthMm;
+}
+
 export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   projectId,
   episodeId,
@@ -268,22 +280,29 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const [force2dFallback, setForce2dFallback] = useState<boolean>(false);
   const use2dMode = !webglSupported || force2dFallback;
 
-  // Local editable stage layout state synced when scene changes
-  const [localLayout, setLocalLayout] = useState<StageLayout>(() =>
-    ensureInitializedStageLayout(stageLayout, bible, shot),
+  // Baseline & local editable stage layout state synced when scene changes
+  const baselineLayout = useMemo(
+    () => ensureInitializedStageLayout(stageLayout, bible, shot),
+    [stageLayout, bible, shot],
   );
+  const [localLayout, setLocalLayout] = useState<StageLayout>(baselineLayout);
   const lastSceneIdRef = useRef<string>(stageLayout.sceneId);
 
   useEffect(() => {
-    const initialized = ensureInitializedStageLayout(stageLayout, bible, shot);
-    setLocalLayout(initialized);
+    setLocalLayout(baselineLayout);
     if (lastSceneIdRef.current !== stageLayout.sceneId) {
       lastSceneIdRef.current = stageLayout.sceneId;
-      setSelectedActorId(initialized.actors[0]?.characterId ?? null);
+      setSelectedActorId(baselineLayout.actors[0]?.characterId ?? null);
+      setConfirmingRemoveActor(false);
     }
-  }, [stageLayout, bible, shot]);
+  }, [baselineLayout, stageLayout.sceneId]);
 
-  // Selected actor & gizmo state
+  const hasUnsavedLayoutChanges = useMemo(
+    () => JSON.stringify(localLayout) !== JSON.stringify(baselineLayout),
+    [localLayout, baselineLayout],
+  );
+
+  // Selected actor, progressive disclosure drawers & 2-step remove confirmation
   const [selectedActorId, setSelectedActorId] = useState<string | null>(
     () => localLayout.actors[0]?.characterId ?? null,
   );
@@ -292,6 +311,33 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const [isDraggingGizmo, setIsDraggingGizmo] = useState<boolean>(false);
   const [addCharacterPick, setAddCharacterPick] = useState<string>('');
   const [lookAtPartnerId, setLookAtPartnerId] = useState<string>('');
+  const [actorFineTuneOpen, setActorFineTuneOpen] = useState<boolean>(false);
+  const [camFineTuneOpen, setCamFineTuneOpen] = useState<boolean>(false);
+  const [confirmingRemoveActor, setConfirmingRemoveActor] = useState<boolean>(false);
+
+  // Transient inline confirmation states (icon morphs without modal interruption)
+  const [justSavedLayout, setJustSavedLayout] = useState<boolean>(false);
+  const [justGeneratedRigs, setJustGeneratedRigs] = useState<boolean>(false);
+  const [justLookedAt, setJustLookedAt] = useState<boolean>(false);
+  const [justExported, setJustExported] = useState<boolean>(false);
+
+  const savedTimerRef = useRef<number | null>(null);
+  const rigTimerRef = useRef<number | null>(null);
+  const lookTimerRef = useRef<number | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+      if (rigTimerRef.current !== null) window.clearTimeout(rigTimerRef.current);
+      if (lookTimerRef.current !== null) window.clearTimeout(lookTimerRef.current);
+      if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setConfirmingRemoveActor(false);
+  }, [selectedActorId]);
 
   useEffect(() => {
     if (
@@ -309,7 +355,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     setSelectedGroupObj((prev) => (prev === node ? prev : node));
   }, []);
 
-  // 180-Degree Line-of-Action pair state
+  // 180-Degree Safe Line pair state
   const [showAxis180, setShowAxis180] = useState<boolean>(true);
   const [axisActorAId, setAxisActorAId] = useState<string>('');
   const [axisActorBId, setAxisActorBId] = useState<string>('');
@@ -350,6 +396,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
   const [showHud, setShowHud] = useState<boolean>(true);
 
+  // A ➔ B Camera Motion Preview & 1:1 Interruptible Trajectory Scrubber
+  const [isPreviewingMotion, setIsPreviewingMotion] = useState<boolean>(false);
+  const [previewProgress, setPreviewProgress] = useState<number>(0);
+  const [scrubProgress, setScrubProgress] = useState<number | null>(null);
+
   // Sync camera rigs when switching to a different shot
   const prevShotIdRef = useRef<string>(shot.id);
   useEffect(() => {
@@ -360,18 +411,18 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       setLocalRigB(shot.cameraRigB ?? createDefaultRigBFromRigA(shot.cameraRigA));
       setActiveSlot('A');
       setIsPreviewingMotion(false);
+      setScrubProgress(null);
+      setJustExported(false);
     }
   }, [shot]);
-
-  // A ➔ B Camera Motion Preview Animation
-  const [isPreviewingMotion, setIsPreviewingMotion] = useState<boolean>(false);
-  const [previewProgress, setPreviewProgress] = useState<number>(0);
 
   useEffect(() => {
     if (!isPreviewingMotion) return;
     let rafId = 0;
     const durationMs = Math.max(1800, (shot.durationSec || 3) * 650);
-    const startTs = performance.now();
+    const startOffset = scrubProgress !== null && scrubProgress < 0.98 ? scrubProgress : 0;
+    const startTs = performance.now() - startOffset * durationMs;
+    setScrubProgress(null);
 
     const tick = (now: number): void => {
       const elapsed = now - startTs;
@@ -385,15 +436,26 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPreviewingMotion, shot.durationSec]);
+  }, [isPreviewingMotion, shot.durationSec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeEditingRig = localMode === 'start_end' && activeSlot === 'B' ? localRigB : localRigA;
+  const isInterpolatingView =
+    localMode === 'start_end' && (isPreviewingMotion || scrubProgress !== null);
+  const effectiveTrajectoryT =
+    scrubProgress !== null
+      ? scrubProgress
+      : isPreviewingMotion
+        ? previewProgress
+        : activeSlot === 'B'
+          ? 1
+          : 0;
+
   const monitorDisplayRig = useMemo(() => {
-    if (isPreviewingMotion && localMode === 'start_end') {
-      return interpolateCameraRig(localRigA, localRigB, previewProgress);
+    if (isInterpolatingView) {
+      return interpolateCameraRig(localRigA, localRigB, effectiveTrajectoryT);
     }
     return activeEditingRig;
-  }, [isPreviewingMotion, localMode, localRigA, localRigB, previewProgress, activeEditingRig]);
+  }, [isInterpolatingView, localRigA, localRigB, effectiveTrajectoryT, activeEditingRig]);
 
   const activeCameraCrossedAxis = useMemo(
     () => isCameraCrossing180Axis(monitorDisplayRig.position, showAxis180 ? axisGeometry : null),
@@ -422,6 +484,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const updateSelectedActor = useCallback(
     (patcher: (prev: StageActorState) => StageActorState) => {
       if (!selectedActorId) return;
+      setJustSavedLayout(false);
       setLocalLayout((prev) => ({
         ...prev,
         actors: prev.actors.map((a) => (a.characterId === selectedActorId ? patcher(a) : a)),
@@ -433,6 +496,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const handleCommitGizmoTransform = useCallback(
     (nextPos: [number, number, number], nextYawDeg: number) => {
       if (!selectedActorId) return;
+      setJustSavedLayout(false);
       setLocalLayout((prev) => ({
         ...prev,
         actors: prev.actors.map((a) =>
@@ -446,6 +510,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   );
 
   const handleMoveActor2D = useCallback((charId: string, nextX: number, nextZ: number) => {
+    setJustSavedLayout(false);
     setLocalLayout((prev) => ({
       ...prev,
       actors: prev.actors.map((a) =>
@@ -456,6 +521,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
   const handleRoomPresetChange = (nextPresetRaw: string): void => {
     if (!isRoomPresetId(nextPresetRaw)) return;
+    setJustSavedLayout(false);
     setLocalLayout((prev) => ({
       ...prev,
       roomPreset: nextPresetRaw,
@@ -474,7 +540,15 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       setSelectedActorId(candidate.id);
       return;
     }
-    const created = createActorFromCharacter(candidate, localLayout.actors.length);
+    const defaultSitting =
+      localLayout.roomPreset === 'interrogation_room' ||
+      localLayout.roomPreset === 'neon_cafe_booth';
+    const created = createActorFromCharacter(
+      candidate,
+      localLayout.actors.length,
+      defaultSitting ? 'sitting_upright' : 'standing_neutral',
+    );
+    setJustSavedLayout(false);
     setLocalLayout((prev) => ({
       ...prev,
       actors: [...prev.actors, created],
@@ -483,9 +557,44 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     setAddCharacterPick('');
   };
 
-  const handleRemoveSelectedActor = (): void => {
+  const handlePopulateShotCast = (): void => {
+    const preferred: CharacterAsset[] = [];
+    for (const cid of shot.characterIds) {
+      const found = bible.characters.find((c) => c.id === cid);
+      if (found && !preferred.some((x) => x.id === found.id)) {
+        preferred.push(found);
+      }
+    }
+    if (preferred.length === 0) {
+      preferred.push(...bible.characters.slice(0, 2));
+    }
+    if (preferred.length === 0) return;
+
+    const defaultSitting =
+      localLayout.roomPreset === 'interrogation_room' ||
+      localLayout.roomPreset === 'neon_cafe_booth';
+    const createdActors = preferred.map((c, idx) =>
+      createActorFromCharacter(c, idx, defaultSitting ? 'sitting_upright' : 'standing_neutral'),
+    );
+    const solvedCams =
+      createdActors.length >= 2
+        ? compute180DegreeRig(createdActors[0], createdActors[1], localLayout.safeSideSign).cameras
+        : localLayout.cameras;
+
+    setJustSavedLayout(false);
+    setLocalLayout((prev) => ({
+      ...prev,
+      actors: createdActors,
+      cameras: solvedCams,
+    }));
+    setSelectedActorId(createdActors[0]?.characterId ?? null);
+  };
+
+  const handleConfirmRemoveSelectedActor = (): void => {
     if (!selectedActorId) return;
+    setConfirmingRemoveActor(false);
     setSelectedGroupObj(null);
+    setJustSavedLayout(false);
     setLocalLayout((prev) => {
       const remaining = prev.actors.filter((a) => a.characterId !== selectedActorId);
       setSelectedActorId(remaining[0]?.characterId ?? null);
@@ -517,14 +626,18 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       headPitchDeg: solved.headPitchDeg,
       lookAtTarget: solved.lookAtTarget,
     }));
+    setJustLookedAt(true);
+    if (lookTimerRef.current !== null) window.clearTimeout(lookTimerRef.current);
+    lookTimerRef.current = window.setTimeout(() => setJustLookedAt(false), 1500);
     onNotify?.(txt.toastLookAtApplied);
   };
 
   // ============================================================================
-  // 180-Degree Safe Side & 3-Camera Rig Solver
+  // 180-Degree Safe Side & 1-Click 3-Camera Rig Solver
   // ============================================================================
 
   const handleFlipSafeSide = (): void => {
+    setJustSavedLayout(false);
     setLocalLayout((prev) => {
       const nextSign: 1 | -1 = prev.safeSideSign === 1 ? -1 : 1;
       if (prev.actors.length >= 2) {
@@ -534,67 +647,126 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
             (x) => x.characterId === axisActorBId && x.characterId !== a.characterId,
           ) ?? prev.actors[1];
         const rig3 = compute180DegreeRig(a, b, nextSign);
-        return { ...prev, safeSideSign: nextSign, cameras: rig3.cameras };
+        const masterCam: StageCameraRig = {
+          ...rig3.master,
+          name: formatPlainCameraPresetLabel('master', rig3.master.focalLengthMm, lang),
+        };
+        const otsACam: StageCameraRig = {
+          ...rig3.otsA,
+          name: formatPlainCameraPresetLabel('ots_a', rig3.otsA.focalLengthMm, lang),
+        };
+        const otsBCam: StageCameraRig = {
+          ...rig3.otsB,
+          name: formatPlainCameraPresetLabel('ots_b', rig3.otsB.focalLengthMm, lang),
+        };
+        const nextCameras = [masterCam, otsACam, otsBCam];
+
+        // Keep active camera synchronized on the newly flipped safe side
+        const activePreset = activeEditingRig.preset;
+        const flippedMatch =
+          activePreset === 'ots_a'
+            ? otsACam
+            : activePreset === 'ots_b'
+              ? otsBCam
+              : activePreset === 'master'
+                ? masterCam
+                : null;
+        if (flippedMatch) {
+          if (localMode === 'start_end' && activeSlot === 'B') {
+            setLocalRigB({ ...flippedMatch, id: `${flippedMatch.id}_b` });
+          } else {
+            setLocalRigA({ ...flippedMatch });
+          }
+        }
+
+        return { ...prev, safeSideSign: nextSign, cameras: nextCameras };
       }
       return { ...prev, safeSideSign: nextSign };
     });
   };
 
   const handleGenerate180ThreeCamRig = (): void => {
-    if (localLayout.actors.length < 2) return;
+    let workingActors = localLayout.actors;
+
+    // UX Rule 3: If fewer than 2 actors are on stage, auto-bring available Bible characters onto the set
+    if (workingActors.length < 2 && bible.characters.length >= 2) {
+      const defaultSitting =
+        localLayout.roomPreset === 'interrogation_room' ||
+        localLayout.roomPreset === 'neon_cafe_booth';
+      const nextActors = [...workingActors];
+      for (const char of bible.characters) {
+        if (nextActors.length >= 2) break;
+        if (!nextActors.some((a) => a.characterId === char.id)) {
+          nextActors.push(
+            createActorFromCharacter(
+              char,
+              nextActors.length,
+              defaultSitting ? 'sitting_upright' : 'standing_neutral',
+            ),
+          );
+        }
+      }
+      workingActors = nextActors;
+    }
+
+    if (workingActors.length < 2) {
+      onNotify?.(txt.axisSingleActorHint);
+      return;
+    }
+
     const actorA =
-      localLayout.actors.find((a) => a.characterId === axisActorAId) ?? localLayout.actors[0];
+      workingActors.find((a) => a.characterId === axisActorAId) ?? workingActors[0];
     const actorB =
-      localLayout.actors.find(
+      workingActors.find(
         (a) => a.characterId === axisActorBId && a.characterId !== actorA.characterId,
-      ) ?? localLayout.actors[1];
+      ) ?? workingActors[1];
     if (!actorA || !actorB) return;
 
     const solved = compute180DegreeRig(actorA, actorB, localLayout.safeSideSign);
     const masterCam: StageCameraRig = {
       ...solved.master,
-      name:
-        lang === 'zh'
-          ? `Master (35mm) 全景主镜`
-          : `Master (35mm) Establishing`,
+      name: formatPlainCameraPresetLabel('master', solved.master.focalLengthMm, lang),
     };
     const otsACam: StageCameraRig = {
       ...solved.otsA,
-      name:
-        lang === 'zh'
-          ? `OTS A->B (50mm) 拍 ${actorB.label}`
-          : `OTS A->B (50mm) on ${actorB.label}`,
+      name: formatPlainCameraPresetLabel('ots_a', solved.otsA.focalLengthMm, lang),
     };
     const otsBCam: StageCameraRig = {
       ...solved.otsB,
-      name:
-        lang === 'zh'
-          ? `OTS B->A (50mm) 拍 ${actorA.label}`
-          : `OTS B->A (50mm) on ${actorA.label}`,
+      name: formatPlainCameraPresetLabel('ots_b', solved.otsB.focalLengthMm, lang),
     };
     const nextCameras = [masterCam, otsACam, otsBCam];
 
+    setJustSavedLayout(false);
+    setShowAxis180(true);
     setLocalLayout((prev) => ({
       ...prev,
+      actors: workingActors,
       cameras: nextCameras,
     }));
 
-    // Match current shot preset if ots_a / ots_b, otherwise apply Master to active rig
     const matched =
       shot.cameraPreset === 'ots_a'
         ? otsACam
         : shot.cameraPreset === 'ots_b'
           ? otsBCam
           : masterCam;
+    setIsPreviewingMotion(false);
+    setScrubProgress(null);
     if (localMode === 'start_end' && activeSlot === 'B') {
-      setLocalRigB(matched);
+      setLocalRigB({ ...matched, id: `${matched.id}_b` });
     } else {
-      setLocalRigA(matched);
+      setLocalRigA({ ...matched });
     }
+
+    setJustGeneratedRigs(true);
+    if (rigTimerRef.current !== null) window.clearTimeout(rigTimerRef.current);
+    rigTimerRef.current = window.setTimeout(() => setJustGeneratedRigs(false), 1800);
     onNotify?.(txt.toastRigGenerated);
   };
 
   const handleSaveLayoutClick = async (): Promise<void> => {
+    if (isSavingLayout) return;
     setIsSavingLayout(true);
     try {
       const normalizedToSave: StageLayout = {
@@ -602,6 +774,9 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         schemaVersion: SCHEMA_VERSION,
       };
       await onSaveStageLayout(normalizedToSave);
+      setJustSavedLayout(true);
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = window.setTimeout(() => setJustSavedLayout(false), 1900);
       onNotify?.(txt.toastLayoutSaved);
     } finally {
       setIsSavingLayout(false);
@@ -609,7 +784,8 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   };
 
   const handleRevertLayoutClick = (): void => {
-    setLocalLayout(ensureInitializedStageLayout(stageLayout, bible, shot));
+    setLocalLayout(baselineLayout);
+    setConfirmingRemoveActor(false);
     onNotify?.(txt.toastLayoutReset);
   };
 
@@ -619,6 +795,8 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
   const updateActiveRig = (patcher: (prev: StageCameraRig) => StageCameraRig): void => {
     setIsPreviewingMotion(false);
+    setScrubProgress(null);
+    setJustExported(false);
     if (localMode === 'start_end' && activeSlot === 'B') {
       setLocalRigB((prev) => patcher(prev));
     } else {
@@ -632,15 +810,19 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
   const handleApplyStagePresetCam = (cam: StageCameraRig): void => {
     setIsPreviewingMotion(false);
+    setScrubProgress(null);
+    setJustExported(false);
+    const plainName = formatPlainCameraPresetLabel(cam.preset, cam.focalLengthMm, lang);
     if (localMode === 'start_end' && activeSlot === 'B') {
-      setLocalRigB({ ...cam, id: `${cam.id}_b` });
+      setLocalRigB({ ...cam, id: `${cam.id}_b`, name: plainName });
     } else {
-      setLocalRigA({ ...cam });
+      setLocalRigA({ ...cam, name: plainName });
     }
   };
 
   const handleSwitchMode = (nextMode: InterpolationMode): void => {
     setIsPreviewingMotion(false);
+    setScrubProgress(null);
     setLocalMode(nextMode);
     if (nextMode === 'single') {
       setActiveSlot('A');
@@ -659,10 +841,17 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     throw new Error('Optical monitor capture handle is not mounted');
   };
 
+  const triggerExportedFeedback = (): void => {
+    setJustExported(true);
+    if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+    exportTimerRef.current = window.setTimeout(() => setJustExported(false), 2200);
+  };
+
   const handleExportFrameA = async (): Promise<void> => {
     if (isExporting) return;
     setIsExporting(true);
     setIsPreviewingMotion(false);
+    setScrubProgress(null);
     try {
       setActiveSlot('A');
       await waitAnimationFrames(2);
@@ -683,13 +872,13 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         ...shot,
         focalLengthMm: localRigA.focalLengthMm,
         cameraPreset: localRigA.preset,
-        interpolationMode: localMode,
+        interpolationMode: 'single',
         cameraRigA: localRigA,
-        cameraRigB: localMode === 'start_end' ? localRigB : shot.cameraRigB,
         blockoutAPath: savedA.relativePath,
         status: nextStatus,
       });
 
+      triggerExportedFeedback();
       onNotify?.(txt.toastFrameASaved);
     } catch (err) {
       console.error('[StageCut Stage3D] Export Frame A failed:', err);
@@ -703,8 +892,8 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     if (isExporting) return;
     setIsExporting(true);
     setIsPreviewingMotion(false);
+    setScrubProgress(null);
     try {
-      // 1. Ensure start_end mode and a distinct cinematic cameraRigB if absent or identical
       const samePos =
         Math.hypot(
           localRigA.position[0] - localRigB.position[0],
@@ -717,7 +906,6 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       setLocalMode('start_end');
       setLocalRigB(ensuredRigB);
 
-      // 2. Switch monitor to Rig A, wait 2 rAF ticks, capture & save Frame A
       setActiveSlot('A');
       await waitAnimationFrames(2);
       const dataUrlA = captureCleanDataUrlForRig(localRigA);
@@ -729,7 +917,6 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         updateStoryboard: true,
       });
 
-      // 3. Switch monitor to Rig B, wait 2 rAF ticks, capture & save Frame B
       setActiveSlot('B');
       await waitAnimationFrames(2);
       const dataUrlB = captureCleanDataUrlForRig(ensuredRigB);
@@ -756,6 +943,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         status: nextStatus,
       });
 
+      triggerExportedFeedback();
       onNotify?.(txt.toastFrameABSaved);
     } catch (err) {
       console.error('[StageCut Stage3D] Export Dual A->B failed:', err);
@@ -765,7 +953,15 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     }
   };
 
-  // Compute CSS dimensions for aspect-locked monitor frame inside 406px inner height well
+  const handlePrimaryCaptureClick = (): void => {
+    if (localMode === 'start_end') {
+      void handleExportDualFramesAB();
+    } else {
+      void handleExportFrameA();
+    }
+  };
+
+  // Compute CSS dimensions for aspect-locked monitor frame inside dark monitor well
   const monitorFrameStyle = useMemo((): React.CSSProperties => {
     if (aspectRatio === '9:16') {
       return { height: '100%', aspectRatio: '9 / 16' };
@@ -792,138 +988,175 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     [localLayout.actors, selectedActor],
   );
 
+  const canSolveThreeCamRig = localLayout.actors.length >= 2 || bible.characters.length >= 2;
+  const activeLensIndex = Math.max(0, FOCAL_LENGTH_OPTIONS.indexOf(activeEditingRig.focalLengthMm));
+  const transformSegStyle = {
+    '--seg-count': 2,
+    '--seg-index': transformMode === 'rotate' ? 1 : 0,
+  } as React.CSSProperties;
+  const modeSegStyle = {
+    '--seg-count': 2,
+    '--seg-index': localMode === 'start_end' ? 1 : 0,
+  } as React.CSSProperties;
+  const lensSegStyle = {
+    '--seg-count': FOCAL_LENGTH_OPTIONS.length,
+    '--seg-index': activeLensIndex,
+  } as React.CSSProperties;
+  const slotSegStyle = {
+    '--seg-count': 2,
+    '--seg-index': activeSlot === 'B' ? 1 : 0,
+  } as React.CSSProperties;
+
   return (
     <section className="sc-stage3d" data-testid="dual-screen-stage-3d">
-      {/* Top Stage Continuity & 180° Rig Bar */}
-      <div className="sc-stage3d-topbar">
-        <div className="sc-stage3d-topbar__group">
-          <Compass size={16} color="var(--accent)" />
-          <strong>
-            #{shot.index} · {shot.title ?? shot.id}
-          </strong>
-          <span className="sc-badge">Scene: {localLayout.sceneId}</span>
+      {/* Clean Top Context Strip (1 compact row) + 3-Preset Quick Preview Sub-Row */}
+      <div className="sc-stage3d-top-shell">
+        <div className="sc-stage3d-topbar">
+          <div className="sc-stage3d-topbar__left">
+            <span className="sc-stage3d-shot-pill" title={shot.title ?? shot.id}>
+              <Compass size={14} className="sc-stage3d-shot-pill__icon" />
+              <strong>#{shot.index}</strong>
+              <span className="sc-stage3d-shot-pill__title">{shot.title ?? shot.id}</span>
+            </span>
 
-          <select
-            className="sc-select"
-            style={{ width: 'auto', minWidth: 210 }}
-            aria-label={txt.roomPresetLabel}
-            value={localLayout.roomPreset}
-            onChange={(e) => handleRoomPresetChange(e.target.value)}
-          >
-            {ROOM_IDS.map((pid) => (
-              <option key={pid} value={pid}>
-                {lang === 'zh' ? ROOM_PRESETS[pid].nameZh : ROOM_PRESETS[pid].nameEn}
-              </option>
-            ))}
-          </select>
+            <label className="sc-stage3d-room-picker">
+              <span className="sc-stage3d-room-picker__label">{txt.roomPresetLabel}</span>
+              <select
+                className="sc-select sc-stage3d-room-select"
+                aria-label={txt.roomPresetLabel}
+                value={localLayout.roomPreset}
+                onChange={(e) => handleRoomPresetChange(e.target.value)}
+              >
+                {ROOM_IDS.map((pid) => (
+                  <option key={pid} value={pid}>
+                    {txt.roomNames[pid]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="sc-stage3d-topbar__right">
+            <button
+              type="button"
+              className={`sc-stage3d-hero-rig-btn${
+                justGeneratedRigs ? ' sc-stage3d-hero-rig-btn--done' : ''
+              }`}
+              disabled={!canSolveThreeCamRig}
+              title={!canSolveThreeCamRig ? txt.axisSingleActorHint : undefined}
+              onClick={handleGenerate180ThreeCamRig}
+            >
+              {justGeneratedRigs ? <Check size={14} /> : <Sparkles size={14} />}
+              <span>{justGeneratedRigs ? txt.btnRigReadyDone : txt.btnGenerate180Rigs}</span>
+            </button>
+
+            {hasUnsavedLayoutChanges ? (
+              <button
+                type="button"
+                className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
+                onClick={handleRevertLayoutClick}
+              >
+                <RotateCcw size={13} />
+                <span>{txt.btnLoadResetLayout}</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              className={`sc-btn sc-btn--sm sc-stage3d-save-btn sc-stage3d-tactile${
+                justSavedLayout ? ' sc-stage3d-save-btn--saved' : ''
+              }${hasUnsavedLayoutChanges && !justSavedLayout ? ' sc-btn--primary' : ''}`}
+              disabled={isSavingLayout}
+              onClick={() => void handleSaveLayoutClick()}
+            >
+              {justSavedLayout ? <Check size={13} /> : <Save size={13} />}
+              <span>
+                {isSavingLayout
+                  ? txt.savingLayout
+                  : justSavedLayout
+                    ? txt.savedLayoutInline
+                    : txt.btnSaveLayout}
+              </span>
+            </button>
+          </div>
         </div>
 
-        <div className="sc-stage3d-topbar__group">
-          {localLayout.actors.length >= 2 ? (
-            <>
-              {localLayout.actors.length >= 3 ? (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {txt.axisPairLabel}:
-                  </span>
-                  <select
-                    className="sc-select"
-                    style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-                    value={axisActorAId}
-                    onChange={(e) => setAxisActorAId(e.target.value)}
+        {/* 1-Click 3-Preset Quick Preview Strip right below Top Context Bar */}
+        {localLayout.cameras.length > 0 ? (
+          <div className="sc-stage3d-preset-strip">
+            <div className="sc-stage3d-preset-strip__cams">
+              <span className="sc-stage3d-preset-strip__label">{txt.presetStripLabel}</span>
+              {localLayout.cameras.map((cam) => {
+                const isMatched = isRigNearPreset(activeEditingRig, cam);
+                const plainLabel = formatPlainCameraPresetLabel(
+                  cam.preset,
+                  cam.focalLengthMm,
+                  lang,
+                );
+                return (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    className={`sc-stage3d-preset-pill sc-stage3d-tactile${
+                      isMatched ? ' sc-stage3d-preset-pill--active' : ''
+                    }`}
+                    onClick={() => handleApplyStagePresetCam(cam)}
                   >
-                    {localLayout.actors.map((a) => (
-                      <option key={a.characterId} value={a.characterId}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span>↔</span>
-                  <select
-                    className="sc-select"
-                    style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-                    value={axisActorBId}
-                    onChange={(e) => setAxisActorBId(e.target.value)}
-                  >
-                    {localLayout.actors
-                      .filter((a) => a.characterId !== axisActorAId)
-                      .map((a) => (
+                    <Camera size={12} />
+                    <span>{plainLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {localLayout.actors.length >= 2 ? (
+              <div className="sc-stage3d-preset-strip__side">
+                {localLayout.actors.length >= 3 ? (
+                  <div className="sc-stage3d-pair-picker">
+                    <span>{txt.axisPairLabel}</span>
+                    <select
+                      className="sc-select sc-stage3d-mini-select"
+                      value={axisActorAId}
+                      onChange={(e) => setAxisActorAId(e.target.value)}
+                    >
+                      {localLayout.actors.map((a) => (
                         <option key={a.characterId} value={a.characterId}>
                           {a.label}
                         </option>
                       ))}
-                  </select>
-                </div>
-              ) : null}
+                    </select>
+                    <span>↔</span>
+                    <select
+                      className="sc-select sc-stage3d-mini-select"
+                      value={axisActorBId}
+                      onChange={(e) => setAxisActorBId(e.target.value)}
+                    >
+                      {localLayout.actors
+                        .filter((a) => a.characterId !== axisActorAId)
+                        .map((a) => (
+                          <option key={a.characterId} value={a.characterId}>
+                            {a.label}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                ) : null}
 
-              <button
-                type="button"
-                className={`sc-btn sc-btn--sm${showAxis180 ? ' sc-btn--primary' : ''}`}
-                onClick={() => setShowAxis180((v) => !v)}
-              >
-                <Layers size={13} />
-                <span>{txt.toggleAxis180}</span>
-              </button>
-
-              <button
-                type="button"
-                className="sc-btn sc-btn--sm"
-                onClick={handleFlipSafeSide}
-                title={txt.btnFlipSafeSide}
-              >
-                <FlipHorizontal size={13} />
-                <span>
-                  {localLayout.safeSideSign === 1 ? txt.safeSidePlus : txt.safeSideMinus}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="sc-btn sc-btn--sm sc-btn--primary"
-                onClick={handleGenerate180ThreeCamRig}
-              >
-                <Sparkles size={13} />
-                <span>{txt.btnGenerate180Rigs}</span>
-              </button>
-            </>
-          ) : (
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {txt.axisSingleActorHint}
-            </span>
-          )}
-
-          {webglSupported ? (
-            <button
-              type="button"
-              className="sc-btn sc-btn--sm sc-btn--ghost"
-              onClick={() => setForce2dFallback((v) => !v)}
-            >
-              <span>{force2dFallback ? txt.mode3dToggle : txt.mode2dToggle}</span>
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            className="sc-btn sc-btn--sm"
-            onClick={handleRevertLayoutClick}
-          >
-            <RotateCcw size={13} />
-            <span>{txt.btnLoadResetLayout}</span>
-          </button>
-
-          <button
-            type="button"
-            className="sc-btn sc-btn--sm sc-btn--primary"
-            disabled={isSavingLayout}
-            onClick={() => void handleSaveLayoutClick()}
-          >
-            <Save size={13} />
-            <span>{isSavingLayout ? txt.savingLayout : txt.btnSaveLayout}</span>
-          </button>
-        </div>
+                <button
+                  type="button"
+                  className="sc-stage3d-side-flip-btn sc-stage3d-tactile"
+                  onClick={handleFlipSafeSide}
+                >
+                  <FlipHorizontal size={13} />
+                  <span>{txt.btnFlipSafeSide}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
-      {/* Headless / Fallback Informational Banner */}
+      {/* Headless / WebGL Unavailable Informational Banner */}
       {!webglSupported ? (
         <div className="sc-stage3d-fallback-banner">
           <div>
@@ -931,7 +1164,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
           </div>
           <button
             type="button"
-            className="sc-btn sc-btn--sm"
+            className="sc-btn sc-btn--sm sc-stage3d-tactile"
             onClick={() => setWebglSupported(detectWebGLSupport())}
           >
             {txt.btnRetryWebGL}
@@ -939,42 +1172,63 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         </div>
       ) : null}
 
-      {/* Dual-Screen Viewports: Left God's-Eye Sandbox + Right Optical Focal-Length Monitor */}
+      {/* Dual-Screen Integrated Cards: Left God's-Eye Sandbox + Right WYSIWYG Camera Viewfinder */}
       <div className="sc-stage3d-viewports">
-        {/* LEFT VIEWPORT: God's-Eye Sandbox */}
+        {/* ====================================================================
+            LEFT CARD: 摆演员与机位（上帝沙盘）
+            ==================================================================== */}
         <div className="sc-stage3d-pane">
           <div className="sc-stage3d-pane__header">
             <div className="sc-stage3d-pane__title">
               <strong>{txt.sandboxTitle}</strong>
-              <span>
-                {lang === 'zh' ? roomSpec.compassSummaryZh : roomSpec.compassSummaryEn}
-              </span>
+              <span>{txt.roomSummaries[localLayout.roomPreset]}</span>
             </div>
 
-            <div className="sc-stage3d-topbar__group">
+            <div className="sc-stage3d-header-controls">
+              <div
+                className="sc-stage3d-segmented"
+                style={transformSegStyle}
+                role="group"
+                aria-label={txt.sandboxTitle}
+              >
+                <span className="sc-stage3d-segmented__thumb" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`sc-stage3d-segmented__btn${
+                    transformMode === 'translate' ? ' is-active' : ''
+                  }`}
+                  onClick={() => setTransformMode('translate')}
+                >
+                  <Move size={12} />
+                  <span>{txt.modeTranslate}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`sc-stage3d-segmented__btn${
+                    transformMode === 'rotate' ? ' is-active' : ''
+                  }`}
+                  onClick={() => setTransformMode('rotate')}
+                >
+                  <RotateCw size={12} />
+                  <span>{txt.modeRotate}</span>
+                </button>
+              </div>
+
               <button
                 type="button"
-                className={`sc-btn sc-btn--sm${
-                  transformMode === 'translate' ? ' sc-btn--primary' : ''
+                className={`sc-stage3d-toggle-pill sc-stage3d-tactile${
+                  showAxis180 ? ' is-active' : ''
                 }`}
-                onClick={() => setTransformMode('translate')}
+                title={txt.toggleAxis180Tooltip}
+                onClick={() => setShowAxis180((v) => !v)}
               >
-                <Move size={13} />
-                <span>{txt.modeTranslate}</span>
-              </button>
-              <button
-                type="button"
-                className={`sc-btn sc-btn--sm${
-                  transformMode === 'rotate' ? ' sc-btn--primary' : ''
-                }`}
-                onClick={() => setTransformMode('rotate')}
-              >
-                <RotateCw size={13} />
-                <span>{txt.modeRotate}</span>
+                <Layers size={12} />
+                <span>{txt.toggleAxis180Short}</span>
               </button>
             </div>
           </div>
 
+          {/* 3D / 2D Sandbox Viewport (Strict z-index & paint isolation preserved!) */}
           <div className="sc-stage3d-sandbox-wrap">
             {use2dMode ? (
               <FallbackSandbox2D
@@ -1062,7 +1316,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                     axisGeometry={axisGeometry}
                     showAxis180={showAxis180}
                     lang={lang}
-                    onSelectSlot={(slot) => setActiveSlot(slot)}
+                    onSelectSlot={(slot) => {
+                      setIsPreviewingMotion(false);
+                      setScrubProgress(null);
+                      setActiveSlot(slot);
+                    }}
                     onApplyStageCamera={handleApplyStagePresetCam}
                   />
 
@@ -1078,69 +1336,417 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 </Canvas>
               </StageWebGLErrorBoundary>
             )}
+
+            <div className="sc-stage3d-viewport-caption" aria-hidden="true">
+              {txt.sandboxOrbitHint}
+            </div>
+          </div>
+
+          {/* Below Left Canvas: Actor Pill Selector + Look-At + 12 Pose Grid + Progressive Disclosure */}
+          <div className="sc-stage3d-pane__body">
+            {localLayout.actors.length === 0 ? (
+              <div className="sc-stage3d-empty-cast">
+                <span>{txt.noActorsHint}</span>
+                {bible.characters.length > 0 ? (
+                  <button
+                    type="button"
+                    className="sc-btn sc-btn--sm sc-btn--primary sc-stage3d-tactile"
+                    onClick={handlePopulateShotCast}
+                  >
+                    <UserPlus size={13} />
+                    <span>{txt.btnAutoPopulateActors}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {/* Actor Pill Selector + 👁 1-Click Look-At Partner */}
+                <div className="sc-stage3d-actor-bar">
+                  <div className="sc-stage3d-actor-chips">
+                    {localLayout.actors.map((actor) => {
+                      const isSel = actor.characterId === selectedActorId;
+                      return (
+                        <button
+                          key={actor.characterId}
+                          type="button"
+                          className={`sc-stage3d-actor-pill sc-stage3d-tactile${
+                            isSel ? ' is-active' : ''
+                          }`}
+                          onClick={() => setSelectedActorId(actor.characterId)}
+                        >
+                          <span
+                            className="sc-stage3d-actor-dot"
+                            style={{ backgroundColor: actor.color }}
+                          />
+                          <span>{actor.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedActor && partnerOptions.length >= 1 ? (
+                    <div className="sc-stage3d-lookat-group">
+                      {partnerOptions.length >= 2 ? (
+                        <select
+                          className="sc-select sc-stage3d-mini-select"
+                          value={lookAtPartnerId || partnerOptions[0].characterId}
+                          onChange={(e) => setLookAtPartnerId(e.target.value)}
+                        >
+                          {partnerOptions.map((p) => (
+                            <option key={p.characterId} value={p.characterId}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        className={`sc-stage3d-lookat-btn sc-stage3d-tactile${
+                          justLookedAt ? ' is-done' : ''
+                        }`}
+                        onClick={handleLookAtPartner}
+                      >
+                        {justLookedAt ? <Check size={13} /> : <Eye size={13} />}
+                        <span>{justLookedAt ? txt.lookAtDoneInline : txt.btnLookAtPartner}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* 12 Cinema Pose Segmented Grid */}
+                {selectedActor ? (
+                  <div className="sc-stage3d-pose-grid" role="group" aria-label={txt.poseSectionLabel}>
+                    {POSE_IDS.map((pid) => {
+                      const pSpec = MANNEQUIN_POSES[pid];
+                      const active = selectedActor.pose === pid;
+                      return (
+                        <button
+                          key={pid}
+                          type="button"
+                          className={`sc-stage3d-pose-btn sc-stage3d-tactile${
+                            active ? ' sc-stage3d-pose-btn--active' : ''
+                          }`}
+                          title={lang === 'zh' ? pSpec.nameZh : pSpec.nameEn}
+                          onClick={() => handleSelectPose(pid)}
+                        >
+                          {txt.poseLabels[pid]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </>
+            )}
+
+            {/* Progressive Disclosure: Gaze Sliders / Add-Remove Cast / 2D Compatibility */}
+            <div className="sc-stage3d-disclosure">
+              <button
+                type="button"
+                className="sc-stage3d-disclosure__trigger"
+                aria-expanded={actorFineTuneOpen}
+                onClick={() => setActorFineTuneOpen((v) => !v)}
+              >
+                <span className="sc-stage3d-disclosure__trigger-left">
+                  <SlidersHorizontal size={13} />
+                  <span>
+                    {actorFineTuneOpen ? txt.actorFineTuneCollapse : txt.actorFineTuneExpand}
+                  </span>
+                </span>
+                <ChevronDown
+                  size={15}
+                  className={`sc-stage3d-disclosure__chevron${
+                    actorFineTuneOpen ? ' is-open' : ''
+                  }`}
+                />
+              </button>
+
+              <div
+                className={`sc-stage3d-collapse${actorFineTuneOpen ? ' is-open' : ''}`}
+                aria-hidden={!actorFineTuneOpen}
+              >
+                <div className="sc-stage3d-collapse__inner">
+                  {selectedActor ? (
+                    <div className="sc-stage3d-sliders-grid">
+                      <label className="sc-stage3d-slider-item">
+                        <div className="sc-stage3d-slider-item__head">
+                          <span>{txt.sliderHeadYaw}</span>
+                          <code>{Math.round(selectedActor.headYawDeg)}°</code>
+                        </div>
+                        <input
+                          type="range"
+                          min={HEAD_YAW_MIN}
+                          max={HEAD_YAW_MAX}
+                          step={1}
+                          value={clamp(selectedActor.headYawDeg, HEAD_YAW_MIN, HEAD_YAW_MAX)}
+                          onChange={(e) =>
+                            updateSelectedActor((prev) => ({
+                              ...prev,
+                              headYawDeg: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="sc-stage3d-slider-item">
+                        <div className="sc-stage3d-slider-item__head">
+                          <span>{txt.sliderHeadPitch}</span>
+                          <code>{Math.round(selectedActor.headPitchDeg)}°</code>
+                        </div>
+                        <input
+                          type="range"
+                          min={HEAD_PITCH_MIN}
+                          max={HEAD_PITCH_MAX}
+                          step={1}
+                          value={clamp(selectedActor.headPitchDeg, HEAD_PITCH_MIN, HEAD_PITCH_MAX)}
+                          onChange={(e) =>
+                            updateSelectedActor((prev) => ({
+                              ...prev,
+                              headPitchDeg: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="sc-stage3d-slider-item">
+                        <div className="sc-stage3d-slider-item__head">
+                          <span>{txt.sliderBodyYaw}</span>
+                          <code>{Math.round(selectedActor.bodyYawDeg)}°</code>
+                        </div>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={1}
+                          value={selectedActor.bodyYawDeg}
+                          onChange={(e) =>
+                            updateSelectedActor((prev) => ({
+                              ...prev,
+                              bodyYawDeg: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="sc-stage3d-slider-item">
+                        <div className="sc-stage3d-slider-item__head">
+                          <span>{txt.sliderPosX}</span>
+                          <code>{selectedActor.position[0].toFixed(2)}m</code>
+                        </div>
+                        <input
+                          type="range"
+                          min={-roomHalfW}
+                          max={roomHalfW}
+                          step={0.05}
+                          value={selectedActor.position[0]}
+                          onChange={(e) =>
+                            updateSelectedActor((prev) => ({
+                              ...prev,
+                              position: [Number(e.target.value), 0, prev.position[2]],
+                            }))
+                          }
+                        />
+                      </label>
+
+                      <label className="sc-stage3d-slider-item">
+                        <div className="sc-stage3d-slider-item__head">
+                          <span>{txt.sliderPosZ}</span>
+                          <code>{selectedActor.position[2].toFixed(2)}m</code>
+                        </div>
+                        <input
+                          type="range"
+                          min={-roomHalfD}
+                          max={roomHalfD}
+                          step={0.05}
+                          value={selectedActor.position[2]}
+                          onChange={(e) =>
+                            updateSelectedActor((prev) => ({
+                              ...prev,
+                              position: [prev.position[0], 0, Number(e.target.value)],
+                            }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  ) : null}
+
+                  {/* Secondary Actions: Reset Gaze, Add/Remove Cast (with 2-Step Confirm), 2D Fallback */}
+                  <div className="sc-stage3d-fine-actions">
+                    {selectedActor &&
+                    (Math.abs(selectedActor.headYawDeg) > 0.5 ||
+                      Math.abs(selectedActor.headPitchDeg) > 0.5) ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--sm sc-stage3d-tactile"
+                        onClick={() =>
+                          updateSelectedActor((prev) => ({
+                            ...prev,
+                            headYawDeg: 0,
+                            headPitchDeg: 0,
+                          }))
+                        }
+                      >
+                        <RotateCcw size={12} />
+                        <span>{txt.btnResetHead}</span>
+                      </button>
+                    ) : null}
+
+                    {unplacedCharacters.length > 0 ? (
+                      <div className="sc-stage3d-add-cast-inline">
+                        <select
+                          className="sc-select sc-stage3d-mini-select"
+                          value={addCharacterPick}
+                          onChange={(e) => setAddCharacterPick(e.target.value)}
+                        >
+                          <option value="">{txt.addActorPlaceholder}</option>
+                          {unplacedCharacters.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.heightCm}
+                              {txt.heightBadgeUnit})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="sc-btn sc-btn--sm sc-stage3d-tactile"
+                          onClick={handleAddCharacterToStage}
+                        >
+                          <UserPlus size={12} />
+                          <span>{txt.btnAddActor}</span>
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {selectedActor ? (
+                      confirmingRemoveActor ? (
+                        <div className="sc-stage3d-confirm-strip" role="alert">
+                          <span>
+                            {txt.confirmRemovePrompt} ({selectedActor.label})
+                          </span>
+                          <button
+                            type="button"
+                            className="sc-btn sc-btn--sm sc-btn--danger sc-stage3d-tactile"
+                            onClick={handleConfirmRemoveSelectedActor}
+                          >
+                            {txt.btnConfirmRemove}
+                          </button>
+                          <button
+                            type="button"
+                            className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
+                            onClick={() => setConfirmingRemoveActor(false)}
+                          >
+                            {txt.btnCancelRemove}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sc-btn sc-btn--sm sc-btn--danger sc-stage3d-tactile"
+                          onClick={() => setConfirmingRemoveActor(true)}
+                        >
+                          <Trash2 size={12} />
+                          <span>{txt.btnRemoveActor}</span>
+                        </button>
+                      )
+                    ) : null}
+
+                    {webglSupported ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
+                        onClick={() => setForce2dFallback((v) => !v)}
+                      >
+                        <span>{force2dFallback ? txt.mode3dToggle : txt.mode2dToggle}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* RIGHT VIEWPORT: True Optical Focal-Length Director's Monitor */}
+        {/* ====================================================================
+            RIGHT CARD: 摄影机取景框（所见即所得）
+            ==================================================================== */}
         <div className="sc-stage3d-pane">
-          <div className="sc-stage3d-pane__header">
-            <div className="sc-stage3d-pane__title">
-              <strong>{txt.monitorTitle}</strong>
-              <span>
-                {lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn} ·{' '}
-                {monitorDisplayRig.focalLengthMm}mm
-              </span>
+          <div className="sc-stage3d-pane__header sc-stage3d-pane__header--monitor">
+            <div className="sc-stage3d-monitor-head-top">
+              <div className="sc-stage3d-pane__title">
+                <strong>{txt.monitorTitle}</strong>
+                <span>{lang === 'zh' ? aspectSpec.labelZh : aspectSpec.labelEn}</span>
+              </div>
+
+              <div className="sc-stage3d-header-controls">
+                {/* Single Frame vs A ➔ B Camera Move Segmented Toggle */}
+                <div
+                  className="sc-stage3d-segmented"
+                  style={modeSegStyle}
+                  role="group"
+                  aria-label={txt.monitorTitle}
+                >
+                  <span className="sc-stage3d-segmented__thumb" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`sc-stage3d-segmented__btn${
+                      localMode === 'single' ? ' is-active' : ''
+                    }`}
+                    onClick={() => handleSwitchMode('single')}
+                  >
+                    <span>{txt.modeSingleFrame}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`sc-stage3d-segmented__btn${
+                      localMode === 'start_end' ? ' is-active' : ''
+                    }`}
+                    onClick={() => handleSwitchMode('start_end')}
+                  >
+                    <span>{txt.modeStartEnd}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={`sc-stage3d-toggle-pill sc-stage3d-tactile${
+                    showHud ? ' is-active' : ''
+                  }`}
+                  title={txt.toggleHudTooltip}
+                  onClick={() => setShowHud((v) => !v)}
+                >
+                  <Grid size={12} />
+                  <span>{txt.toggleHud}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="sc-stage3d-topbar__group">
-              {localMode === 'start_end' ? (
-                <>
+            {/* Apple Camera Inspired Focal Length Segmented Pill Bar */}
+            <div
+              className="sc-stage3d-segmented sc-stage3d-segmented--lenses"
+              style={lensSegStyle}
+              role="group"
+              aria-label="Focal Length"
+            >
+              <span className="sc-stage3d-segmented__thumb" aria-hidden="true" />
+              {FOCAL_LENGTH_OPTIONS.map((mm) => {
+                const isActive = activeEditingRig.focalLengthMm === mm;
+                return (
                   <button
+                    key={mm}
                     type="button"
-                    className={`sc-stage3d-chip${
-                      activeSlot === 'A' && !isPreviewingMotion ? ' sc-stage3d-chip--active' : ''
+                    className={`sc-stage3d-segmented__btn sc-stage3d-lens-pill${
+                      isActive ? ' is-active' : ''
                     }`}
-                    onClick={() => {
-                      setIsPreviewingMotion(false);
-                      setActiveSlot('A');
-                    }}
+                    onClick={() => handleSelectLens(mm)}
                   >
-                    {txt.slotFrameA}
+                    {txt.lensLabels[mm].pill}
                   </button>
-                  <button
-                    type="button"
-                    className={`sc-stage3d-chip sc-stage3d-chip--amber${
-                      activeSlot === 'B' && !isPreviewingMotion ? ' sc-stage3d-chip--active' : ''
-                    }`}
-                    onClick={() => {
-                      setIsPreviewingMotion(false);
-                      setActiveSlot('B');
-                    }}
-                  >
-                    {txt.slotFrameB}
-                  </button>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--sm"
-                    onClick={() => setIsPreviewingMotion((v) => !v)}
-                  >
-                    {isPreviewingMotion ? <Square size={12} /> : <Play size={12} />}
-                    <span>{isPreviewingMotion ? txt.btnStopPreview : txt.btnPreviewMotion}</span>
-                  </button>
-                </>
-              ) : null}
-
-              <button
-                type="button"
-                className={`sc-btn sc-btn--sm${showHud ? ' sc-btn--primary' : ''}`}
-                onClick={() => setShowHud((v) => !v)}
-              >
-                <Grid size={13} />
-                <span>{txt.toggleHud}</span>
-              </button>
+                );
+              })}
             </div>
           </div>
 
+          {/* Right Optical Monitor Well (Dark Cinema Viewfinder in Both Light & Dark Modes!) */}
           <div className="sc-stage3d-monitor-well">
             <div className="sc-stage3d-monitor-frame" style={monitorFrameStyle}>
               {use2dMode ? (
@@ -1201,546 +1807,327 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 activeRig={monitorDisplayRig}
                 interpolationMode={localMode}
                 activeSlot={activeSlot}
-                isPreviewingMotion={isPreviewingMotion}
+                isPreviewingMotion={isInterpolatingView}
                 crossedAxis={activeCameraCrossedAxis}
                 lang={lang}
               />
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Bottom Dual Control Panels: Left Actor & 12-Pose Inspector + Right Camera & Blockout Exporter */}
-      <div className="sc-stage3d-inspectors">
-        {/* LEFT INSPECTOR: Stage Actors, 12 Poses, Head Yaw/Pitch & Look-At Partner */}
-        <div className="sc-card">
-          <div className="sc-card__header">
-            <strong>{txt.actorsPanelTitle}</strong>
-
-            <div className="sc-stage3d-topbar__group">
-              {unplacedCharacters.length > 0 ? (
-                <>
-                  <select
-                    className="sc-select"
-                    style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-                    value={addCharacterPick}
-                    onChange={(e) => setAddCharacterPick(e.target.value)}
-                  >
-                    <option value="">{txt.addActorPlaceholder}</option>
-                    {unplacedCharacters.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.heightCm}cm)
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--sm"
-                    onClick={handleAddCharacterToStage}
-                  >
-                    <UserPlus size={13} />
-                    <span>{txt.btnAddActor}</span>
-                  </button>
-                </>
-              ) : null}
-
-              {selectedActor ? (
-                <button
-                  type="button"
-                  className="sc-btn sc-btn--sm sc-btn--danger"
-                  onClick={handleRemoveSelectedActor}
-                >
-                  <Trash2 size={13} />
-                  <span>{txt.btnRemoveActor}</span>
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="sc-card__body">
-            {localLayout.actors.length === 0 ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-                  {txt.noActorsHint}
-                </span>
-                {bible.characters.length > 0 ? (
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--sm sc-btn--primary"
-                    onClick={handleAddCharacterToStage}
-                  >
-                    <UserPlus size={13} />
-                    <span>{txt.btnAutoPopulateActors}</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <>
-                {/* Actor Selector Chips */}
-                <div className="sc-stage3d-actor-chips">
-                  {localLayout.actors.map((actor) => {
-                    const isSel = actor.characterId === selectedActorId;
-                    return (
-                      <button
-                        key={actor.characterId}
-                        type="button"
-                        className={`sc-stage3d-chip${isSel ? ' sc-stage3d-chip--active' : ''}`}
-                        onClick={() => setSelectedActorId(actor.characterId)}
-                      >
-                        <span
-                          className="sc-stage3d-actor-dot"
-                          style={{ backgroundColor: actor.color }}
-                        />
-                        <span>{actor.label}</span>
-                        <span style={{ fontSize: 11, opacity: 0.75 }}>
-                          {actor.heightCm}
-                          {txt.heightBadgeUnit}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedActor ? (
-                  <>
-                    {/* 12 Cinema Pose Selector + Look At Partner */}
+          {/* Below Right Viewfinder: Conditional A➔B Controls + Hero Capture Button + Fine-Tune Drawer */}
+          <div className="sc-stage3d-pane__body">
+            {/* Rule 2: ONLY reveal Start A / End B switcher & trajectory scrubber in A ➔ B mode */}
+            <div
+              className={`sc-stage3d-collapse${localMode === 'start_end' ? ' is-open' : ''}`}
+              aria-hidden={localMode !== 'start_end'}
+            >
+              <div className="sc-stage3d-collapse__inner">
+                <div className="sc-stage3d-ab-panel">
+                  <div className="sc-stage3d-ab-panel__top">
                     <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: 8,
-                      }}
+                      className="sc-stage3d-segmented"
+                      style={slotSegStyle}
+                      role="group"
+                      aria-label={txt.modeStartEnd}
                     >
-                      <span className="sc-field__label">{txt.poseSectionLabel}</span>
-
-                      <div className="sc-stage3d-topbar__group">
-                        {partnerOptions.length >= 2 ? (
-                          <select
-                            className="sc-select"
-                            style={{ width: 'auto', padding: '3px 7px', fontSize: 11 }}
-                            value={lookAtPartnerId || partnerOptions[0].characterId}
-                            onChange={(e) => setLookAtPartnerId(e.target.value)}
-                          >
-                            {partnerOptions.map((p) => (
-                              <option key={p.characterId} value={p.characterId}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : null}
-
-                        {partnerOptions.length >= 1 ? (
-                          <button
-                            type="button"
-                            className="sc-btn sc-btn--sm sc-btn--primary"
-                            onClick={handleLookAtPartner}
-                          >
-                            <Eye size={13} />
-                            <span>{txt.btnLookAtPartner}</span>
-                          </button>
-                        ) : null}
-
-                        <button
-                          type="button"
-                          className="sc-btn sc-btn--sm"
-                          onClick={() =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              headYawDeg: 0,
-                              headPitchDeg: 0,
-                            }))
-                          }
-                        >
-                          <span>{txt.btnResetHead}</span>
-                        </button>
-                      </div>
+                      <span className="sc-stage3d-segmented__thumb" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={`sc-stage3d-segmented__btn${
+                          activeSlot === 'A' && !isInterpolatingView ? ' is-active' : ''
+                        }`}
+                        onClick={() => {
+                          setIsPreviewingMotion(false);
+                          setScrubProgress(null);
+                          setActiveSlot('A');
+                        }}
+                      >
+                        {txt.slotFrameA}
+                      </button>
+                      <button
+                        type="button"
+                        className={`sc-stage3d-segmented__btn${
+                          activeSlot === 'B' && !isInterpolatingView ? ' is-active' : ''
+                        }`}
+                        onClick={() => {
+                          setIsPreviewingMotion(false);
+                          setScrubProgress(null);
+                          setActiveSlot('B');
+                        }}
+                      >
+                        {txt.slotFrameB}
+                      </button>
                     </div>
 
-                    <div className="sc-stage3d-pose-grid">
-                      {POSE_IDS.map((pid) => {
-                        const pSpec = MANNEQUIN_POSES[pid];
-                        const active = selectedActor.pose === pid;
-                        return (
-                          <button
-                            key={pid}
-                            type="button"
-                            className={`sc-stage3d-pose-btn${
-                              active ? ' sc-stage3d-pose-btn--active' : ''
-                            }`}
-                            onClick={() => handleSelectPose(pid)}
-                          >
-                            {lang === 'zh' ? pSpec.nameZh : pSpec.nameEn}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Numeric Position, Body Yaw & Head Gaze Sliders */}
-                    <div className="sc-stage3d-sliders-grid">
-                      <label className="sc-stage3d-slider-item">
-                        <div className="sc-stage3d-slider-item__head">
-                          <span>{txt.sliderPosX}</span>
-                          <code>{selectedActor.position[0].toFixed(2)}</code>
-                        </div>
-                        <input
-                          type="range"
-                          min={-roomHalfW}
-                          max={roomHalfW}
-                          step={0.05}
-                          value={selectedActor.position[0]}
-                          onChange={(e) =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              position: [Number(e.target.value), 0, prev.position[2]],
-                            }))
-                          }
-                        />
-                      </label>
-
-                      <label className="sc-stage3d-slider-item">
-                        <div className="sc-stage3d-slider-item__head">
-                          <span>{txt.sliderPosZ}</span>
-                          <code>{selectedActor.position[2].toFixed(2)}</code>
-                        </div>
-                        <input
-                          type="range"
-                          min={-roomHalfD}
-                          max={roomHalfD}
-                          step={0.05}
-                          value={selectedActor.position[2]}
-                          onChange={(e) =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              position: [prev.position[0], 0, Number(e.target.value)],
-                            }))
-                          }
-                        />
-                      </label>
-
-                      <label className="sc-stage3d-slider-item">
-                        <div className="sc-stage3d-slider-item__head">
-                          <span>{txt.sliderBodyYaw}</span>
-                          <code>{Math.round(selectedActor.bodyYawDeg)}°</code>
-                        </div>
-                        <input
-                          type="range"
-                          min={-180}
-                          max={180}
-                          step={1}
-                          value={selectedActor.bodyYawDeg}
-                          onChange={(e) =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              bodyYawDeg: Number(e.target.value),
-                            }))
-                          }
-                        />
-                      </label>
-
-                      <label className="sc-stage3d-slider-item">
-                        <div className="sc-stage3d-slider-item__head">
-                          <span>{txt.sliderHeadYaw}</span>
-                          <code>{Math.round(selectedActor.headYawDeg)}°</code>
-                        </div>
-                        <input
-                          type="range"
-                          min={HEAD_YAW_MIN}
-                          max={HEAD_YAW_MAX}
-                          step={1}
-                          value={clamp(selectedActor.headYawDeg, HEAD_YAW_MIN, HEAD_YAW_MAX)}
-                          onChange={(e) =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              headYawDeg: Number(e.target.value),
-                            }))
-                          }
-                        />
-                      </label>
-
-                      <label className="sc-stage3d-slider-item">
-                        <div className="sc-stage3d-slider-item__head">
-                          <span>{txt.sliderHeadPitch}</span>
-                          <code>{Math.round(selectedActor.headPitchDeg)}°</code>
-                        </div>
-                        <input
-                          type="range"
-                          min={HEAD_PITCH_MIN}
-                          max={HEAD_PITCH_MAX}
-                          step={1}
-                          value={clamp(selectedActor.headPitchDeg, HEAD_PITCH_MIN, HEAD_PITCH_MAX)}
-                          onChange={(e) =>
-                            updateSelectedActor((prev) => ({
-                              ...prev,
-                              headPitchDeg: Number(e.target.value),
-                            }))
-                          }
-                        />
-                      </label>
-                    </div>
-                  </>
-                ) : null}
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT INSPECTOR: Prime Lenses, A➔B Camera Rigs & Clean PNG Blockout Exporter */}
-        <div className="sc-card">
-          <div className="sc-card__header">
-            <strong>{txt.camerasPanelTitle}</strong>
-
-            <div className="sc-stage3d-topbar__group">
-              <button
-                type="button"
-                className={`sc-stage3d-chip${
-                  localMode === 'single' ? ' sc-stage3d-chip--active' : ''
-                }`}
-                onClick={() => handleSwitchMode('single')}
-              >
-                {txt.modeSingleFrame}
-              </button>
-              <button
-                type="button"
-                className={`sc-stage3d-chip sc-stage3d-chip--amber${
-                  localMode === 'start_end' ? ' sc-stage3d-chip--active' : ''
-                }`}
-                onClick={() => handleSwitchMode('start_end')}
-              >
-                {txt.modeStartEnd}
-              </button>
-            </div>
-          </div>
-
-          <div className="sc-card__body">
-            {/* Stage 180° Preset Cameras Quick Apply */}
-            {localLayout.cameras.length > 0 ? (
-              <div className="sc-field">
-                <span className="sc-field__label">{txt.btnApplyPresetCam}</span>
-                <div className="sc-stage3d-cam-chips">
-                  {localLayout.cameras.map((cam) => (
-                    <button
-                      key={cam.id}
-                      type="button"
-                      className="sc-btn sc-btn--sm"
-                      onClick={() => handleApplyStagePresetCam(cam)}
-                    >
-                      <Camera size={12} />
-                      <span>{cam.name}</span>
-                    </button>
-                  ))}
-
-                  {localMode === 'start_end' ? (
                     <button
                       type="button"
-                      className="sc-btn sc-btn--sm"
+                      className="sc-btn sc-btn--sm sc-stage3d-tactile"
                       onClick={() => {
+                        setIsPreviewingMotion(false);
+                        setScrubProgress(null);
                         setLocalRigB(createDefaultRigBFromRigA(localRigA));
                         setActiveSlot('B');
                       }}
                     >
                       <span>{txt.btnCopyAtoB}</span>
                     </button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
+                  </div>
 
-            {/* 1-Click Optical Focal Length Selector (16 / 35 / 50 / 85mm) */}
-            <div className="sc-field">
-              <span className="sc-field__label">{txt.lensSectionLabel}</span>
-              <div className="sc-stage3d-lens-row">
-                {FOCAL_LENGTH_OPTIONS.map((mm) => {
-                  const isActive = activeEditingRig.focalLengthMm === mm;
-                  return (
+                  {/* 1:1 Interruptible Trajectory Preview Bar */}
+                  <div className="sc-stage3d-trajectory-row">
                     <button
-                      key={mm}
                       type="button"
-                      className={`sc-stage3d-chip${isActive ? ' sc-stage3d-chip--active' : ''}`}
-                      onClick={() => handleSelectLens(mm)}
+                      className={`sc-btn sc-btn--sm sc-stage3d-tactile${
+                        isPreviewingMotion ? ' sc-btn--primary' : ''
+                      }`}
+                      onClick={() => setIsPreviewingMotion((v) => !v)}
                     >
-                      <strong>{mm}mm</strong>
-                      <span style={{ fontSize: 10, opacity: 0.75 }}>
-                        {computeVerticalFovDeg(mm, aspectSpec.aspectNum)}°
-                      </span>
+                      {isPreviewingMotion ? <Square size={11} /> : <Play size={11} />}
+                      <span>{isPreviewingMotion ? txt.btnStopPreview : txt.btnPreviewMotion}</span>
                     </button>
-                  );
-                })}
+
+                    <input
+                      type="range"
+                      className="sc-stage3d-trajectory-slider"
+                      aria-label={txt.scrubTrajectoryLabel}
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={Math.round(effectiveTrajectoryT * 100)}
+                      onChange={(e) => {
+                        const nextT = Number(e.target.value) / 100;
+                        setIsPreviewingMotion(false);
+                        setScrubProgress(nextT);
+                      }}
+                    />
+
+                    <code className="sc-stage3d-trajectory-pct">
+                      {Math.round(effectiveTrajectoryT * 100)}%
+                    </code>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Camera Position, Height, Target & Roll Controls */}
-            <div className="sc-stage3d-sliders-grid">
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camPosX}</span>
-                  <code>{activeEditingRig.position[0].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={-6}
-                  max={6}
-                  step={0.05}
-                  value={activeEditingRig.position[0]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      position: [Number(e.target.value), prev.position[1], prev.position[2]],
-                    }))
-                  }
-                />
-              </label>
+            {/* Primary Capture CTA with Inline Loading ➔ ✓ Saved Morph */}
+            <button
+              type="button"
+              className={`sc-stage3d-capture-btn sc-stage3d-tactile${
+                justExported ? ' is-exported' : ''
+              }`}
+              disabled={isExporting}
+              onClick={handlePrimaryCaptureClick}
+            >
+              {justExported ? (
+                <>
+                  <Check size={16} />
+                  <span>{txt.exportedDoneInline}</span>
+                </>
+              ) : isExporting ? (
+                <>
+                  <Camera size={16} />
+                  <span>{txt.exportingBusy}</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {localMode === 'start_end' ? txt.btnExportStartEnd : txt.btnExportSingle}
+                  </span>
+                </>
+              )}
+            </button>
 
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camPosY}</span>
-                  <code>{activeEditingRig.position[1].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={0.25}
-                  max={3.8}
-                  step={0.05}
-                  value={activeEditingRig.position[1]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      position: [prev.position[0], Number(e.target.value), prev.position[2]],
-                    }))
-                  }
-                />
-              </label>
-
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camPosZ}</span>
-                  <code>{activeEditingRig.position[2].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={-6}
-                  max={6}
-                  step={0.05}
-                  value={activeEditingRig.position[2]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      position: [prev.position[0], prev.position[1], Number(e.target.value)],
-                    }))
-                  }
-                />
-              </label>
-
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camTargetX}</span>
-                  <code>{activeEditingRig.target[0].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={-4.5}
-                  max={4.5}
-                  step={0.05}
-                  value={activeEditingRig.target[0]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      target: [Number(e.target.value), prev.target[1], prev.target[2]],
-                    }))
-                  }
-                />
-              </label>
-
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camTargetY}</span>
-                  <code>{activeEditingRig.target[1].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={2.6}
-                  step={0.05}
-                  value={activeEditingRig.target[1]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      target: [prev.target[0], Number(e.target.value), prev.target[2]],
-                    }))
-                  }
-                />
-              </label>
-
-              <label className="sc-stage3d-slider-item">
-                <div className="sc-stage3d-slider-item__head">
-                  <span>{txt.camTargetZ}</span>
-                  <code>{activeEditingRig.target[2].toFixed(2)}</code>
-                </div>
-                <input
-                  type="range"
-                  min={-4.5}
-                  max={4.5}
-                  step={0.05}
-                  value={activeEditingRig.target[2]}
-                  onChange={(e) =>
-                    updateActiveRig((prev) => ({
-                      ...prev,
-                      target: [prev.target[0], prev.target[1], Number(e.target.value)],
-                    }))
-                  }
-                />
-              </label>
-            </div>
-
-            {/* Clean Blockout PNG Export Actions */}
-            <div className="sc-stage3d-export-bar">
-              <button
-                type="button"
-                className="sc-btn sc-btn--primary"
-                disabled={isExporting}
-                onClick={() => void handleExportFrameA()}
-              >
-                <Download size={14} />
-                <span>{isExporting ? txt.exportingBusy : txt.btnExportFrameA}</span>
-              </button>
-
-              <button
-                type="button"
-                className="sc-btn"
-                style={{ borderColor: 'rgba(251, 191, 36, 0.55)', color: '#fde68a' }}
-                disabled={isExporting}
-                onClick={() => void handleExportDualFramesAB()}
-              >
-                <Download size={14} />
-                <span>{isExporting ? txt.exportingBusy : txt.btnExportFrameAB}</span>
-              </button>
-            </div>
-
-            {/* Live Exported Blockout Thumbnails */}
-            {shot.blockoutAPath || shot.blockoutBPath ? (
+            {/* Captured Blockout Draft Filmstrip (Shown only when drafts exist) */}
+            {shot.blockoutAPath || (localMode === 'start_end' && shot.blockoutBPath) ? (
               <div className="sc-stage3d-thumbs">
                 {shot.blockoutAPath ? (
                   <div className="sc-stage3d-thumb-card">
                     <img
                       src={toMediaUrl(projectId, shot.blockoutAPath)}
-                      alt="Blockout Frame A"
+                      alt={txt.savedBadgeA}
                     />
-                    <span>{txt.savedBadgeA}</span>
+                    <span>
+                      <Check size={11} />
+                      {txt.savedBadgeA}
+                    </span>
                   </div>
                 ) : null}
 
-                {shot.blockoutBPath ? (
+                {localMode === 'start_end' && shot.blockoutBPath ? (
                   <div className="sc-stage3d-thumb-card">
                     <img
                       src={toMediaUrl(projectId, shot.blockoutBPath)}
-                      alt="Blockout Frame B"
+                      alt={txt.savedBadgeB}
                     />
-                    <span>{txt.savedBadgeB}</span>
+                    <span>
+                      <Check size={11} />
+                      {txt.savedBadgeB}
+                    </span>
                   </div>
                 ) : null}
               </div>
             ) : null}
+
+            {/* Progressive Disclosure: Fine-Tune Camera Height & Distance */}
+            <div className="sc-stage3d-disclosure">
+              <button
+                type="button"
+                className="sc-stage3d-disclosure__trigger"
+                aria-expanded={camFineTuneOpen}
+                onClick={() => setCamFineTuneOpen((v) => !v)}
+              >
+                <span className="sc-stage3d-disclosure__trigger-left">
+                  <SlidersHorizontal size={13} />
+                  <span>{camFineTuneOpen ? txt.camFineTuneCollapse : txt.camFineTuneExpand}</span>
+                </span>
+                <ChevronDown
+                  size={15}
+                  className={`sc-stage3d-disclosure__chevron${camFineTuneOpen ? ' is-open' : ''}`}
+                />
+              </button>
+
+              <div
+                className={`sc-stage3d-collapse${camFineTuneOpen ? ' is-open' : ''}`}
+                aria-hidden={!camFineTuneOpen}
+              >
+                <div className="sc-stage3d-collapse__inner">
+                  <div className="sc-stage3d-sliders-grid">
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camPosY}</span>
+                        <code>{activeEditingRig.position[1].toFixed(2)}m</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.25}
+                        max={3.8}
+                        step={0.05}
+                        value={activeEditingRig.position[1]}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            position: [prev.position[0], Number(e.target.value), prev.position[2]],
+                          }))
+                        }
+                      />
+                    </label>
+
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camPosZ}</span>
+                        <code>{activeEditingRig.position[2].toFixed(2)}m</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        step={0.05}
+                        value={activeEditingRig.position[2]}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            position: [prev.position[0], prev.position[1], Number(e.target.value)],
+                          }))
+                        }
+                      />
+                    </label>
+
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camPosX}</span>
+                        <code>{activeEditingRig.position[0].toFixed(2)}m</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        step={0.05}
+                        value={activeEditingRig.position[0]}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            position: [Number(e.target.value), prev.position[1], prev.position[2]],
+                          }))
+                        }
+                      />
+                    </label>
+
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camTargetY}</span>
+                        <code>{activeEditingRig.target[1].toFixed(2)}m</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={2.6}
+                        step={0.05}
+                        value={activeEditingRig.target[1]}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            target: [prev.target[0], Number(e.target.value), prev.target[2]],
+                          }))
+                        }
+                      />
+                    </label>
+
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camTargetX}</span>
+                        <code>{activeEditingRig.target[0].toFixed(2)}m</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={-4.5}
+                        max={4.5}
+                        step={0.05}
+                        value={activeEditingRig.target[0]}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            target: [Number(e.target.value), prev.target[1], prev.target[2]],
+                          }))
+                        }
+                      />
+                    </label>
+
+                    <label className="sc-stage3d-slider-item">
+                      <div className="sc-stage3d-slider-item__head">
+                        <span>{txt.camRoll}</span>
+                        <code>{Math.round(activeEditingRig.rollDeg ?? 0)}°</code>
+                      </div>
+                      <input
+                        type="range"
+                        min={-30}
+                        max={30}
+                        step={1}
+                        value={activeEditingRig.rollDeg ?? 0}
+                        onChange={(e) =>
+                          updateActiveRig((prev) => ({
+                            ...prev,
+                            rollDeg: Number(e.target.value),
+                          }))
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  {activeEditingRig.rollDeg ? (
+                    <div className="sc-stage3d-fine-actions">
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
+                        onClick={() => updateActiveRig((prev) => ({ ...prev, rollDeg: 0 }))}
+                      >
+                        <RotateCcw size={12} />
+                        <span>{txt.btnResetCamRoll}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>

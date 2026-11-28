@@ -1,23 +1,23 @@
 import {
   AlertTriangle,
   Box,
+  Check,
   CheckCircle2,
-  Crosshair,
+  Copy,
   Layers,
   Mic,
   RefreshCw,
   ShieldCheck,
-  Sliders,
   Sparkles,
   Volume2,
   Wand2,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ASPECT_SPECS,
   EDGE_TTS_VOICE_OPTIONS,
   FOCAL_LENGTH_OPTIONS,
-  SHOT_SIZE_OPTIONS,
+  ROOM_PRESETS,
 } from '../../../shared/presets';
 import type {
   AspectRatio,
@@ -45,7 +45,12 @@ import {
   synthesizeShotTtsApi,
   type StemSplitRequestMode,
 } from './m2Api';
-import { useM2I18n } from './m2I18n';
+import {
+  formatAuditCategoryLabel,
+  formatCameraPresetLabel,
+  formatShotSizeLabel,
+  useM2I18n,
+} from './m2I18n';
 import {
   buildVeoPrompt,
   runLocalContinuityCheck,
@@ -53,6 +58,8 @@ import {
 } from './promptBuilder';
 
 export type CabinTab = 'params' | 'candidates' | 'stage3d' | 'audio_audit';
+
+type ActiveCabinSection = 'stage3d' | 'candidates' | 'audio_prompt';
 
 export interface Stage3DRenderContext {
   projectId: string;
@@ -86,6 +93,8 @@ export interface ShotRefinementCabinProps {
   onNotify?: (msg: string) => void;
 }
 
+const SHOT_SIZE_LIST: readonly ShotSize[] = ['EWS', 'WS', 'MS', 'MCU', 'CU', 'ECU'];
+
 const CAMERA_PRESET_OPTIONS: readonly CameraPresetType[] = [
   'master',
   'ots_a',
@@ -98,8 +107,35 @@ const CAMERA_PRESET_OPTIONS: readonly CameraPresetType[] = [
   'custom',
 ];
 
+function resolveCabinSection(
+  rawTab: CabinTab | undefined,
+  hasStage3D: boolean,
+): ActiveCabinSection {
+  if (!rawTab) {
+    return hasStage3D ? 'stage3d' : 'candidates';
+  }
+  if (rawTab === 'stage3d') return 'stage3d';
+  if (rawTab === 'candidates') return 'candidates';
+  return 'audio_prompt';
+}
+
 function makeCandidateId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+async function copyTextInline(text: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand('copy');
+  document.body.removeChild(area);
 }
 
 async function probeVideoDurationBrowser(url: string): Promise<number> {
@@ -129,7 +165,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   bible,
   shot,
   stageLayout,
-  initialTab = 'params',
+  initialTab,
   onClose,
   onUpdateShot,
   onSaveStageLayout,
@@ -143,7 +179,10 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   const { lang, m2t } = useM2I18n();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
 
-  const [tab, setTab] = useState<CabinTab>(initialTab);
+  const hasStage3D = Boolean(renderStage3D);
+  const [section, setSection] = useState<ActiveCabinSection>(() =>
+    resolveCabinSection(initialTab, hasStage3D),
+  );
   const [draft, setDraft] = useState<ShotItem | null>(shot);
   const [localLayout, setLocalLayout] = useState<StageLayout | null>(stageLayout ?? null);
   const [ttsVoice, setTtsVoice] = useState<string>('zh-CN-YunxiNeural');
@@ -151,11 +190,38 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   const [ttsBusy, setTtsBusy] = useState(false);
   const [stemsBusy, setStemsBusy] = useState(false);
 
+  // Tactile inline `✓` confirmation states (Rule 5)
+  const [feedbackKey, setFeedbackKey] = useState<
+    'tts' | 'stems' | 'copy_prompt' | 'rebuild' | 'flow' | 'save' | 'audit' | 'agent_audit' | null
+  >(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const flashFeedback = (
+    key: 'tts' | 'stems' | 'copy_prompt' | 'rebuild' | 'flow' | 'save' | 'audit' | 'agent_audit',
+  ): void => {
+    setFeedbackKey(key);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setFeedbackKey(null);
+    }, 2200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (open) {
-      setTab(initialTab);
+      setSection(resolveCabinSection(initialTab, hasStage3D));
+      setFeedbackKey(null);
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, hasStage3D]);
 
   useEffect(() => {
     setDraft(shot);
@@ -202,6 +268,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
 
   const handleSaveChanges = async (): Promise<void> => {
     await onUpdateShot(draft);
+    flashFeedback('save');
     onNotify?.(m2t('toastStoryboardSaved'));
   };
 
@@ -247,6 +314,19 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   const handleRebuildPrompt = (): void => {
     const rebuilt = buildVeoPrompt(draft, bible, aspectRatio, stylePrompt);
     setDraft({ ...draft, veoPrompt: rebuilt });
+    flashFeedback('rebuild');
+  };
+
+  const handleCopyPrompt = async (): Promise<void> => {
+    const text = draft.veoPrompt.trim() || buildVeoPrompt(draft, bible, aspectRatio, stylePrompt);
+    await copyTextInline(text);
+    flashFeedback('copy_prompt');
+  };
+
+  const handleFooterShootInFlow = async (): Promise<void> => {
+    if (!onShootInFlow) return;
+    await onShootInFlow(draft);
+    flashFeedback('flow');
   };
 
   const handleUploadCandidate = async (slot: CandidateSlotKind, file: File): Promise<void> => {
@@ -358,7 +438,6 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   const handleTriggerTts = async (): Promise<void> => {
     setTtsBusy(true);
     try {
-      // Save any pending dialogue edits before triggering server TTS
       if (draft.dialogue !== shot.dialogue || draft.speakerCharacterId !== shot.speakerCharacterId) {
         await onUpdateShot(draft);
       }
@@ -372,6 +451,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
         const merged = { ...draft, audioTracks: { ...draft.audioTracks, ...res.audioTracks } };
         setDraft(merged);
       }
+      flashFeedback('tts');
       onNotify?.(res.warning ?? m2t('toastTtsDone'));
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'TTS request failed');
@@ -390,6 +470,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
         const merged = { ...draft, audioTracks: { ...draft.audioTracks, ...res.audioTracks } };
         setDraft(merged);
       }
+      flashFeedback('stems');
       onNotify?.(res.warning ?? m2t('toastStemsDone'));
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Stem split failed');
@@ -404,7 +485,13 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
       ...draft,
       continuityAudit: report,
     });
+    flashFeedback('audit');
   };
+
+  const totalCandidatesCount =
+    draft.keyframeACandidates.length +
+    (draft.interpolationMode === 'start_end' ? draft.keyframeBCandidates.length : 0) +
+    draft.videoCandidates.length;
 
   const blockoutAUrl = toMediaUrl(projectId, draft.blockoutAPath);
   const blockoutBUrl = toMediaUrl(projectId, draft.blockoutBPath);
@@ -426,11 +513,13 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
           {onShootInFlow ? (
             <button
               type="button"
-              className="sc-btn"
-              onClick={() => void onShootInFlow(draft)}
+              className={`sc-btn${feedbackKey === 'flow' ? ' sc-btn--feedback-ok' : ''}`}
+              onClick={() => void handleFooterShootInFlow()}
             >
-              <Crosshair size={14} />
-              <span>{m2t('btnShootInFlow')}</span>
+              {feedbackKey === 'flow' ? <Check size={14} /> : <Copy size={14} />}
+              <span>
+                {feedbackKey === 'flow' ? m2t('btnShootInFlowArmed') : m2t('btnShootInFlow')}
+              </span>
             </button>
           ) : null}
           <button type="button" className="sc-btn" onClick={onClose}>
@@ -438,47 +527,28 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
           </button>
           <button
             type="button"
-            className="sc-btn sc-btn--primary"
+            className={`sc-btn sc-btn--primary${
+              feedbackKey === 'save' ? ' sc-btn--feedback-ok' : ''
+            }`}
             onClick={() => void handleSaveChanges()}
           >
-            <span>{t('btnSave')}</span>
+            {feedbackKey === 'save' ? <Check size={14} /> : null}
+            <span>{feedbackKey === 'save' ? m2t('btnSavedInline') : t('btnSave')}</span>
           </button>
         </>
       }
     >
       <div className="sc-cabin-root">
-        {/* Top Cabin Navigation Tabs */}
-        <div className="sc-cabin-tabs">
+        {/* Top 3-Tab Apple Segmented Switcher */}
+        <div className="sc-segmented sc-cabin-segmented" role="tablist">
           <button
             type="button"
-            className={`sc-tab${tab === 'params' ? ' sc-tab--active' : ''}`}
-            onClick={() => setTab('params')}
-          >
-            <Sliders size={14} />
-            <span>{m2t('cabinTabParams')}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`sc-tab${tab === 'candidates' ? ' sc-tab--active' : ''}`}
-            onClick={() => setTab('candidates')}
-          >
-            <Layers size={14} />
-            <span>
-              {m2t('cabinTabCandidates')} (
-              {draft.keyframeACandidates.length +
-                (draft.interpolationMode === 'start_end'
-                  ? draft.keyframeBCandidates.length
-                  : 0) +
-                draft.videoCandidates.length}
-              )
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`sc-tab${tab === 'stage3d' ? ' sc-tab--active' : ''}`}
-            onClick={() => setTab('stage3d')}
+            role="tab"
+            aria-selected={section === 'stage3d'}
+            className={`sc-segmented__pill${
+              section === 'stage3d' ? ' sc-segmented__pill--active' : ''
+            }`}
+            onClick={() => setSection('stage3d')}
           >
             <Box size={14} />
             <span>{m2t('cabinTabStage3d')}</span>
@@ -486,349 +556,150 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
 
           <button
             type="button"
-            className={`sc-tab${tab === 'audio_audit' ? ' sc-tab--active' : ''}`}
-            onClick={() => setTab('audio_audit')}
+            role="tab"
+            aria-selected={section === 'candidates'}
+            className={`sc-segmented__pill${
+              section === 'candidates' ? ' sc-segmented__pill--active' : ''
+            }`}
+            onClick={() => setSection('candidates')}
+          >
+            <Layers size={14} />
+            <span>{m2t('cabinTabCandidates')}</span>
+            <span className="sc-segmented__count sc-tabular-nums">{totalCandidatesCount}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'audio_prompt'}
+            className={`sc-segmented__pill${
+              section === 'audio_prompt' ? ' sc-segmented__pill--active' : ''
+            }`}
+            onClick={() => setSection('audio_prompt')}
           >
             <Volume2 size={14} />
-            <span>{m2t('cabinTabAudioAudit')}</span>
+            <span>{m2t('cabinTabAudioPrompt')}</span>
           </button>
         </div>
 
-        {/* TAB 1: Cinematography, Cast Variant Mapping & Veo 3.1 Prompt */}
-        {tab === 'params' ? (
-          <div className="sc-cabin-grid-2">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="sc-grid-2">
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldShotTitle')}</span>
-                  <input
-                    className="sc-input"
-                    value={draft.title ?? ''}
-                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                  />
-                </label>
-
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldInterpMode')}</span>
-                  <select
-                    className="sc-select"
-                    value={draft.interpolationMode}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        interpolationMode: e.target.value as InterpolationMode,
-                      })
-                    }
-                  >
-                    <option value="single">{m2t('interpSingle')}</option>
-                    <option value="start_end">{m2t('interpStartEnd')}</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="sc-grid-2">
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldShotSize')}</span>
-                  <select
-                    className="sc-select"
-                    value={draft.shotSize}
-                    onChange={(e) =>
-                      setDraft({ ...draft, shotSize: e.target.value as ShotSize })
-                    }
-                  >
-                    {SHOT_SIZE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {lang === 'zh' ? opt.labelZh : opt.labelEn}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldFocalLength')}</span>
-                  <select
-                    className="sc-select"
-                    value={draft.focalLengthMm}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        focalLengthMm: Number(e.target.value) as FocalLengthMm,
-                      })
-                    }
-                  >
-                    {FOCAL_LENGTH_OPTIONS.map((mm) => (
-                      <option key={mm} value={mm}>
-                        {mm}mm Cinema Prime
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="sc-grid-2">
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldCameraPreset')}</span>
-                  <select
-                    className="sc-select"
-                    value={draft.cameraPreset}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        cameraPreset: e.target.value as CameraPresetType,
-                      })
-                    }
-                  >
-                    {CAMERA_PRESET_OPTIONS.map((preset) => (
-                      <option key={preset} value={preset}>
-                        {preset}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldDurationSec')}</span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      type="number"
-                      step={0.1}
-                      min={0.5}
-                      max={30}
-                      className="sc-input"
-                      value={draft.durationSec}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          durationSec: Math.max(0.5, Math.min(30, Number(e.target.value) || 4)),
-                        })
-                      }
-                    />
-                    {activeVideo ? (
-                      <button
-                        type="button"
-                        className="sc-btn sc-btn--sm"
-                        title={m2t('btnSyncVideoDuration')}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            durationSec: activeVideo.durationSec,
-                            trimInSec: undefined,
-                            trimOutSec: undefined,
-                          })
-                        }
-                      >
-                        {activeVideo.durationSec.toFixed(1)}s
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              <label className="sc-field">
-                <span className="sc-field__label">{m2t('fieldActionSummary')}</span>
-                <textarea
-                  className="sc-textarea"
-                  value={draft.actionSummary}
-                  onChange={(e) => setDraft({ ...draft, actionSummary: e.target.value })}
-                />
-              </label>
-
-              <label className="sc-field">
-                <span className="sc-field__label">{m2t('fieldMotionDesc')}</span>
-                <input
-                  className="sc-input"
-                  value={draft.motionDescription}
-                  onChange={(e) => setDraft({ ...draft, motionDescription: e.target.value })}
-                />
-              </label>
-
-              <div className="sc-grid-2">
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('labelSpeaker')}</span>
-                  <select
-                    className="sc-select"
-                    value={draft.speakerCharacterId ?? ''}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        speakerCharacterId: e.target.value || undefined,
-                      })
-                    }
-                  >
-                    <option value="">{m2t('speakerNone')}</option>
-                    {bible.characters.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldDialogue')}</span>
-                  <input
-                    className="sc-input"
-                    value={draft.dialogue}
-                    onChange={(e) => setDraft({ ...draft, dialogue: e.target.value })}
-                  />
-                </label>
-              </div>
-
-              <div className="sc-field">
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <span className="sc-field__label">{m2t('fieldVeoPrompt')}</span>
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--sm"
-                    onClick={handleRebuildPrompt}
-                  >
-                    <Wand2 size={13} />
-                    <span>{m2t('btnRebuildPrompt')}</span>
-                  </button>
-                </div>
-                <textarea
-                  className="sc-textarea"
-                  style={{ minHeight: 112 }}
-                  value={draft.veoPrompt}
-                  onChange={(e) => setDraft({ ...draft, veoPrompt: e.target.value })}
-                />
-              </div>
-            </div>
-
-            {/* Right Column: Bible Bindings (Location, Cast + Wardrobe variantMap, Props, 3D Blockout Refs) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label className="sc-field">
-                <span className="sc-field__label">{m2t('fieldLocation')}</span>
+        {/* TAB 1: 3D Stage & Framing (Default landing tab when renderStage3D is provided) */}
+        {section === 'stage3d' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Quick Framing Strip right above the 3D Viewport */}
+            <div className="sc-cabin-quick-framing">
+              <label className="sc-cabin-quick-framing__item">
+                <span>{m2t('fieldShotSize')}</span>
                 <select
-                  className="sc-select"
-                  value={draft.locationId}
-                  onChange={(e) => setDraft({ ...draft, locationId: e.target.value })}
+                  className="sc-select sc-select--compact"
+                  value={draft.shotSize}
+                  onChange={(e) =>
+                    setDraft({ ...draft, shotSize: e.target.value as ShotSize })
+                  }
                 >
-                  {bible.locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name} ({loc.roomPreset})
+                  {SHOT_SIZE_LIST.map((sz) => (
+                    <option key={sz} value={sz}>
+                      {formatShotSizeLabel(sz, lang)}
                     </option>
                   ))}
                 </select>
               </label>
 
-              <div className="sc-field">
-                <span className="sc-field__label">{m2t('fieldCharactersAndWardrobe')}</span>
-                <div className="sc-cabin-cast-list">
-                  {bible.characters.map((ch) => {
-                    const checked = draft.characterIds.includes(ch.id);
-                    const selectedVar = draft.variantMap[ch.id] ?? ch.variants[0]?.id ?? '';
-                    return (
-                      <div key={ch.id} className="sc-cabin-cast-item">
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => handleToggleCharacter(ch.id)}
-                          />
-                          <span style={{ fontWeight: 600 }}>{ch.name}</span>
-                        </label>
+              <label className="sc-cabin-quick-framing__item">
+                <span>{m2t('fieldFocalLength')}</span>
+                <select
+                  className="sc-select sc-select--compact"
+                  value={draft.focalLengthMm}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      focalLengthMm: Number(e.target.value) as FocalLengthMm,
+                    })
+                  }
+                >
+                  {FOCAL_LENGTH_OPTIONS.map((mm) => (
+                    <option key={mm} value={mm}>
+                      {mm}mm
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                        {checked ? (
-                          <select
-                            className="sc-select"
-                            style={{ width: 195, padding: '4px 8px', fontSize: 12 }}
-                            value={selectedVar}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                variantMap: {
-                                  ...draft.variantMap,
-                                  [ch.id]: e.target.value,
-                                },
-                              })
-                            }
-                          >
-                            {ch.variants.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <label className="sc-cabin-quick-framing__item">
+                <span>{m2t('fieldInterpMode')}</span>
+                <select
+                  className="sc-select sc-select--compact"
+                  value={draft.interpolationMode}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      interpolationMode: e.target.value as InterpolationMode,
+                    })
+                  }
+                >
+                  <option value="single">{m2t('interpSingle')}</option>
+                  <option value="start_end">{m2t('interpStartEnd')}</option>
+                </select>
+              </label>
 
-              {bible.props.length > 0 ? (
-                <div className="sc-field">
-                  <span className="sc-field__label">{m2t('fieldProps')}</span>
-                  <div className="sc-cabin-cast-list">
-                    {bible.props.map((prop) => (
-                      <label
-                        key={prop.id}
-                        style={{ display: 'flex', alignItems: 'center', gap: 7 }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={draft.propIds.includes(prop.id)}
-                          onChange={() => handleToggleProp(prop.id)}
-                        />
-                        <span>{prop.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+              <label className="sc-cabin-quick-framing__item">
+                <span>{m2t('fieldDurationSec')}</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={0.5}
+                  max={30}
+                  className="sc-input sc-input--compact sc-tabular-nums"
+                  style={{ width: 78 }}
+                  value={draft.durationSec}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      durationSec: Math.max(0.5, Math.min(30, Number(e.target.value) || 4)),
+                    })
+                  }
+                />
+              </label>
+            </div>
 
-              {/* 3D Stage Blockout A / B References */}
-              <div className="sc-grid-2">
-                <div className="sc-field">
-                  <span className="sc-field__label">{m2t('labelBlockoutRefA')}</span>
-                  <div
-                    className="sc-aspect-viewport"
-                    style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 165 }}
-                  >
-                    {blockoutAUrl ? (
-                      <img src={blockoutAUrl} alt="Blockout A" />
-                    ) : (
-                      <div className="sc-media-empty">
-                        <Box size={18} />
-                        <span>Blockout A</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {draft.interpolationMode === 'start_end' ? (
-                  <div className="sc-field">
-                    <span className="sc-field__label">{m2t('labelBlockoutRefB')}</span>
-                    <div
-                      className="sc-aspect-viewport"
-                      style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 165 }}
+            {renderStage3D && localLayout ? (
+              renderStage3D({
+                projectId,
+                episodeId,
+                aspectRatio,
+                bible,
+                shot: draft,
+                stageLayout: localLayout,
+                onSaveStageLayout: handleSaveStageLayoutUnified,
+                onUpdateShot: persistNext,
+                onNotify,
+              })
+            ) : (
+              <div className="sc-slot-panel">
+                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                  {m2t('stage3dFallbackHint')}
+                </p>
+                {onJumpToWorkspaceStage3d ? (
+                  <div>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--primary"
+                      onClick={() => {
+                        onClose();
+                        onJumpToWorkspaceStage3d(draft.sceneId, draft.id);
+                      }}
                     >
-                      {blockoutBUrl ? (
-                        <img src={blockoutBUrl} alt="Blockout B" />
-                      ) : (
-                        <div className="sc-media-empty">
-                          <Box size={18} />
-                          <span>Blockout B</span>
-                        </div>
-                      )}
-                    </div>
+                      <Box size={14} />
+                      <span>{m2t('btnJumpWorkspaceStage3d')}</span>
+                    </button>
                   </div>
                 ) : null}
               </div>
-            </div>
+            )}
           </div>
         ) : null}
 
-        {/* TAB 2: Multi-Version Candidate Comparison Slots (Keyframe A / Keyframe B / Video Takes) */}
-        {tab === 'candidates' ? (
+        {/* TAB 2: Multi-Version Candidate Comparison Slots */}
+        {section === 'candidates' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <CandidateSlotStrip
               projectId={projectId}
@@ -869,55 +740,61 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 onQueueRedraw={() => void onQueueShotTask?.(draft, 'shot_keyframe_b')}
                 onErrorNotify={onNotify}
               />
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* TAB 3: Pluggable Dual-Screen 3D Director Stage Render Prop */}
-        {tab === 'stage3d' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {renderStage3D && localLayout ? (
-              renderStage3D({
-                projectId,
-                episodeId,
-                aspectRatio,
-                bible,
-                shot: draft,
-                stageLayout: localLayout,
-                onSaveStageLayout: handleSaveStageLayoutUnified,
-                onUpdateShot: persistNext,
-                onNotify,
-              })
             ) : (
-              <div className="sc-slot-panel">
-                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                  {m2t('stage3dFallbackHint')}
-                </p>
-                {onJumpToWorkspaceStage3d ? (
-                  <div>
-                    <button
-                      type="button"
-                      className="sc-btn sc-btn--primary"
-                      onClick={() => {
-                        onClose();
-                        onJumpToWorkspaceStage3d(draft.sceneId, draft.id);
-                      }}
-                    >
-                      <Box size={14} />
-                      <span>{m2t('btnJumpWorkspaceStage3d')}</span>
-                    </button>
-                  </div>
-                ) : null}
+              <div className="sc-cabin-startend-banner">
+                <span>{m2t('enableStartEndHint')}</span>
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--sm"
+                  onClick={() => setDraft({ ...draft, interpolationMode: 'start_end' })}
+                >
+                  <Layers size={13} />
+                  <span>{m2t('btnEnableStartEnd')}</span>
+                </button>
               </div>
             )}
           </div>
         ) : null}
 
-        {/* TAB 4: Audio TTS / Stem Splitter & Continuity Audit Inspector */}
-        {tab === 'audio_audit' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* TAB 3: Plain-Language Voiceover, Stem Split, Prompt & Continuity Check */}
+        {section === 'audio_prompt' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* 1. Voiceover TTS & Stem Split Card */}
             <div className="sc-slot-strip">
               <strong>{m2t('audioSectionTitle')}</strong>
+
+              <div className="sc-grid-2">
+                <label className="sc-field">
+                  <span className="sc-field__label">{m2t('labelSpeaker')}</span>
+                  <select
+                    className="sc-select"
+                    value={draft.speakerCharacterId ?? ''}
+                    onChange={(e) => {
+                      const nextId = e.target.value || undefined;
+                      const ch = bible.characters.find((c) => c.id === nextId);
+                      if (ch?.defaultVoice) setTtsVoice(ch.defaultVoice);
+                      setDraft({ ...draft, speakerCharacterId: nextId });
+                    }}
+                  >
+                    <option value="">{m2t('speakerNone')}</option>
+                    {bible.characters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="sc-field">
+                  <span className="sc-field__label">{m2t('fieldDialogue')}</span>
+                  <input
+                    className="sc-input"
+                    placeholder={m2t('placeholderDialogue')}
+                    value={draft.dialogue}
+                    onChange={(e) => setDraft({ ...draft, dialogue: e.target.value })}
+                  />
+                </label>
+              </div>
 
               <div className="sc-grid-2">
                 <div className="sc-field">
@@ -936,12 +813,20 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                     </select>
                     <button
                       type="button"
-                      className="sc-btn sc-btn--primary"
+                      className={`sc-btn sc-btn--primary${
+                        feedbackKey === 'tts' ? ' sc-btn--feedback-ok' : ''
+                      }`}
                       disabled={ttsBusy}
                       onClick={() => void handleTriggerTts()}
                     >
-                      <Mic size={14} />
-                      <span>{m2t('btnRunTts')}</span>
+                      {feedbackKey === 'tts' ? <Check size={14} /> : <Mic size={14} />}
+                      <span>
+                        {ttsBusy
+                          ? m2t('btnTtsBusy')
+                          : feedbackKey === 'tts'
+                            ? m2t('btnTtsDoneInline')
+                            : m2t('btnRunTts')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -960,12 +845,20 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                     </select>
                     <button
                       type="button"
-                      className="sc-btn"
+                      className={`sc-btn${
+                        feedbackKey === 'stems' ? ' sc-btn--feedback-ok' : ''
+                      }`}
                       disabled={stemsBusy}
                       onClick={() => void handleTriggerStems()}
                     >
-                      <RefreshCw size={14} />
-                      <span>{m2t('btnRunStems')}</span>
+                      {feedbackKey === 'stems' ? <Check size={14} /> : <RefreshCw size={14} />}
+                      <span>
+                        {stemsBusy
+                          ? m2t('btnStemsBusy')
+                          : feedbackKey === 'stems'
+                            ? m2t('btnStemsDoneInline')
+                            : m2t('btnRunStems')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -997,7 +890,10 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 <div className="sc-audio-stem-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span className="sc-field__label">{m2t('labelTrackAmbienceStem')}</span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    <span
+                      className="sc-tabular-nums"
+                      style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                    >
                       {draft.audioTracks.ambienceGainDb ?? -6} dB
                     </span>
                   </div>
@@ -1029,14 +925,316 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               </div>
             </div>
 
-            {/* Continuity Audit Inspector */}
+            {/* 2. Shot Details, Cast Wardrobe & Veo 3.1 Prompt Card */}
+            <div className="sc-slot-strip">
+              <strong>{m2t('promptSectionTitle')}</strong>
+
+              <div className="sc-cabin-grid-2">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="sc-grid-2">
+                    <label className="sc-field">
+                      <span className="sc-field__label">{m2t('fieldShotTitle')}</span>
+                      <input
+                        className="sc-input"
+                        value={draft.title ?? ''}
+                        onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                      />
+                    </label>
+
+                    <div className="sc-field">
+                      <span className="sc-field__label">{m2t('fieldDurationSec')}</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="number"
+                          step={0.1}
+                          min={0.5}
+                          max={30}
+                          className="sc-input sc-tabular-nums"
+                          value={draft.durationSec}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              durationSec: Math.max(
+                                0.5,
+                                Math.min(30, Number(e.target.value) || 4),
+                              ),
+                            })
+                          }
+                        />
+                        {activeVideo ? (
+                          <button
+                            type="button"
+                            className="sc-btn sc-btn--sm sc-tabular-nums"
+                            title={m2t('btnSyncVideoDuration')}
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                durationSec: activeVideo.durationSec,
+                                trimInSec: undefined,
+                                trimOutSec: undefined,
+                              })
+                            }
+                          >
+                            {activeVideo.durationSec.toFixed(1)}s
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sc-grid-2">
+                    <label className="sc-field">
+                      <span className="sc-field__label">{m2t('fieldShotSize')}</span>
+                      <select
+                        className="sc-select"
+                        value={draft.shotSize}
+                        onChange={(e) =>
+                          setDraft({ ...draft, shotSize: e.target.value as ShotSize })
+                        }
+                      >
+                        {SHOT_SIZE_LIST.map((sz) => (
+                          <option key={sz} value={sz}>
+                            {formatShotSizeLabel(sz, lang)} ({sz})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="sc-field">
+                      <span className="sc-field__label">{m2t('fieldCameraPreset')}</span>
+                      <select
+                        className="sc-select"
+                        value={draft.cameraPreset}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            cameraPreset: e.target.value as CameraPresetType,
+                          })
+                        }
+                      >
+                        {CAMERA_PRESET_OPTIONS.map((preset) => (
+                          <option key={preset} value={preset}>
+                            {formatCameraPresetLabel(preset, lang)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="sc-field">
+                    <span className="sc-field__label">{m2t('fieldActionSummary')}</span>
+                    <textarea
+                      className="sc-textarea"
+                      value={draft.actionSummary}
+                      onChange={(e) => setDraft({ ...draft, actionSummary: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="sc-field">
+                    <span className="sc-field__label">{m2t('fieldMotionDesc')}</span>
+                    <input
+                      className="sc-input"
+                      value={draft.motionDescription}
+                      onChange={(e) => setDraft({ ...draft, motionDescription: e.target.value })}
+                    />
+                  </label>
+
+                  <div className="sc-field">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <span className="sc-field__label">{m2t('fieldVeoPrompt')}</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`sc-btn sc-btn--sm${
+                            feedbackKey === 'rebuild' ? ' sc-btn--feedback-ok' : ''
+                          }`}
+                          onClick={handleRebuildPrompt}
+                        >
+                          {feedbackKey === 'rebuild' ? <Check size={13} /> : <Wand2 size={13} />}
+                          <span>
+                            {feedbackKey === 'rebuild'
+                              ? m2t('btnRebuiltInline')
+                              : m2t('btnRebuildPrompt')}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`sc-btn sc-btn--sm${
+                            feedbackKey === 'copy_prompt' ? ' sc-btn--feedback-ok' : ''
+                          }`}
+                          onClick={() => void handleCopyPrompt()}
+                        >
+                          {feedbackKey === 'copy_prompt' ? (
+                            <Check size={13} />
+                          ) : (
+                            <Copy size={13} />
+                          )}
+                          <span>
+                            {feedbackKey === 'copy_prompt'
+                              ? m2t('btnCopiedInline')
+                              : m2t('btnCopyPromptInline')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      className="sc-textarea"
+                      style={{ minHeight: 108 }}
+                      value={draft.veoPrompt}
+                      onChange={(e) => setDraft({ ...draft, veoPrompt: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                {/* Right Column: Scene Location, Cast Wardrobe & 3D Blockouts */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <label className="sc-field">
+                    <span className="sc-field__label">{m2t('fieldLocation')}</span>
+                    <select
+                      className="sc-select"
+                      value={draft.locationId}
+                      onChange={(e) => setDraft({ ...draft, locationId: e.target.value })}
+                    >
+                      {bible.locations.map((loc) => {
+                        const roomSpec = ROOM_PRESETS[loc.roomPreset];
+                        const roomName = roomSpec
+                          ? lang === 'zh'
+                            ? roomSpec.nameZh
+                            : roomSpec.nameEn
+                          : loc.roomPreset;
+                        return (
+                          <option key={loc.id} value={loc.id}>
+                            {loc.name} · {roomName}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  <div className="sc-field">
+                    <span className="sc-field__label">{m2t('fieldCharactersAndWardrobe')}</span>
+                    <div className="sc-cabin-cast-list">
+                      {bible.characters.map((ch) => {
+                        const checked = draft.characterIds.includes(ch.id);
+                        const selectedVar = draft.variantMap[ch.id] ?? ch.variants[0]?.id ?? '';
+                        return (
+                          <div key={ch.id} className="sc-cabin-cast-item">
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleCharacter(ch.id)}
+                              />
+                              <span style={{ fontWeight: 600 }}>{ch.name}</span>
+                            </label>
+
+                            {checked ? (
+                              <select
+                                className="sc-select"
+                                style={{ width: 195, padding: '4px 8px', fontSize: 12 }}
+                                value={selectedVar}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    variantMap: {
+                                      ...draft.variantMap,
+                                      [ch.id]: e.target.value,
+                                    },
+                                  })
+                                }
+                              >
+                                {ch.variants.map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {bible.props.length > 0 ? (
+                    <div className="sc-field">
+                      <span className="sc-field__label">{m2t('fieldProps')}</span>
+                      <div className="sc-cabin-cast-list">
+                        {bible.props.map((prop) => (
+                          <label
+                            key={prop.id}
+                            style={{ display: 'flex', alignItems: 'center', gap: 7 }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={draft.propIds.includes(prop.id)}
+                              onChange={() => handleToggleProp(prop.id)}
+                            />
+                            <span>{prop.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="sc-grid-2">
+                    <div className="sc-field">
+                      <span className="sc-field__label">{m2t('labelBlockoutRefA')}</span>
+                      <div
+                        className="sc-aspect-viewport"
+                        style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 150 }}
+                      >
+                        {blockoutAUrl ? (
+                          <img src={blockoutAUrl} alt="Blockout A" />
+                        ) : (
+                          <div className="sc-media-empty">
+                            <Box size={18} />
+                            <span>{m2t('labelBlockoutRefA')}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {draft.interpolationMode === 'start_end' ? (
+                      <div className="sc-field">
+                        <span className="sc-field__label">{m2t('labelBlockoutRefB')}</span>
+                        <div
+                          className="sc-aspect-viewport"
+                          style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 150 }}
+                        >
+                          {blockoutBUrl ? (
+                            <img src={blockoutBUrl} alt="Blockout B" />
+                          ) : (
+                            <div className="sc-media-empty">
+                              <Box size={18} />
+                              <span>{m2t('labelBlockoutRefB')}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Continuity Check Card */}
             <div className="sc-slot-strip">
               <div className="sc-slot-strip__header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <strong>{m2t('continuitySectionTitle')}</strong>
                   {draft.continuityAudit ? (
                     <span
-                      className={`sc-badge ${
+                      className={`sc-badge sc-tabular-nums ${
                         draft.continuityAudit.passed ? 'sc-badge--ready' : 'sc-badge--danger'
                       }`}
                     >
@@ -1045,7 +1243,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       ) : (
                         <AlertTriangle size={12} />
                       )}
-                      <span>Score: {draft.continuityAudit.score}/100</span>
+                      <span>{draft.continuityAudit.score} / 100</span>
                     </span>
                   ) : null}
                 </div>
@@ -1053,29 +1251,48 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     type="button"
-                    className="sc-btn sc-btn--sm"
+                    className={`sc-btn sc-btn--sm${
+                      feedbackKey === 'audit' ? ' sc-btn--feedback-ok' : ''
+                    }`}
                     onClick={() => void handleRunLocalAudit()}
                   >
-                    <ShieldCheck size={13} />
-                    <span>{m2t('btnRunLocalAudit')}</span>
+                    {feedbackKey === 'audit' ? <Check size={13} /> : <ShieldCheck size={13} />}
+                    <span>
+                      {feedbackKey === 'audit'
+                        ? m2t('btnAuditDoneInline')
+                        : m2t('btnRunLocalAudit')}
+                    </span>
                   </button>
                   {onQueueShotTask ? (
                     <button
                       type="button"
-                      className="sc-btn sc-btn--sm"
-                      onClick={() => void onQueueShotTask(draft, 'shot_continuity_audit')}
+                      className={`sc-btn sc-btn--sm${
+                        feedbackKey === 'agent_audit' ? ' sc-btn--feedback-ok' : ''
+                      }`}
+                      onClick={() => {
+                        flashFeedback('agent_audit');
+                        void onQueueShotTask(draft, 'shot_continuity_audit');
+                      }}
                     >
-                      <Sparkles size={13} />
-                      <span>{m2t('btnQueueAgentAudit')}</span>
+                      {feedbackKey === 'agent_audit' ? (
+                        <Check size={13} />
+                      ) : (
+                        <Sparkles size={13} />
+                      )}
+                      <span>
+                        {feedbackKey === 'agent_audit'
+                          ? m2t('btnQueuedInline')
+                          : m2t('btnQueueAgentAudit')}
+                      </span>
                     </button>
                   ) : null}
                 </div>
               </div>
 
               {!draft.continuityAudit ? (
-                <div className="sc-prompt-box">{m2t('auditNotChecked')}</div>
+                <div className="sc-empty-hint-box">{m2t('auditNotChecked')}</div>
               ) : draft.continuityAudit.issues.length === 0 ? (
-                <div className="sc-prompt-box" style={{ color: 'var(--success)' }}>
+                <div className="sc-empty-hint-box" style={{ color: 'var(--success)' }}>
                   {m2t('auditNoIssues')}
                 </div>
               ) : (
@@ -1085,7 +1302,9 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       key={idx}
                       className={`sc-audit-issue sc-audit-issue--${iss.severity}`}
                     >
-                      <span className="sc-badge">[{iss.category}]</span>
+                      <span className="sc-badge">
+                        {formatAuditCategoryLabel(iss.category, lang)}
+                      </span>
                       <span>{iss.message}</span>
                     </div>
                   ))}

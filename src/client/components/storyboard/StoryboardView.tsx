@@ -1,5 +1,6 @@
 import {
   Box,
+  Check,
   CheckSquare,
   Crosshair,
   Edit3,
@@ -10,11 +11,10 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
-  Square,
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compute180DegreeRig, ROOM_PRESETS } from '../../../shared/presets';
 import {
   SCHEMA_VERSION,
@@ -145,6 +145,22 @@ function createDefaultCameraRig(shotId: string): StageCameraRig {
   };
 }
 
+function doesShotMatchMode(shot: ShotItem, mode: ShotFilterMode): boolean {
+  if (mode === 'missing_kf') {
+    return shot.keyframeACandidates.length === 0;
+  }
+  if (mode === 'missing_video') {
+    return shot.videoCandidates.length === 0;
+  }
+  if (mode === 'missing_audio') {
+    return !shot.audioTracks.dialogueTtsPath && !shot.audioTracks.vocalsStemPath;
+  }
+  if (mode === 'audit_issues') {
+    return Boolean(shot.continuityAudit && !shot.continuityAudit.passed);
+  }
+  return true;
+}
+
 export const StoryboardView: React.FC<StoryboardViewProps> = ({
   projectId,
   episodeId,
@@ -176,6 +192,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   const [checkedShotIds, setCheckedShotIds] = useState<Set<string>>(() => new Set());
   const [internalFocusShotId, setInternalFocusShotId] = useState<string | null>(null);
   const [internalSelectedShotId, setInternalSelectedShotId] = useState<string | null>(null);
+  const [confirmDeleteSceneId, setConfirmDeleteSceneId] = useState<string | null>(null);
+  const [batchSentType, setBatchSentType] = useState<BatchShotTaskType | null>(null);
+  const batchFeedbackTimerRef = useRef<number | null>(null);
 
   // Built-in ShotRefinementCabin state (used when parent does not override `onOpenShotCabin`)
   const [cabinState, setCabinState] = useState<{
@@ -193,6 +212,14 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
     controlledFocusId !== undefined ? controlledFocusId : internalFocusShotId;
   const effectiveSelectedShotId =
     selectedShotId !== undefined ? selectedShotId : internalSelectedShotId;
+
+  useEffect(() => {
+    return () => {
+      if (batchFeedbackTimerRef.current !== null) {
+        window.clearTimeout(batchFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   // Initial sync of active Focus shot from `/api/ingest/focus` when uncontrolled
   useEffect(() => {
@@ -248,21 +275,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   }, [queue]);
 
   const matchesShotFilter = useCallback(
-    (shot: ShotItem): boolean => {
-      if (shotFilter === 'missing_kf') {
-        return shot.keyframeACandidates.length === 0;
-      }
-      if (shotFilter === 'missing_video') {
-        return shot.videoCandidates.length === 0;
-      }
-      if (shotFilter === 'missing_audio') {
-        return !shot.audioTracks.dialogueTtsPath && !shot.audioTracks.vocalsStemPath;
-      }
-      if (shotFilter === 'audit_issues') {
-        return Boolean(shot.continuityAudit && !shot.continuityAudit.passed);
-      }
-      return true;
-    },
+    (shot: ShotItem): boolean => doesShotMatchMode(shot, shotFilter),
     [shotFilter],
   );
 
@@ -276,24 +289,71 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
     [storyboard?.shots],
   );
 
-  const visibleShots = useMemo(() => {
-    return orderedShots.filter((sh) => {
-      if (activeSceneFilter !== 'ALL' && sh.sceneId !== activeSceneFilter) return false;
-      return matchesShotFilter(sh);
-    });
-  }, [orderedShots, activeSceneFilter, matchesShotFilter]);
+  const sceneScopedShots = useMemo(() => {
+    if (activeSceneFilter === 'ALL') return orderedShots;
+    return orderedShots.filter((sh) => sh.sceneId === activeSceneFilter);
+  }, [orderedShots, activeSceneFilter]);
+
+  const filterCounts = useMemo(() => {
+    let missingKf = 0;
+    let missingVideo = 0;
+    let missingAudio = 0;
+    let auditIssues = 0;
+    for (const sh of sceneScopedShots) {
+      if (doesShotMatchMode(sh, 'missing_kf')) missingKf += 1;
+      if (doesShotMatchMode(sh, 'missing_video')) missingVideo += 1;
+      if (doesShotMatchMode(sh, 'missing_audio')) missingAudio += 1;
+      if (doesShotMatchMode(sh, 'audit_issues')) auditIssues += 1;
+    }
+    return {
+      all: sceneScopedShots.length,
+      missing_kf: missingKf,
+      missing_video: missingVideo,
+      missing_audio: missingAudio,
+      audit_issues: auditIssues,
+    };
+  }, [sceneScopedShots]);
+
+  const visibleShots = useMemo(
+    () => sceneScopedShots.filter(matchesShotFilter),
+    [sceneScopedShots, matchesShotFilter],
+  );
+
+  const selectedShots = useMemo(
+    () => orderedShots.filter((sh) => checkedShotIds.has(sh.id)),
+    [orderedShots, checkedShotIds],
+  );
+
+  const hasSelectedStartEnd = useMemo(
+    () => selectedShots.some((sh) => sh.interpolationMode === 'start_end'),
+    [selectedShots],
+  );
+
+  const allVisibleSelected =
+    visibleShots.length > 0 && visibleShots.every((sh) => checkedShotIds.has(sh.id));
 
   const totalDurationSec = useMemo(
     () => orderedShots.reduce((sum, sh) => sum + getEffectiveShotDuration(sh), 0),
     [orderedShots],
   );
 
+  const focusedShotMeta = useMemo(
+    () =>
+      effectiveFocusShotId ? orderedShots.find((s) => s.id === effectiveFocusShotId) : undefined,
+    [orderedShots, effectiveFocusShotId],
+  );
+
+  const defaultCabinTab: CabinTab = renderStage3D ? 'stage3d' : 'candidates';
+
   const handleSelectShotUnified = (shotId: string): void => {
     setInternalSelectedShotId(shotId);
     onSelectShot?.(shotId);
   };
 
-  const handleOpenCabinUnified = (shot: ShotItem, initialTab: CabinTab = 'params'): void => {
+  const handleOpenCabinUnified = (
+    shot: ShotItem,
+    initialTab: CabinTab = defaultCabinTab,
+  ): void => {
     handleSelectShotUnified(shot.id);
     if (onOpenShotCabin) {
       onOpenShotCabin(shot, initialTab);
@@ -311,8 +371,20 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
     });
   };
 
-  const handleSelectVisible = (): void => {
-    setCheckedShotIds(new Set(visibleShots.map((s) => s.id)));
+  const handleToggleSelectVisible = (): void => {
+    if (allVisibleSelected) {
+      setCheckedShotIds((prev) => {
+        const next = new Set(prev);
+        for (const s of visibleShots) next.delete(s.id);
+        return next;
+      });
+      return;
+    }
+    setCheckedShotIds((prev) => {
+      const next = new Set(prev);
+      for (const s of visibleShots) next.add(s.id);
+      return next;
+    });
   };
 
   const handleClearSelection = (): void => {
@@ -322,8 +394,13 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   const handleSelectSceneShots = (sceneId: string): void => {
     const sceneShotIds = orderedShots.filter((s) => s.sceneId === sceneId).map((s) => s.id);
     setCheckedShotIds((prev) => {
+      const allChecked = sceneShotIds.length > 0 && sceneShotIds.every((id) => prev.has(id));
       const next = new Set(prev);
-      for (const id of sceneShotIds) next.add(id);
+      if (allChecked) {
+        for (const id of sceneShotIds) next.delete(id);
+      } else {
+        for (const id of sceneShotIds) next.add(id);
+      }
       return next;
     });
   };
@@ -358,12 +435,18 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   );
 
   const handleBatchEnqueue = async (taskType: BatchShotTaskType): Promise<void> => {
-    const chosen = orderedShots.filter((sh) => checkedShotIds.has(sh.id));
-    await handleDispatchTasksForShots(chosen, taskType);
+    await handleDispatchTasksForShots(selectedShots, taskType);
+    setBatchSentType(taskType);
+    if (batchFeedbackTimerRef.current !== null) {
+      window.clearTimeout(batchFeedbackTimerRef.current);
+    }
+    batchFeedbackTimerRef.current = window.setTimeout(() => {
+      setBatchSentType(null);
+    }, 1800);
   };
 
   // ==========================================================================
-  // Shoot in Flow (Copy Veo 3.1 + Ingredients & Arm `POST /api/ingest/focus`)
+  // Copy Prompt & Auto-Catch (`POST /api/ingest/focus`)
   // ==========================================================================
 
   const handleShootInFlow = useCallback(
@@ -517,7 +600,6 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
         inserted = [...currentOrdered, newShot];
       }
     } else {
-      // Insert after last shot of this scene, or at end
       let lastSceneShotIdx = -1;
       currentOrdered.forEach((s, i) => {
         if (s.sceneId === scene.id) lastSceneShotIdx = i;
@@ -533,6 +615,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
       }
     }
 
+    if (shotFilter !== 'all') {
+      setShotFilter('all');
+    }
     await persistStoryboard({
       ...storyboard,
       shots: reindexShots(inserted),
@@ -540,15 +625,26 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
     handleSelectShotUnified(newShot.id);
   };
 
+  const handleQuickAddShotFromTopBar = async (): Promise<void> => {
+    const targetScene =
+      (activeSceneFilter !== 'ALL'
+        ? orderedScenes.find((sc) => sc.id === activeSceneFilter)
+        : undefined) ?? orderedScenes[orderedScenes.length - 1];
+    if (targetScene) {
+      await handleAddShotToScene(targetScene);
+    }
+  };
+
   const handleDuplicateShot = async (source: ShotItem): Promise<void> => {
     if (!storyboard) return;
     const currentOrdered = [...storyboard.shots].sort((a, b) => a.index - b.index);
     const pos = currentOrdered.findIndex((s) => s.id === source.id);
     const copyId = makeUid('shot');
+    const copySuffix = lang === 'zh' ? '副本' : 'Copy';
     const cloned: ShotItem = {
       ...source,
       id: copyId,
-      title: `${source.title ?? source.id} (Copy)`,
+      title: `${source.title ?? source.id} · ${copySuffix}`,
       cameraRigA: { ...source.cameraRigA, id: `${copyId}_cam_a` },
       cameraRigB: source.cameraRigB
         ? { ...source.cameraRigB, id: `${copyId}_cam_b` }
@@ -599,7 +695,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   };
 
   // ==========================================================================
-  // Scene CRUD
+  // Scene CRUD (with 2-Step Inline Delete Confirmation)
   // ==========================================================================
 
   const openAddSceneModal = (): void => {
@@ -640,13 +736,13 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
       .filter((s) => s.id !== sceneId)
       .map((s, idx) => ({ ...s, index: idx + 1 }));
     const fallbackSceneId = remainingScenes[0]?.id ?? 'sc01';
-    // Reassign any shots from deleted scene to fallback scene so no shot is silently lost
     const reassignedShots = orderedShots.map((sh) =>
       sh.sceneId === sceneId ? { ...sh, sceneId: fallbackSceneId } : sh,
     );
     if (activeSceneFilter === sceneId) {
       setActiveSceneFilter('ALL');
     }
+    setConfirmDeleteSceneId(null);
     await persistStoryboard({
       ...storyboard,
       scenes: remainingScenes,
@@ -665,13 +761,31 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
 
   const isVerticalAspect = aspectRatio === '9:16';
 
+  const filterPillDefs: ReadonlyArray<{
+    mode: ShotFilterMode;
+    label: string;
+    count: number;
+    warn?: boolean;
+  }> = [
+    { mode: 'all', label: m2t('filterAll'), count: filterCounts.all },
+    { mode: 'missing_kf', label: m2t('filterMissingKf'), count: filterCounts.missing_kf },
+    { mode: 'missing_video', label: m2t('filterMissingVideo'), count: filterCounts.missing_video },
+    { mode: 'missing_audio', label: m2t('filterMissingAudio'), count: filterCounts.missing_audio },
+    {
+      mode: 'audit_issues',
+      label: m2t('filterAuditIssues'),
+      count: filterCounts.audit_issues,
+      warn: filterCounts.audit_issues > 0,
+    },
+  ];
+
   return (
     <div className="sc-sb-layout" data-slot="m2-storyboard-kanban">
-      {/* Left Episode & Scene Tree Navigator */}
+      {/* Left macOS-Style Episode & Scene Sidebar */}
       <aside className="sc-sb-sidebar">
         <div className="sc-sb-sidebar__header">
           <h3 className="sc-sb-sidebar__title">
-            <FolderTree size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+            <FolderTree size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
             {m2t('navEpisodes')}
           </h3>
           <button
@@ -684,7 +798,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
           </button>
         </div>
 
-        {/* Episode Summary / Switcher */}
+        {/* Episode Switcher */}
         {episodes && episodes.length > 0 ? (
           <div className="sc-sb-ep-list">
             {episodes.map((ep) => {
@@ -696,14 +810,13 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                   className={`sc-sb-tree-item${isEpActive ? ' sc-sb-tree-item--active' : ''}`}
                   onClick={() => onSelectEpisode?.(ep.id)}
                 >
-                  <span>
-                    <Film size={13} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                    {ep.title}
+                  <span className="sc-sb-tree-item__name">
+                    <Film size={13} />
+                    <span>{ep.title}</span>
                   </span>
                   {isEpActive ? (
-                    <span className="sc-badge">
-                      {orderedShots.length}
-                      {m2t('shotsUnit')}
+                    <span className="sc-badge sc-tabular-nums">
+                      {orderedShots.length} {m2t('shotsUnit')}
                     </span>
                   ) : null}
                 </button>
@@ -711,22 +824,25 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
             })}
           </div>
         ) : (
-          <div className="sc-prompt-box">
+          <div className="sc-sb-ep-summary sc-tabular-nums">
             <strong>{storyboard?.title ?? episodeId}</strong> · {orderedShots.length}{' '}
             {m2t('shotsUnit')} · {totalDurationSec.toFixed(1)}
             {m2t('secUnit')}
           </div>
         )}
 
-        {/* Scene Tree */}
+        {/* Scene List with 2-Step Inline Delete Confirmation */}
         <div className="sc-sb-scene-tree">
           <button
             type="button"
             className={`sc-sb-tree-item${activeSceneFilter === 'ALL' ? ' sc-sb-tree-item--active' : ''}`}
-            onClick={() => setActiveSceneFilter('ALL')}
+            onClick={() => {
+              setActiveSceneFilter('ALL');
+              setConfirmDeleteSceneId(null);
+            }}
           >
-            <span>{m2t('navAllScenes')}</span>
-            <span className="sc-badge">
+            <span className="sc-sb-tree-item__name">{m2t('navAllScenes')}</span>
+            <span className="sc-badge sc-tabular-nums">
               {orderedShots.length} · {totalDurationSec.toFixed(1)}s
             </span>
           </button>
@@ -735,49 +851,74 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
             const sceneShots = orderedShots.filter((s) => s.id && s.sceneId === scene.id);
             const loc = bible.locations.find((l) => l.id === scene.locationId);
             const isActive = activeSceneFilter === scene.id;
+            const isConfirmingSceneDelete = confirmDeleteSceneId === scene.id;
+
             return (
-              <div key={scene.id} className="sc-sb-scene-row">
+              <div
+                key={scene.id}
+                className={`sc-sb-scene-row${isActive ? ' sc-sb-scene-row--active' : ''}`}
+              >
                 <button
                   type="button"
                   className={`sc-sb-tree-item${isActive ? ' sc-sb-tree-item--active' : ''}`}
-                  onClick={() => setActiveSceneFilter(scene.id)}
+                  onClick={() => {
+                    setActiveSceneFilter(scene.id);
+                    setConfirmDeleteSceneId(null);
+                  }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div
-                      style={{
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      S{String(scene.index).padStart(2, '0')} · {scene.title}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="sc-sb-scene-title">
+                      {lang === 'zh'
+                        ? `第 ${scene.index} 场 · ${scene.title}`
+                        : `S${String(scene.index).padStart(2, '0')} · ${scene.title}`}
                     </div>
                     <span className="sc-sb-scene-meta">
                       {loc ? loc.name : m2t('sceneUnboundLocation')} · {scene.timeOfDay}
                     </span>
                   </div>
-                  <span className="sc-badge">{sceneShots.length}</span>
+                  <span className="sc-badge sc-tabular-nums">{sceneShots.length}</span>
                 </button>
 
-                <button
-                  type="button"
-                  className="sc-btn sc-btn--ghost sc-btn--sm"
-                  title={m2t('btnEditScene')}
-                  onClick={() => setSceneModal({ scene: { ...scene }, isNew: false })}
-                >
-                  <Edit3 size={12} />
-                </button>
+                {!isConfirmingSceneDelete ? (
+                  <div className="sc-sb-scene-actions">
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm sc-sb-icon-btn"
+                      title={m2t('btnEditScene')}
+                      onClick={() => setSceneModal({ scene: { ...scene }, isNew: false })}
+                    >
+                      <Edit3 size={12} />
+                    </button>
 
-                {orderedScenes.length > 1 ? (
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm"
-                    title={m2t('btnDeleteScene')}
-                    onClick={() => void handleDeleteScene(scene.id)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                ) : null}
+                    {orderedScenes.length > 1 ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--ghost sc-btn--danger sc-btn--sm sc-sb-icon-btn"
+                        title={m2t('btnDeleteScene')}
+                        onClick={() => setConfirmDeleteSceneId(scene.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="sc-sb-scene-confirm">
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--sm sc-shot-popover__confirm-btn"
+                      onClick={() => void handleDeleteScene(scene.id)}
+                    >
+                      <span>{m2t('btnConfirmDeleteScene')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => setConfirmDeleteSceneId(null)}
+                    >
+                      <span>{m2t('btnCancelDelete')}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -786,42 +927,45 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
 
       {/* Right Main Kanban Content */}
       <div className="sc-sb-main">
-        {/* Batch Selection & Filter Bar */}
+        {/* Clean Airy Apple Top Filter Bar (Zero Disabled Clutter when 0 Selected!) */}
         <div className="sc-sb-toolbar">
           <div className="sc-sb-toolbar__row">
-            <div className="sc-sb-toolbar__group">
-              {(
-                [
-                  ['all', m2t('filterAll')],
-                  ['missing_kf', m2t('filterMissingKf')],
-                  ['missing_video', m2t('filterMissingVideo')],
-                  ['missing_audio', m2t('filterMissingAudio')],
-                  ['audit_issues', m2t('filterAuditIssues')],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={`sc-tab${shotFilter === mode ? ' sc-tab--active' : ''}`}
-                  style={{ padding: '5px 10px', fontSize: 12 }}
-                  onClick={() => setShotFilter(mode)}
-                >
-                  <span>{label}</span>
-                </button>
-              ))}
+            <div className="sc-segmented" role="tablist" aria-label="Storyboard Filters">
+              {filterPillDefs.map((pill) => {
+                const active = shotFilter === pill.mode;
+                return (
+                  <button
+                    key={pill.mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`sc-segmented__pill${active ? ' sc-segmented__pill--active' : ''}${
+                      pill.warn ? ' sc-segmented__pill--warn' : ''
+                    }`}
+                    onClick={() => setShotFilter(pill.mode)}
+                  >
+                    <span>{pill.label}</span>
+                    {pill.mode === 'all' || pill.count > 0 ? (
+                      <span className="sc-segmented__count sc-tabular-nums">{pill.count}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="sc-sb-toolbar__group">
-              {effectiveFocusShotId ? (
+            <div className="sc-sb-toolbar__actions">
+              {controlledFocusId === undefined && effectiveFocusShotId ? (
                 <span className="sc-sb-focus-pill">
                   <Crosshair size={13} />
                   <span>
-                    {m2t('focusPillActive')}: {effectiveFocusShotId}
+                    {m2t('focusPillActive')} ·{' '}
+                    {focusedShotMeta
+                      ? `#${String(focusedShotMeta.index).padStart(2, '0')}`
+                      : effectiveFocusShotId}
                   </span>
                   <button
                     type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    style={{ padding: '1px 5px' }}
+                    className="sc-sb-focus-pill__close"
                     title={m2t('btnClearFocus')}
                     onClick={() => void handleDisarmFocus()}
                   >
@@ -830,78 +974,137 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                 </span>
               ) : null}
 
-              <button
-                type="button"
-                className="sc-btn sc-btn--sm"
-                onClick={handleSelectVisible}
-              >
-                <CheckSquare size={13} />
-                <span>{m2t('btnSelectAll')}</span>
-              </button>
-
-              {checkedShotIds.size > 0 ? (
+              {visibleShots.length > 0 ? (
                 <button
                   type="button"
                   className="sc-btn sc-btn--ghost sc-btn--sm"
-                  onClick={handleClearSelection}
+                  onClick={handleToggleSelectVisible}
                 >
-                  <Square size={13} />
-                  <span>{m2t('btnClearSelection')}</span>
+                  <CheckSquare size={13} />
+                  <span>{allVisibleSelected ? m2t('btnDeselectAll') : m2t('btnSelectAll')}</span>
+                </button>
+              ) : null}
+
+              {orderedScenes.length > 0 ? (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--primary sc-btn--sm"
+                  onClick={() => void handleQuickAddShotFromTopBar()}
+                >
+                  <Plus size={13} />
+                  <span>{m2t('btnAddShot')}</span>
                 </button>
               ) : null}
             </div>
           </div>
+        </div>
 
-          {/* Batch Queue Action Row */}
-          <div className="sc-sb-toolbar__row">
-            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              {m2t('selectedCountLabel')}: <strong>{checkedShotIds.size}</strong> /{' '}
-              {orderedShots.length}
+        {/* Apple Floating Batch Action Pill Bar — Springs into view ONLY when checkedShotIds.size > 0 */}
+        {checkedShotIds.size > 0 ? (
+          <div className="sc-sb-floating-batch" role="toolbar" aria-label="Batch Shot Actions">
+            <span className="sc-sb-floating-batch__summary sc-tabular-nums">
+              <span className="sc-sb-floating-batch__dot" />
+              {lang === 'zh' ? (
+                <>
+                  {m2t('selectedCountLabel')} <strong>{checkedShotIds.size}</strong>{' '}
+                  {m2t('selectedShotsSuffix')}
+                </>
+              ) : (
+                <>
+                  <strong>{checkedShotIds.size}</strong> {m2t('selectedShotsSuffix')}{' '}
+                  {m2t('selectedCountLabel').toLowerCase()}
+                </>
+              )}
             </span>
 
-            <div className="sc-sb-toolbar__group">
+            <div className="sc-sb-floating-batch__buttons">
               <button
                 type="button"
-                className="sc-btn sc-btn--sm"
-                disabled={checkedShotIds.size === 0}
+                className={`sc-btn sc-btn--primary sc-btn--sm${
+                  batchSentType === 'shot_keyframe_a' ? ' sc-btn--feedback-ok' : ''
+                }`}
                 onClick={() => void handleBatchEnqueue('shot_keyframe_a')}
               >
-                <Sparkles size={13} />
-                <span>{m2t('btnBatchKfA')}</span>
+                {batchSentType === 'shot_keyframe_a' ? (
+                  <Check size={13} />
+                ) : (
+                  <Sparkles size={13} />
+                )}
+                <span>
+                  {batchSentType === 'shot_keyframe_a'
+                    ? m2t('batchFeedbackSent')
+                    : m2t('btnBatchKfA')}
+                </span>
               </button>
+
+              {hasSelectedStartEnd ? (
+                <button
+                  type="button"
+                  className={`sc-btn sc-btn--sm${
+                    batchSentType === 'shot_keyframe_b' ? ' sc-btn--feedback-ok' : ''
+                  }`}
+                  onClick={() => void handleBatchEnqueue('shot_keyframe_b')}
+                >
+                  {batchSentType === 'shot_keyframe_b' ? (
+                    <Check size={13} />
+                  ) : (
+                    <Layers size={13} />
+                  )}
+                  <span>
+                    {batchSentType === 'shot_keyframe_b'
+                      ? m2t('batchFeedbackSent')
+                      : m2t('btnBatchKfB')}
+                  </span>
+                </button>
+              ) : null}
 
               <button
                 type="button"
-                className="sc-btn sc-btn--sm"
-                disabled={checkedShotIds.size === 0}
-                onClick={() => void handleBatchEnqueue('shot_keyframe_b')}
-              >
-                <Layers size={13} />
-                <span>{m2t('btnBatchKfB')}</span>
-              </button>
-
-              <button
-                type="button"
-                className="sc-btn sc-btn--sm"
-                disabled={checkedShotIds.size === 0}
+                className={`sc-btn sc-btn--sm${
+                  batchSentType === 'shot_audio_tts' ? ' sc-btn--feedback-ok' : ''
+                }`}
                 onClick={() => void handleBatchEnqueue('shot_audio_tts')}
               >
-                <Mic size={13} />
-                <span>{m2t('btnBatchTts')}</span>
+                {batchSentType === 'shot_audio_tts' ? <Check size={13} /> : <Mic size={13} />}
+                <span>
+                  {batchSentType === 'shot_audio_tts'
+                    ? m2t('batchFeedbackSent')
+                    : m2t('btnBatchTts')}
+                </span>
               </button>
 
               <button
                 type="button"
-                className="sc-btn sc-btn--sm"
-                disabled={checkedShotIds.size === 0}
+                className={`sc-btn sc-btn--sm${
+                  batchSentType === 'shot_continuity_audit' ? ' sc-btn--feedback-ok' : ''
+                }`}
                 onClick={() => void handleBatchEnqueue('shot_continuity_audit')}
               >
-                <ShieldCheck size={13} />
-                <span>{m2t('btnBatchAudit')}</span>
+                {batchSentType === 'shot_continuity_audit' ? (
+                  <Check size={13} />
+                ) : (
+                  <ShieldCheck size={13} />
+                )}
+                <span>
+                  {batchSentType === 'shot_continuity_audit'
+                    ? m2t('batchFeedbackSent')
+                    : m2t('btnBatchAudit')}
+                </span>
+              </button>
+
+              <span className="sc-sb-floating-batch__sep" />
+
+              <button
+                type="button"
+                className="sc-btn sc-btn--ghost sc-btn--sm"
+                onClick={handleClearSelection}
+              >
+                <X size={13} />
+                <span>{m2t('btnClearSelection')}</span>
               </button>
             </div>
           </div>
-        </div>
+        ) : null}
 
         {/* Scene Sections & Shot Kanban Grids */}
         {scenesToRender.map((scene) => {
@@ -919,7 +1122,9 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
               <div className="sc-scene-block__header">
                 <div className="sc-scene-block__title-wrap">
                   <h3 className="sc-scene-block__title">
-                    S{String(scene.index).padStart(2, '0')} · {scene.title}
+                    {lang === 'zh'
+                      ? `第 ${scene.index} 场 · ${scene.title}`
+                      : `S${String(scene.index).padStart(2, '0')} · ${scene.title}`}
                   </h3>
                   <span className="sc-badge">{scene.timeOfDay}</span>
                   {loc ? (
@@ -936,20 +1141,22 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                       {m2t('sceneUnboundLocation')}
                     </span>
                   )}
-                  <span className="sc-badge">
+                  <span className="sc-badge sc-tabular-nums">
                     {sceneShotsAll.length} {m2t('shotsUnit')} · {sceneDur.toFixed(1)}s
                   </span>
                 </div>
 
                 <div className="sc-sb-toolbar__group">
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    onClick={() => handleSelectSceneShots(scene.id)}
-                  >
-                    <CheckSquare size={13} />
-                    <span>{m2t('btnSelectSceneShots')}</span>
-                  </button>
+                  {sceneShotsAll.length > 0 ? (
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => handleSelectSceneShots(scene.id)}
+                    >
+                      <CheckSquare size={13} />
+                      <span>{m2t('btnSelectSceneShots')}</span>
+                    </button>
+                  ) : null}
 
                   {onOpenStage3D ? (
                     <button
@@ -964,7 +1171,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
 
                   <button
                     type="button"
-                    className="sc-btn sc-btn--primary sc-btn--sm"
+                    className="sc-btn sc-btn--sm"
                     onClick={() => void handleAddShotToScene(scene)}
                   >
                     <Plus size={13} />
@@ -1014,7 +1221,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                         canMoveDown={globalPos >= 0 && globalPos < orderedShots.length - 1}
                         onToggleSelect={handleToggleSelect}
                         onClickCard={handleSelectShotUnified}
-                        onOpenCabin={(sh) => handleOpenCabinUnified(sh, 'params')}
+                        onOpenCabin={(sh) => handleOpenCabinUnified(sh, defaultCabinTab)}
                         onShootInFlow={handleShootInFlow}
                         onDropMediaFile={handleDropMediaOnCard}
                         onInlineUpdateShot={handleUpdateSingleShot}
@@ -1043,7 +1250,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
         bible={bible}
         shot={activeCabinShot}
         stageLayout={stageLayout}
-        initialTab={cabinState?.initialTab ?? 'params'}
+        initialTab={cabinState?.initialTab ?? defaultCabinTab}
         onClose={() => setCabinState(null)}
         onUpdateShot={handleUpdateSingleShot}
         onSaveStageLayout={onSaveStageLayout}
@@ -1104,11 +1311,19 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
                     })
                   }
                 >
-                  {bible.locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name} ({loc.roomPreset})
-                    </option>
-                  ))}
+                  {bible.locations.map((loc) => {
+                    const presetSpec = ROOM_PRESETS[loc.roomPreset];
+                    const presetTitle = presetSpec
+                      ? lang === 'zh'
+                        ? presetSpec.nameZh
+                        : presetSpec.nameEn
+                      : loc.roomPreset;
+                    return (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name} · {presetTitle}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
 

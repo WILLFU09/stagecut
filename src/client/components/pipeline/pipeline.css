@@ -1,11 +1,12 @@
 /* ============================================================================
-   M4 Pipeline Styles: AgentQueueView & SettingsModal
+   M4 Pipeline Styles: AgentQueueView & SettingsModal (Dark & Light Ready)
    ============================================================================ */
 
 .sc-pipeline-wrap {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+  min-width: 0;
 }
 
 .sc-pipeline-hero {
@@ -16,13 +17,8 @@
   gap: 14px;
   padding: 18px 20px;
   border-radius: var(--radius-lg);
-  background: linear-gradient(
-    135deg,
-    rgba(56, 189, 248, 0.1),
-    rgba(244, 114, 182, 0.06) 55%,
-    var(--bg-surface)
-  );
-  border: 1px solid var(--border-strong);
+  background: linear-gradient(135deg, var(--accent-soft), var(--bg-surface) 62%);
+  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
 }
 
@@ -36,8 +32,8 @@
 .sc-pipeline-hero__title {
   margin: 0;
   font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -65,13 +61,13 @@
 
 .sc-ingest-grid {
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 16px;
 }
 
 @media (max-width: 960px) {
   .sc-ingest-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -83,15 +79,14 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-base) var(--ease-apple-out);
 }
 
 .sc-focus-banner--armed {
-  border-color: rgba(52, 211, 153, 0.55);
-  background: linear-gradient(
-    135deg,
-    rgba(16, 185, 129, 0.1),
-    var(--bg-surface) 65%
-  );
+  border-color: var(--success-border);
+  background: linear-gradient(135deg, var(--success-soft), var(--bg-surface) 65%);
 }
 
 .sc-focus-banner__top {
@@ -108,7 +103,7 @@
   height: 8px;
   border-radius: 50%;
   background: var(--success);
-  box-shadow: 0 0 8px var(--success);
+  box-shadow: 0 0 8px var(--success-border);
 }
 
 .sc-focus-controls {
@@ -116,12 +111,14 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .sc-focus-controls .sc-select {
   width: auto;
-  min-width: 210px;
-  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 180px;
 }
 
 .sc-dropzone {
@@ -136,16 +133,23 @@
   text-align: center;
   gap: 8px;
   cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
   min-height: 146px;
+  min-width: 0;
+  box-shadow: var(--shadow-card);
+  transition:
+    background-color var(--dur-fast) var(--ease-apple-out),
+    border-color var(--dur-fast) var(--ease-apple-out),
+    transform var(--dur-fast) var(--ease-apple-press);
 }
 
 .sc-dropzone:hover,
 .sc-dropzone--dragover {
   background: var(--accent-soft);
   border-color: var(--accent);
+}
+
+.sc-dropzone:active {
+  transform: scale(0.99);
 }
 
 .sc-dropzone__title {
@@ -170,6 +174,7 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-filter-pills {
@@ -183,23 +188,29 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
+    background-color var(--dur-fast) var(--ease-apple-out),
+    color var(--dur-fast) var(--ease-apple-out),
+    border-color var(--dur-fast) var(--ease-apple-out),
+    transform var(--dur-fast) var(--ease-apple-press);
 }
 
 .sc-pill-btn:hover {
   color: var(--text-primary);
   border-color: var(--border-strong);
+}
+
+.sc-pill-btn:active {
+  transform: scale(0.97);
 }
 
 .sc-pill-btn--active {
@@ -222,15 +233,17 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
   box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-fast) var(--ease-apple-out);
 }
 
 .sc-task-card--completed {
-  border-color: rgba(52, 211, 153, 0.28);
+  border-color: var(--success-border);
 }
 
 .sc-task-card--failed {
-  border-color: rgba(248, 113, 113, 0.36);
+  border-color: var(--danger-border);
 }
 
 .sc-task-card__header {
@@ -267,20 +280,20 @@
 
 .sc-badge--failed {
   color: var(--danger);
-  border-color: rgba(248, 113, 113, 0.4);
-  background: rgba(248, 113, 113, 0.12);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .sc-badge--processing {
   color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.4);
-  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
 }
 
 .sc-badge--blackwell {
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.5);
-  background: rgba(16, 185, 129, 0.16);
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 
 /* ============================================================================
@@ -316,7 +329,7 @@
 
 .sc-hw-specs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -333,19 +346,19 @@
 .sc-hw-metric__label {
   font-size: 11px;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-weight: 600;
 }
 
 .sc-hw-metric__val {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .sc-compute-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -357,6 +370,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition: border-color var(--dur-fast) var(--ease-apple-out);
 }
 
 .sc-compute-card--enabled {
@@ -390,13 +404,13 @@
 }
 
 .sc-ping-result--ok {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.38);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
   color: var(--success);
 }
 
 .sc-ping-result--err {
-  background: rgba(248, 113, 113, 0.12);
-  border: 1px solid rgba(248, 113, 113, 0.38);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
   color: var(--danger);
 }

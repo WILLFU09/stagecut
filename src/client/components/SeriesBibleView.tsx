@@ -1,12 +1,12 @@
 import {
+  Check,
   Edit3,
   Image as ImageIcon,
   Layers,
   MapPin,
   Package,
   Plus,
-  Send,
-  Trash2,
+  Sparkles,
   Upload,
   User,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ import type {
 } from '../../shared/types';
 import { toMediaUrl, uploadAssetApi, type EnqueueTaskDraft } from '../api';
 import { useI18n } from '../i18n';
+import { ConfirmDangerButton } from './ConfirmDangerButton';
 import { ModalDialog } from './ModalDialog';
 
 export interface SeriesBibleViewProps {
@@ -57,7 +58,17 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
   onNotify,
 }) => {
   const { lang, t } = useI18n();
+  const isZh = lang === 'zh';
   const [filter, setFilter] = useState<BibleFilter>('all');
+
+  // Inline feedback flash state for queued / uploaded buttons (UX Rule 5)
+  const [flashKey, setFlashKey] = useState<string>('');
+  const triggerFlash = (key: string): void => {
+    setFlashKey(key);
+    window.setTimeout(() => {
+      setFlashKey((prev) => (prev === key ? '' : prev));
+    }, 2000);
+  };
 
   // Preview lightbox state
   const [previewImg, setPreviewImg] = useState<{ title: string; url: string } | null>(null);
@@ -104,7 +115,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       role: '',
       boneStructurePrompt:
         'distinctive East Asian facial bone structure, defined jawline, expressive eyes, realistic skin texture',
-      mannequinColor: '#38bdf8',
+      mannequinColor: '#0a84ff',
       heightCm: 176,
       defaultVoice: 'zh-CN-YunxiNeural',
       voiceCloneRefAudio: '',
@@ -112,7 +123,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       variants: [
         {
           id: `${charId}_default`,
-          name: lang === 'zh' ? '日常主造型' : 'Signature Everyday Look',
+          name: isZh ? '日常主造型' : 'Everyday Signature Outfit',
           wardrobePrompt: 'tailored dark urban jacket, clean layered silhouette',
           status: 'draft',
         },
@@ -151,6 +162,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       c.id === char.id ? { ...c, masterImage: uploaded.relativePath } : c,
     );
     await onSaveBible({ ...bible, characters: nextChars });
+    triggerFlash(`up_master_${char.id}`);
     onNotify(t('toastUploaded'));
   };
 
@@ -160,11 +172,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       type: 'bible_character_master',
       targetAssetId: char.id,
       aspectRatio,
-      title: `${char.name} · 角色骨相主参考图`,
+      title: `${char.name} · 角色正脸主参考图`,
       prompt: `Character master portrait, neutral studio lighting, head-and-shoulders front view. ${char.boneStructurePrompt}. ${stylePrompt}`,
       referenceImages: [],
       outputRelativePath: outPath,
     });
+    triggerFlash(`q_master_${char.id}`);
     onNotify(t('toastQueued'));
   };
 
@@ -216,6 +229,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       };
     });
     await onSaveBible({ ...bible, characters: nextChars });
+    triggerFlash(`up_var_${varId}`);
     onNotify(t('toastUploaded'));
   };
 
@@ -229,7 +243,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       targetAssetId: char.id,
       variantId: variant.id,
       aspectRatio: '16:9',
-      title: `${char.name} (${variant.name}) · 2×2 四宫格设定图`,
+      title: `${char.name} (${variant.name}) · 四视图造型卡`,
       prompt: `2x2 character turnaround reference sheet (quadrant 1: full-body front ortho, quadrant 2: 3/4 medium view, quadrant 3: side profile, quadrant 4: full-body back view), consistent height ${char.heightCm}cm. Bone structure: ${char.boneStructurePrompt}. Wardrobe: ${variant.wardrobePrompt}. Clean neutral dark studio backdrop.`,
       referenceImages: char.masterImage ? [char.masterImage] : [],
       outputRelativePath: outPath,
@@ -247,6 +261,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       };
     });
     await onSaveBible({ ...bible, characters: nextChars });
+    triggerFlash(`q_var_${variant.id}`);
     onNotify(t('toastQueued'));
   };
 
@@ -261,9 +276,8 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       id: makeId('loc'),
       name: '',
       roomPreset: 'interrogation_room',
-      compassNotes: lang === 'zh' ? defaultPreset.compassSummaryZh : defaultPreset.compassSummaryEn,
-      lightingMood:
-        lang === 'zh' ? defaultPreset.lightingDefaultZh : defaultPreset.lightingDefaultEn,
+      compassNotes: isZh ? defaultPreset.compassSummaryZh : defaultPreset.compassSummaryEn,
+      lightingMood: isZh ? defaultPreset.lightingDefaultZh : defaultPreset.lightingDefaultEn,
       environmentPrompt: '',
       status: 'draft',
     });
@@ -275,8 +289,8 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
     setEditingLoc({
       ...editingLoc,
       roomPreset: presetId,
-      compassNotes: lang === 'zh' ? spec.compassSummaryZh : spec.compassSummaryEn,
-      lightingMood: lang === 'zh' ? spec.lightingDefaultZh : spec.lightingDefaultEn,
+      compassNotes: isZh ? spec.compassSummaryZh : spec.compassSummaryEn,
+      lightingMood: isZh ? spec.lightingDefaultZh : spec.lightingDefaultEn,
     });
   };
 
@@ -312,6 +326,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         : l,
     );
     await onSaveBible({ ...bible, locations: nextLocs });
+    triggerFlash(`up_loc_${loc.id}`);
     onNotify(t('toastUploaded'));
   };
 
@@ -321,7 +336,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       type: 'bible_location_concept',
       targetAssetId: loc.id,
       aspectRatio,
-      title: `${loc.name} · 场景概念设定图`,
+      title: `${loc.name} · 拍摄场地概念图`,
       prompt: `Empty architectural film set concept art, no people. ${loc.name}. Compass layout: ${loc.compassNotes}. Lighting: ${loc.lightingMood}. ${loc.environmentPrompt ?? ''} ${stylePrompt}`,
       referenceImages: [],
       outputRelativePath: outPath,
@@ -330,6 +345,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       l.id === loc.id && l.status !== 'ready' ? { ...l, status: 'queued' as const } : l,
     );
     await onSaveBible({ ...bible, locations: nextLocs });
+    triggerFlash(`q_loc_${loc.id}`);
     onNotify(t('toastQueued'));
   };
 
@@ -380,6 +396,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         : p,
     );
     await onSaveBible({ ...bible, props: nextProps });
+    triggerFlash(`up_prop_${prop.id}`);
     onNotify(t('toastUploaded'));
   };
 
@@ -389,7 +406,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       type: 'bible_prop_ref',
       targetAssetId: prop.id,
       aspectRatio: '16:9',
-      title: `${prop.name} · 关键道具设定图`,
+      title: `${prop.name} · 关键道具参考图`,
       prompt: `Hero cinema prop product study sheet, clean dark studio surface, macro detail: ${prop.name}, ${prop.anchorPrompt}. ${stylePrompt}`,
       referenceImages: [],
       outputRelativePath: outPath,
@@ -398,6 +415,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       p.id === prop.id && p.status !== 'ready' ? { ...p, status: 'queued' as const } : p,
     );
     await onSaveBible({ ...bible, props: nextProps });
+    triggerFlash(`q_prop_${prop.id}`);
     onNotify(t('toastQueued'));
   };
 
@@ -405,21 +423,26 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
   const showLocations = filter === 'all' || filter === 'locations';
   const showProps = filter === 'all' || filter === 'props';
 
+  const confirmDelLabel = isZh ? '确认删除?' : 'Confirm?';
+  const cancelDelLabel = isZh ? '取消' : 'Cancel';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Top Bible Control Bar */}
       <section className="sc-section-bar">
         <div>
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>{t('bibleTitle')}</h1>
+          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, letterSpacing: '-0.015em' }}>
+            {t('bibleTitle')}
+          </h1>
           <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
             {t('bibleSubtitle')}
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="sc-segmented" style={{ flexWrap: 'wrap' }}>
           <button
             type="button"
-            className={`sc-tab${filter === 'all' ? ' sc-tab--active' : ''}`}
+            className={`sc-segmented__btn${filter === 'all' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('all')}
           >
             <Layers size={14} />
@@ -427,7 +450,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
           </button>
           <button
             type="button"
-            className={`sc-tab${filter === 'characters' ? ' sc-tab--active' : ''}`}
+            className={`sc-segmented__btn${filter === 'characters' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('characters')}
           >
             <User size={14} />
@@ -437,7 +460,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
           </button>
           <button
             type="button"
-            className={`sc-tab${filter === 'locations' ? ' sc-tab--active' : ''}`}
+            className={`sc-segmented__btn${filter === 'locations' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('locations')}
           >
             <MapPin size={14} />
@@ -447,7 +470,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
           </button>
           <button
             type="button"
-            className={`sc-tab${filter === 'props' ? ' sc-tab--active' : ''}`}
+            className={`sc-segmented__btn${filter === 'props' ? ' sc-segmented__btn--active' : ''}`}
             onClick={() => setFilter('props')}
           >
             <Package size={14} />
@@ -458,16 +481,16 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         </div>
       </section>
 
-      {/* 1. Characters (Bone-Structure Master + Multi-Wardrobe 2x2 Variants) */}
+      {/* 1. Cast / Characters */}
       {showCharacters ? (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }} className="sc-tabular">
               {t('sectionCharacters')} · {bible.characters.length}
             </h2>
             <button
               type="button"
-              className="sc-btn sc-btn--primary sc-btn--sm"
+              className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateCharacter}
             >
               <Plus size={14} />
@@ -479,14 +502,17 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             {bible.characters.map((char) => {
               const masterUrl = toMediaUrl(projectId, char.masterImage);
               const voiceOption = EDGE_TTS_VOICE_OPTIONS.find((v) => v.id === char.defaultVoice);
+              const isMasterQueuedFlash = flashKey === `q_master_${char.id}`;
+              const isMasterUpFlash = flashKey === `up_master_${char.id}`;
+
               return (
                 <article key={char.id} className="sc-card">
                   <div className="sc-card__header">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <span
                         style={{
-                          width: 14,
-                          height: 14,
+                          width: 12,
+                          height: 12,
                           borderRadius: '50%',
                           backgroundColor: char.mannequinColor,
                           boxShadow: `0 0 8px ${char.mannequinColor}`,
@@ -498,14 +524,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       <span className="sc-badge">{char.heightCm} cm</span>
                       <span className="sc-badge">
                         {voiceOption
-                          ? lang === 'zh'
+                          ? isZh
                             ? voiceOption.labelZh
                             : voiceOption.labelEn
                           : char.defaultVoice}
                       </span>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="sc-btn sc-btn--sm"
@@ -538,14 +564,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         <span>{t('btnEdit')}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        className="sc-btn sc-btn--danger sc-btn--sm"
-                        onClick={() => void handleDeleteCharacter(char.id)}
-                        title={t('btnDelete')}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <ConfirmDangerButton
+                        title={isZh ? '删除该角色' : 'Delete character'}
+                        confirmLabel={confirmDelLabel}
+                        cancelLabel={cancelDelLabel}
+                        onConfirm={() => handleDeleteCharacter(char.id)}
+                      />
                     </div>
                   </div>
 
@@ -557,7 +581,10 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           style={{ cursor: masterUrl ? 'zoom-in' : 'default' }}
                           onClick={() =>
                             masterUrl &&
-                            setPreviewImg({ title: `${char.name} · Master`, url: masterUrl })
+                            setPreviewImg({
+                              title: `${char.name} · ${t('labelMasterPortrait')}`,
+                              url: masterUrl,
+                            })
                           }
                         >
                           {masterUrl ? (
@@ -570,9 +597,18 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>
-                          <label className="sc-btn sc-btn--sm" style={{ flex: 1 }}>
-                            <Upload size={12} />
-                            <span>{t('btnUploadImg')}</span>
+                          <label
+                            className={`sc-btn sc-btn--sm${isMasterUpFlash ? ' sc-btn--success' : ''}`}
+                            style={{ flex: 1 }}
+                          >
+                            {isMasterUpFlash ? <Check size={12} /> : <Upload size={12} />}
+                            <span>
+                              {isMasterUpFlash
+                                ? isZh
+                                  ? '已上传'
+                                  : 'Uploaded'
+                                : t('btnUploadImg')}
+                            </span>
                             <input
                               type="file"
                               accept="image/*"
@@ -586,12 +622,18 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           </label>
                           <button
                             type="button"
-                            className="sc-btn sc-btn--sm"
+                            className={`sc-btn sc-btn--sm${isMasterQueuedFlash ? ' sc-btn--success' : ''}`}
                             style={{ flex: 1 }}
                             onClick={() => void handleQueueCharMaster(char)}
                           >
-                            <Send size={12} />
-                            <span>{t('btnQueueGen')}</span>
+                            {isMasterQueuedFlash ? <Check size={12} /> : <Sparkles size={12} />}
+                            <span>
+                              {isMasterQueuedFlash
+                                ? isZh
+                                  ? '已入任务箱'
+                                  : 'Queued'
+                                : t('btnQueueGen')}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -611,6 +653,9 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           <div className="sc-variants-grid">
                             {char.variants.map((variant) => {
                               const gridUrl = toMediaUrl(projectId, variant.gridImage2x2);
+                              const isVarQueuedFlash = flashKey === `q_var_${variant.id}`;
+                              const isVarUpFlash = flashKey === `up_var_${variant.id}`;
+
                               return (
                                 <div key={variant.id} className="sc-variant-card">
                                   <div
@@ -631,7 +676,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                     onClick={() =>
                                       gridUrl &&
                                       setPreviewImg({
-                                        title: `${char.name} · ${variant.name} (2×2)`,
+                                        title: `${char.name} · ${variant.name}`,
                                         url: gridUrl,
                                       })
                                     }
@@ -646,14 +691,24 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                     )}
                                   </div>
 
-                                  <div className="sc-prompt-box" style={{ fontSize: 11 }}>
+                                  <div className="sc-prompt-box" style={{ fontSize: 11.5 }}>
                                     {variant.wardrobePrompt}
                                   </div>
 
-                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    <label className="sc-btn sc-btn--sm">
-                                      <Upload size={12} />
-                                      <span>{t('btnUploadImg')}</span>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <label
+                                      className={`sc-btn sc-btn--sm${isVarUpFlash ? ' sc-btn--success' : ''}`}
+                                    >
+                                      {isVarUpFlash ? <Check size={12} /> : <Upload size={12} />}
+                                      <span>
+                                        {isVarUpFlash
+                                          ? isZh
+                                            ? '已上传'
+                                            : 'Uploaded'
+                                          : isZh
+                                            ? '上传'
+                                            : 'Upload'}
+                                      </span>
                                       <input
                                         type="file"
                                         accept="image/*"
@@ -669,15 +724,23 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                     </label>
                                     <button
                                       type="button"
-                                      className="sc-btn sc-btn--sm"
+                                      className={`sc-btn sc-btn--sm${isVarQueuedFlash ? ' sc-btn--success' : ''}`}
                                       onClick={() => void handleQueueVariantGrid(char, variant)}
                                     >
-                                      <Send size={12} />
-                                      <span>{t('btnQueueGen')}</span>
+                                      {isVarQueuedFlash ? <Check size={12} /> : <Sparkles size={12} />}
+                                      <span>
+                                        {isVarQueuedFlash
+                                          ? isZh
+                                            ? '已入任务箱'
+                                            : 'Queued'
+                                          : t('btnQueueGen')}
+                                      </span>
                                     </button>
                                     <button
                                       type="button"
                                       className="sc-btn sc-btn--sm"
+                                      title={t('btnEdit')}
+                                      aria-label={t('btnEdit')}
                                       onClick={() =>
                                         setVariantModal({
                                           characterId: char.id,
@@ -689,15 +752,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                       <Edit3 size={12} />
                                     </button>
                                     {char.variants.length > 1 ? (
-                                      <button
-                                        type="button"
-                                        className="sc-btn sc-btn--danger sc-btn--sm"
-                                        onClick={() =>
-                                          void handleDeleteVariant(char.id, variant.id)
-                                        }
-                                      >
-                                        <Trash2 size={12} />
-                                      </button>
+                                      <ConfirmDangerButton
+                                        title={isZh ? '删除该造型' : 'Delete outfit look'}
+                                        confirmLabel={confirmDelLabel}
+                                        cancelLabel={cancelDelLabel}
+                                        onConfirm={() => handleDeleteVariant(char.id, variant.id)}
+                                      />
                                     ) : null}
                                   </div>
                                 </div>
@@ -715,16 +775,16 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         </section>
       ) : null}
 
-      {/* 2. Locations (Bound to Compass-Locked 3D Room Presets) */}
+      {/* 2. Sets / Locations */}
       {showLocations ? (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }} className="sc-tabular">
               {t('sectionLocations')} · {bible.locations.length}
             </h2>
             <button
               type="button"
-              className="sc-btn sc-btn--primary sc-btn--sm"
+              className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateLocation}
             >
               <Plus size={14} />
@@ -736,6 +796,9 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             {bible.locations.map((loc) => {
               const conceptUrl = toMediaUrl(projectId, loc.conceptImage);
               const presetSpec = ROOM_PRESETS[loc.roomPreset];
+              const isLocQueuedFlash = flashKey === `q_loc_${loc.id}`;
+              const isLocUpFlash = flashKey === `up_loc_${loc.id}`;
+
               return (
                 <article key={loc.id} className="sc-card">
                   <div className="sc-card__header">
@@ -743,10 +806,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       <strong>{loc.name}</strong>
                       {renderStatusBadge(loc.status)}
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <button
                         type="button"
                         className="sc-btn sc-btn--sm"
+                        title={t('btnEdit')}
+                        aria-label={t('btnEdit')}
                         onClick={() => {
                           setIsNewLoc(false);
                           setEditingLoc(loc);
@@ -754,13 +819,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       >
                         <Edit3 size={13} />
                       </button>
-                      <button
-                        type="button"
-                        className="sc-btn sc-btn--danger sc-btn--sm"
-                        onClick={() => void handleDeleteLocation(loc.id)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <ConfirmDangerButton
+                        title={isZh ? '删除该拍摄场地' : 'Delete set'}
+                        confirmLabel={confirmDelLabel}
+                        cancelLabel={cancelDelLabel}
+                        onConfirm={() => handleDeleteLocation(loc.id)}
+                      />
                     </div>
                   </div>
 
@@ -784,7 +848,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span className="sc-badge sc-badge--tier1">
-                        3D: {lang === 'zh' ? presetSpec.nameZh : presetSpec.nameEn}
+                        3D: {isZh ? presetSpec.nameZh : presetSpec.nameEn}
                       </span>
                       <span className="sc-badge">
                         {presetSpec.dimensions[0]}m × {presetSpec.dimensions[2]}m
@@ -806,9 +870,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                     </div>
 
                     <div style={{ display: 'flex', gap: 8 }}>
-                      <label className="sc-btn sc-btn--sm" style={{ flex: 1 }}>
-                        <Upload size={13} />
-                        <span>{t('btnUploadImg')}</span>
+                      <label
+                        className={`sc-btn sc-btn--sm${isLocUpFlash ? ' sc-btn--success' : ''}`}
+                        style={{ flex: 1 }}
+                      >
+                        {isLocUpFlash ? <Check size={13} /> : <Upload size={13} />}
+                        <span>
+                          {isLocUpFlash ? (isZh ? '已上传' : 'Uploaded') : t('btnUploadImg')}
+                        </span>
                         <input
                           type="file"
                           accept="image/*"
@@ -822,12 +891,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       </label>
                       <button
                         type="button"
-                        className="sc-btn sc-btn--sm"
+                        className={`sc-btn sc-btn--sm${isLocQueuedFlash ? ' sc-btn--success' : ''}`}
                         style={{ flex: 1 }}
                         onClick={() => void handleQueueLocationConcept(loc)}
                       >
-                        <Send size={13} />
-                        <span>{t('btnQueueGen')}</span>
+                        {isLocQueuedFlash ? <Check size={13} /> : <Sparkles size={13} />}
+                        <span>
+                          {isLocQueuedFlash ? (isZh ? '已入任务箱' : 'Queued') : t('btnQueueGen')}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -842,12 +913,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
       {showProps ? (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }} className="sc-tabular">
               {t('sectionProps')} · {bible.props.length}
             </h2>
             <button
               type="button"
-              className="sc-btn sc-btn--primary sc-btn--sm"
+              className="sc-btn sc-btn--primary sc-btn--sm sc-btn--pill"
               onClick={openCreateProp}
             >
               <Plus size={14} />
@@ -865,6 +936,9 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 const refUrl = toMediaUrl(projectId, prop.referenceImage);
                 const catSpec = PROP_CATEGORY_OPTIONS.find((c) => c.id === prop.category);
                 const owner = bible.characters.find((c) => c.id === prop.ownerCharacterId);
+                const isPropQueuedFlash = flashKey === `q_prop_${prop.id}`;
+                const isPropUpFlash = flashKey === `up_prop_${prop.id}`;
+
                 return (
                   <article key={prop.id} className="sc-card">
                     <div className="sc-card__header">
@@ -872,10 +946,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         <strong>{prop.name}</strong>
                         {renderStatusBadge(prop.status)}
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                         <button
                           type="button"
                           className="sc-btn sc-btn--sm"
+                          title={t('btnEdit')}
+                          aria-label={t('btnEdit')}
                           onClick={() => {
                             setIsNewProp(false);
                             setEditingProp(prop);
@@ -883,13 +959,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         >
                           <Edit3 size={13} />
                         </button>
-                        <button
-                          type="button"
-                          className="sc-btn sc-btn--danger sc-btn--sm"
-                          onClick={() => void handleDeleteProp(prop.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        <ConfirmDangerButton
+                          title={isZh ? '删除该关键道具' : 'Delete prop'}
+                          confirmLabel={confirmDelLabel}
+                          cancelLabel={cancelDelLabel}
+                          onConfirm={() => handleDeleteProp(prop.id)}
+                        />
                       </div>
                     </div>
 
@@ -912,7 +987,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <span className="sc-badge">
                           {catSpec
-                            ? lang === 'zh'
+                            ? isZh
                               ? catSpec.labelZh
                               : catSpec.labelEn
                             : prop.category}
@@ -930,9 +1005,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       </div>
 
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <label className="sc-btn sc-btn--sm" style={{ flex: 1 }}>
-                          <Upload size={13} />
-                          <span>{t('btnUploadImg')}</span>
+                        <label
+                          className={`sc-btn sc-btn--sm${isPropUpFlash ? ' sc-btn--success' : ''}`}
+                          style={{ flex: 1 }}
+                        >
+                          {isPropUpFlash ? <Check size={13} /> : <Upload size={13} />}
+                          <span>
+                            {isPropUpFlash ? (isZh ? '已上传' : 'Uploaded') : t('btnUploadImg')}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
@@ -946,12 +1026,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                         </label>
                         <button
                           type="button"
-                          className="sc-btn sc-btn--sm"
+                          className={`sc-btn sc-btn--sm${isPropQueuedFlash ? ' sc-btn--success' : ''}`}
                           style={{ flex: 1 }}
                           onClick={() => void handleQueuePropImage(prop)}
                         >
-                          <Send size={13} />
-                          <span>{t('btnQueueGen')}</span>
+                          {isPropQueuedFlash ? <Check size={13} /> : <Sparkles size={13} />}
+                          <span>
+                            {isPropQueuedFlash ? (isZh ? '已入任务箱' : 'Queued') : t('btnQueueGen')}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -977,6 +1059,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             <button
               type="button"
               className="sc-btn sc-btn--primary"
+              disabled={!editingChar?.name.trim()}
               onClick={() => void handleSaveCharacter()}
             >
               {t('btnSave')}
@@ -988,12 +1071,13 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
           <>
             <div className="sc-grid-2">
               <label className="sc-field">
-                <span className="sc-field__label">Name *</span>
+                <span className="sc-field__label">{isZh ? '角色姓名 *' : 'Actor Name *'}</span>
                 <input
                   className="sc-input"
+                  autoFocus
                   value={editingChar.name}
                   onChange={(e) => setEditingChar({ ...editingChar, name: e.target.value })}
-                  placeholder="如：林默 (Lin Mo)"
+                  placeholder={isZh ? '例如：林默' : 'e.g., Lin Mo'}
                 />
               </label>
               <label className="sc-field">
@@ -1002,7 +1086,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   className="sc-input"
                   value={editingChar.role ?? ''}
                   onChange={(e) => setEditingChar({ ...editingChar, role: e.target.value })}
-                  placeholder="如：重案组审讯官"
+                  placeholder={isZh ? '例如：重案组审讯官' : 'e.g., Lead Detective'}
                 />
               </label>
             </div>
@@ -1014,7 +1098,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                   type="number"
                   min={120}
                   max={230}
-                  className="sc-input"
+                  className="sc-input sc-tabular"
                   value={editingChar.heightCm}
                   onChange={(e) =>
                     setEditingChar({
@@ -1047,7 +1131,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               >
                 {EDGE_TTS_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {lang === 'zh' ? v.labelZh : v.labelEn}
+                    {isZh ? v.labelZh : v.labelEn}
                   </option>
                 ))}
               </select>
@@ -1061,32 +1145,47 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 onChange={(e) =>
                   setEditingChar({ ...editingChar, boneStructurePrompt: e.target.value })
                 }
+                placeholder={
+                  isZh
+                    ? '描述脸型轮廓、五官神态、年龄感与发型，确保跨镜头长相一致……'
+                    : 'Describe facial contours, eyes, age, and hairstyle for consistent identity...'
+                }
               />
             </label>
 
-            <div className="sc-grid-2">
-              <label className="sc-field">
-                <span className="sc-field__label">{t('labelVoiceCloneRef')}</span>
-                <input
-                  className="sc-input"
-                  value={editingChar.voiceCloneRefAudio ?? ''}
-                  onChange={(e) =>
-                    setEditingChar({ ...editingChar, voiceCloneRefAudio: e.target.value })
-                  }
-                  placeholder="bible/audio/char_voice_ref.wav"
-                />
-              </label>
-              <label className="sc-field">
-                <span className="sc-field__label">{t('labelVoiceCloneText')}</span>
-                <input
-                  className="sc-input"
-                  value={editingChar.voiceClonePromptText ?? ''}
-                  onChange={(e) =>
-                    setEditingChar({ ...editingChar, voiceClonePromptText: e.target.value })
-                  }
-                />
-              </label>
-            </div>
+            <details
+              className="sc-disclosure"
+              open={Boolean(editingChar.voiceCloneRefAudio || editingChar.voiceClonePromptText)}
+            >
+              <summary>
+                {isZh
+                  ? '高级：本地声音克隆干声样本（选填，不填自动使用上方配音音色）'
+                  : 'Advanced: Local Voice Clone Sample (Optional)'}
+              </summary>
+              <div className="sc-grid-2" style={{ marginTop: 10 }}>
+                <label className="sc-field">
+                  <span className="sc-field__label">{t('labelVoiceCloneRef')}</span>
+                  <input
+                    className="sc-input"
+                    value={editingChar.voiceCloneRefAudio ?? ''}
+                    onChange={(e) =>
+                      setEditingChar({ ...editingChar, voiceCloneRefAudio: e.target.value })
+                    }
+                    placeholder="bible/audio/char_voice_ref.wav"
+                  />
+                </label>
+                <label className="sc-field">
+                  <span className="sc-field__label">{t('labelVoiceCloneText')}</span>
+                  <input
+                    className="sc-input"
+                    value={editingChar.voiceClonePromptText ?? ''}
+                    onChange={(e) =>
+                      setEditingChar({ ...editingChar, voiceClonePromptText: e.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </details>
           </>
         ) : null}
       </ModalDialog>
@@ -1105,6 +1204,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             <button
               type="button"
               className="sc-btn sc-btn--primary"
+              disabled={!variantModal?.variant.name.trim()}
               onClick={() => void handleSaveVariant()}
             >
               {t('btnSave')}
@@ -1115,9 +1215,10 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         {variantModal ? (
           <>
             <label className="sc-field">
-              <span className="sc-field__label">Variant Name *</span>
+              <span className="sc-field__label">{isZh ? '服装造型名称 *' : 'Outfit Name *'}</span>
               <input
                 className="sc-input"
+                autoFocus
                 value={variantModal.variant.name}
                 onChange={(e) =>
                   setVariantModal({
@@ -1125,7 +1226,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                     variant: { ...variantModal.variant, name: e.target.value },
                   })
                 }
-                placeholder="如：雨夜战损染血风衣"
+                placeholder={isZh ? '例如：雨夜战损风衣' : 'e.g., Rain-Soaked Trench Coat'}
               />
             </label>
             <label className="sc-field">
@@ -1139,7 +1240,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                     variant: { ...variantModal.variant, wardrobePrompt: e.target.value },
                   })
                 }
-                placeholder="Detailed outfit, fabric, accessories, battle-damage state..."
+                placeholder={
+                  isZh
+                    ? '描述服装颜色、材质、配饰及战损状态……'
+                    : 'Describe outfit colors, fabric, accessories, and wear state...'
+                }
               />
             </label>
           </>
@@ -1160,6 +1265,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             <button
               type="button"
               className="sc-btn sc-btn--primary"
+              disabled={!editingLoc?.name.trim()}
               onClick={() => void handleSaveLocation()}
             >
               {t('btnSave')}
@@ -1171,12 +1277,13 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
           <>
             <div className="sc-grid-2">
               <label className="sc-field">
-                <span className="sc-field__label">Location Name *</span>
+                <span className="sc-field__label">{isZh ? '场地名称 *' : 'Set Name *'}</span>
                 <input
                   className="sc-input"
+                  autoFocus
                   value={editingLoc.name}
                   onChange={(e) => setEditingLoc({ ...editingLoc, name: e.target.value })}
-                  placeholder="如：第零号地下审讯室"
+                  placeholder={isZh ? '例如：第零号地下审讯室' : 'e.g., Basement Interrogation Room'}
                 />
               </label>
 
@@ -1189,7 +1296,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 >
                   {Object.values(ROOM_PRESETS).map((preset) => (
                     <option key={preset.id} value={preset.id}>
-                      {lang === 'zh' ? preset.nameZh : preset.nameEn}
+                      {isZh ? preset.nameZh : preset.nameEn}
                     </option>
                   ))}
                 </select>
@@ -1222,6 +1329,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 onChange={(e) =>
                   setEditingLoc({ ...editingLoc, environmentPrompt: e.target.value })
                 }
+                placeholder={
+                  isZh
+                    ? '补充陈设细节、时代质感或天气氛围……'
+                    : 'Additional architectural details, props, or weather atmosphere...'
+                }
               />
             </label>
           </>
@@ -1242,6 +1354,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             <button
               type="button"
               className="sc-btn sc-btn--primary"
+              disabled={!editingProp?.name.trim()}
               onClick={() => void handleSaveProp()}
             >
               {t('btnSave')}
@@ -1252,12 +1365,13 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
         {editingProp ? (
           <>
             <label className="sc-field">
-              <span className="sc-field__label">Prop Name *</span>
+              <span className="sc-field__label">{isZh ? '道具名称 *' : 'Prop Name *'}</span>
               <input
                 className="sc-input"
+                autoFocus
                 value={editingProp.name}
                 onChange={(e) => setEditingProp({ ...editingProp, name: e.target.value })}
-                placeholder="如：“零号记忆”棱镜存储芯"
+                placeholder={isZh ? '例如：“零号记忆”棱镜存储芯' : 'e.g., Prism Memory Core #0'}
               />
             </label>
 
@@ -1273,7 +1387,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 >
                   {PROP_CATEGORY_OPTIONS.map((cat) => (
                     <option key={cat.id} value={cat.id}>
-                      {lang === 'zh' ? cat.labelZh : cat.labelEn}
+                      {isZh ? cat.labelZh : cat.labelEn}
                     </option>
                   ))}
                 </select>
@@ -1306,6 +1420,11 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 onChange={(e) =>
                   setEditingProp({ ...editingProp, anchorPrompt: e.target.value })
                 }
+                placeholder={
+                  isZh
+                    ? '描述道具材质、尺寸、花纹与发光特征，防止不同镜头道具变样……'
+                    : 'Describe material, size, markings, and lighting cues...'
+                }
               />
             </label>
           </>
@@ -1325,7 +1444,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             <img
               src={previewImg.url}
               alt={previewImg.title}
-              style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 10 }}
+              style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 12 }}
             />
           </div>
         ) : null}
