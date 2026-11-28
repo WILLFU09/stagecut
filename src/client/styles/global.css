@@ -209,7 +209,7 @@ dialog::backdrop {
 .sc-header {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -458,7 +458,7 @@ dialog::backdrop {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  z-index: 50;
+  z-index: 70;
   padding: 10px 16px;
   border-radius: var(--radius-md);
   background: var(--bg-elevated);

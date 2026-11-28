@@ -239,6 +239,7 @@ const FixtureGeometry: React.FC<{
         <Html
           position={[0, sy * 0.5 + 0.14, 0]}
           center
+          zIndexRange={[10, 0]}
           style={{ pointerEvents: 'none', userSelect: 'none' }}
         >
           <span className="sc-stage3d-fixture-tag">
@@ -374,28 +375,48 @@ export const RoomWhitebox: React.FC<RoomWhiteboxProps> = ({
               <coneGeometry args={[0.16, 0.36, 3]} />
               <meshBasicMaterial color="#38bdf8" />
             </mesh>
-            <Html position={[0, 0.22, 0]} center style={{ pointerEvents: 'none' }}>
+            <Html
+              position={[0, 0.22, 0]}
+              center
+              zIndexRange={[10, 0]}
+              style={{ pointerEvents: 'none' }}
+            >
               <span className="sc-stage3d-compass sc-stage3d-compass--n">{txt.compassN}</span>
             </Html>
           </group>
 
           {/* South (+Z) Marker */}
           <group position={[0, 0.03, halfD + 0.42]}>
-            <Html position={[0, 0.18, 0]} center style={{ pointerEvents: 'none' }}>
+            <Html
+              position={[0, 0.18, 0]}
+              center
+              zIndexRange={[10, 0]}
+              style={{ pointerEvents: 'none' }}
+            >
               <span className="sc-stage3d-compass sc-stage3d-compass--s">{txt.compassS}</span>
             </Html>
           </group>
 
           {/* East (+X) Marker */}
           <group position={[halfW + 0.42, 0.03, 0]}>
-            <Html position={[0, 0.18, 0]} center style={{ pointerEvents: 'none' }}>
+            <Html
+              position={[0, 0.18, 0]}
+              center
+              zIndexRange={[10, 0]}
+              style={{ pointerEvents: 'none' }}
+            >
               <span className="sc-stage3d-compass">{txt.compassE}</span>
             </Html>
           </group>
 
           {/* West (-X) Marker */}
           <group position={[-halfW - 0.42, 0.03, 0]}>
-            <Html position={[0, 0.18, 0]} center style={{ pointerEvents: 'none' }}>
+            <Html
+              position={[0, 0.18, 0]}
+              center
+              zIndexRange={[10, 0]}
+              style={{ pointerEvents: 'none' }}
+            >
               <span className="sc-stage3d-compass">{txt.compassW}</span>
             </Html>
           </group>

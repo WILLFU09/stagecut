@@ -3,12 +3,15 @@
    ============================================================================ */
 
 .sc-tl-dock {
+  position: sticky;
+  bottom: 8px;
+  z-index: 25;
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 -8px 28px rgba(2, 6, 23, 0.68), var(--shadow-card);
   overflow: hidden;
 }
 
@@ -46,8 +49,8 @@
 
 .sc-tl-body {
   display: grid;
-  grid-template-columns: 330px minmax(0, 1fr);
-  min-height: 256px;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 184px;
 }
 
 @media (max-width: 980px) {
@@ -62,8 +65,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 12px;
+  gap: 6px;
+  padding: 8px 10px;
   background: #060911;
   border-right: 1px solid var(--border-subtle);
 }
@@ -71,7 +74,7 @@
 .sc-tl-monitor__screen {
   position: relative;
   width: 100%;
-  max-height: 220px;
+  max-height: 156px;
   margin: 0 auto;
   background: #03050a;
   border: 1px solid var(--border-subtle);
@@ -83,8 +86,8 @@
 }
 
 .sc-tl-monitor__screen--vertical {
-  max-width: 132px;
-  max-height: 234px;
+  max-width: 96px;
+  max-height: 164px;
 }
 
 .sc-tl-monitor__screen video,
@@ -141,7 +144,7 @@
 }
 
 .sc-tl-track-label {
-  height: 50px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -189,16 +192,16 @@
 
 .sc-tl-lane {
   position: relative;
-  height: 50px;
+  height: 36px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .sc-tl-clip {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
+  top: 3px;
+  bottom: 3px;
   border-radius: 5px;
-  padding: 4px 8px;
+  padding: 2px 8px;
   overflow: hidden;
   display: flex;
   align-items: center;

@@ -307,6 +307,7 @@ export const ArticulatedMannequin: React.FC<ArticulatedMannequinProps> = ({
         <Html
           position={[0, badgeHeightY, 0]}
           center
+          zIndexRange={[10, 0]}
           style={{ pointerEvents: 'none', userSelect: 'none' }}
         >
           <div

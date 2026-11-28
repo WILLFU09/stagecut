@@ -94,8 +94,11 @@
 
 .sc-stage3d-sandbox-wrap {
   position: relative;
+  isolation: isolate;
+  z-index: 1;
+  contain: paint;
   width: 100%;
-  height: 430px;
+  height: 340px;
   background: #070b13;
   overflow: hidden;
 }
@@ -114,8 +117,11 @@
 /* Right Director's Monitor Letterbox Well */
 .sc-stage3d-monitor-well {
   position: relative;
+  isolation: isolate;
+  z-index: 1;
+  contain: paint;
   width: 100%;
-  height: 430px;
+  height: 340px;
   padding: 12px;
   background: #04070d;
   display: flex;

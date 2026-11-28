@@ -140,7 +140,12 @@ const SingleFrustumWireframe: React.FC<SingleFrustumProps> = ({
           opacity={opacity}
         />
 
-        <Html position={[0, 0.22, 0]} center style={{ pointerEvents: 'none', userSelect: 'none' }}>
+        <Html
+          position={[0, 0.22, 0]}
+          center
+          zIndexRange={[10, 0]}
+          style={{ pointerEvents: 'none', userSelect: 'none' }}
+        >
           <span
             className={`sc-stage3d-cam-tag${active ? ' sc-stage3d-cam-tag--active' : ''}${
               crossedAxis ? ' sc-stage3d-cam-tag--danger' : ''
@@ -256,6 +261,7 @@ export const CameraFrustumGizmo: React.FC<CameraFrustumGizmoProps> = ({
               axisGeometry.midpoint[2] + axisGeometry.safeNormal[2] * 1.55,
             ]}
             center
+            zIndexRange={[10, 0]}
             style={{ pointerEvents: 'none', userSelect: 'none' }}
           >
             <span className="sc-stage3d-safe-pill">{txt.axisSafeZone}</span>
