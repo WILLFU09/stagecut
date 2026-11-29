@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import React, { useEffect, useRef } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 
 // Scoped type augmentation for modern HTML <dialog closedby> attribute
 declare module 'react' {
@@ -53,59 +53,76 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pointerDownOutsideRef = useRef<boolean>(false);
+  const [present, setPresent] = useState(open);
+  const titleId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (open) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
+      setPresent(true);
+      if (!dialog.open) dialog.showModal();
+      return;
     }
+    if (!dialog.open) {
+      setPresent(false);
+      return;
+    }
+    // Keep the native top layer and focus trap until the exit transition ends.
+    // Reopening during the transition cancels this close.
+    let cancelled = false;
+    const transitions = dialog.getAnimations().map((animation) => animation.finished);
+    void Promise.allSettled(transitions).then(() => {
+      if (cancelled) return;
+      dialog.close();
+      setPresent(false);
+    });
+    return () => { cancelled = true; };
   }, [open]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDialogElement>): void => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
     pointerDownOutsideRef.current = isPointerOutsideDialog(event, dialog);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDialogElement>): void => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
     const endedOutside = isPointerOutsideDialog(event, dialog);
     if (pointerDownOutsideRef.current && endedOutside && dialog.open) {
-      dialog.close();
+      onClose();
     }
     pointerDownOutsideRef.current = false;
   };
 
   const handleNativeClose = (): void => {
     pointerDownOutsideRef.current = false;
-    onClose();
+    if (open && !dialogRef.current?.open) onClose();
   };
 
   return (
     <dialog
       ref={dialogRef}
       closedby="any"
+      aria-labelledby={titleId}
+      data-closing={!open && present ? '' : undefined}
       className={`sc-dialog${wide ? ' sc-dialog--wide' : ''}`}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClose={handleNativeClose}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
     >
-      {open ? (
+      {open || present ? (
         <>
           <div className="sc-dialog__header">
-            <h2 className="sc-dialog__title">{title}</h2>
+            <h2 id={titleId} className="sc-dialog__title">{title}</h2>
             <button
               type="button"
-              className="sc-btn sc-btn--ghost sc-btn--sm"
+              className="sc-btn sc-btn--ghost sc-btn--sm sc-dialog__close"
               aria-label={closeLabel}
-              onClick={() => dialogRef.current?.close()}
+              onClick={onClose}
             >
               <X size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>

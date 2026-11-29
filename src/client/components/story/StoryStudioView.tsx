@@ -13,6 +13,7 @@ import {
   FileText,
   Film,
   Flame,
+  FolderOpen,
   Globe,
   KeyRound,
   Layers,
@@ -20,44 +21,51 @@ import {
   MapPin,
   Mic,
   PenLine,
+  Plug,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Users,
   Volume2,
   Zap,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ASPECT_SPECS,
   EDGE_TTS_VOICE_OPTIONS,
   FOCAL_LENGTH_OPTIONS,
   PROP_CATEGORY_OPTIONS,
   ROOM_PRESETS,
+  STUDIO_DIRS,
 } from '../../../shared/presets';
-import type {
-  AgentQueueFile,
-  AspectRatio,
-  CameraPresetType,
-  FocalLengthMm,
-  InterpolationMode,
-  MasterSopStep,
-  ProjectMeta,
-  PropCategory,
-  RoomPresetId,
-  SeriesBible,
-  ShotItem,
-  ShotSize,
-  StageLayout,
-  StoryBeatItem,
-  StoryBeatKind,
-  StoryBlueprint,
-  Storyboard,
-  StoryCastDraft,
-  StoryLocationDraft,
-  StoryPhaseId,
-  StoryPhaseStatus,
-  StoryPropDraft,
+import {
+  SCHEMA_VERSION,
+  type AgentQueueFile,
+  type AspectRatio,
+  type CameraPresetType,
+  type FocalLengthMm,
+  type GeminiBridgeStatus,
+  type GeminiCoachSession,
+  type GoogleDriveSyncStatus,
+  type InterpolationMode,
+  type MasterSopStep,
+  type ProjectMeta,
+  type PropCategory,
+  type RoomPresetId,
+  type SeriesBible,
+  type ShotItem,
+  type ShotSize,
+  type StageLayout,
+  type StoryBeatItem,
+  type StoryBeatKind,
+  type StoryBlueprint,
+  type Storyboard,
+  type StoryCastDraft,
+  type StoryLocationDraft,
+  type StoryPhaseId,
+  type StoryPhaseStatus,
+  type StoryPropDraft,
 } from '../../../shared/types';
 import { enqueueTasksApi, toMediaUrl, type EnqueueTaskDraft } from '../../api';
 import { useI18n } from '../../i18n';
@@ -72,18 +80,18 @@ import {
 import type { CabinTab } from '../storyboard/ShotRefinementCabin';
 import {
   advanceStoryPhaseApi,
-  fetchOllamaStatusApi,
   generateStoryBlueprintApi,
   importGeminiBlueprintApi,
+  initCoachSessionApi,
   saveStoryBlueprintApi,
   syncStoryBeatApi,
-  type OllamaStatusResponse,
 } from './storyApi';
+import { GeminiCoachDesk } from './GeminiCoachDesk';
+import { LaunchpadViewfinder } from './LaunchpadViewfinder';
 import {
   buildAntigravityCoDirectorPrompt,
   buildGeminiWebMasterPrompt,
   extractTitleHintFromGeminiPaste,
-  FILM_STOCK_PRESETS,
   formatBeatKindBadge,
   formatPlainCameraPreset,
   formatPlainLensBadge,
@@ -92,10 +100,8 @@ import {
   getEffectiveSopSteps,
   getPhaseMeta,
   inferProjectTitleFromPremise,
-  LAUNCHPAD_ASPECT_OPTIONS,
+  isDefaultFilmStockFallback,
   ROOM_SHORT_LABELS,
-  STORY_GENRE_OPTIONS,
-  STORY_INSPIRATIONS,
   STORY_PACE_OPTIONS,
   type BeatKindIconName,
 } from './storyHelpers';
@@ -114,6 +120,20 @@ export interface StoryStudioViewProps {
   stageLayout: StageLayout | null;
   queue: AgentQueueFile | null;
   focusedShotId: string | null;
+  bridgeStatus?: GeminiBridgeStatus | null;
+  coachSession?: GeminiCoachSession | null;
+  streamingCoach?: { stepNumber: number; markdown: string; conversationUrl?: string } | null;
+  driveSyncStatus?: GoogleDriveSyncStatus | null;
+  driveSyncBusy?: boolean;
+  driveSyncedFlash?: boolean;
+  onSyncToGoogleDrive?: () => Promise<void> | void;
+  onOpenGoogleDriveFolder?: () => Promise<void> | void;
+  onCoachSessionChange?: (next: GeminiCoachSession | null) => void;
+  onOpenBridgeModal?: () => void;
+  onOpenGeminiTab?: (conversationUrl?: string) => Promise<void> | void;
+  onLaunchpadCoachStarted?: (project: ProjectMeta, stepNumber: number) => void;
+  onLaunchpadCoachReady?: (project: ProjectMeta, session: GeminiCoachSession) => Promise<void>;
+  onStudioModeChange?: (mode: 'coach' | 'classic') => void;
   onCreateProjectFromLaunchpad?: (params: {
     title: string;
     synopsis: string;
@@ -212,52 +232,6 @@ const BeatKindIcon: React.FC<{ icon: BeatKindIconName }> = ({ icon }) => {
   }
 };
 
-const FilmGateMarkSvg: React.FC = () => (
-  <svg
-    className="sc-cinema-slate-bar__svg"
-    width="20"
-    height="14"
-    viewBox="0 0 20 14"
-    fill="none"
-    aria-hidden="true"
-  >
-    <rect x="0.75" y="0.75" width="18.5" height="12.5" rx="2" stroke="currentColor" strokeWidth="1.25" />
-    <path
-      d="M4.5 3.25H2.75V5M15.5 3.25H17.25V5M4.5 10.75H2.75V9M15.5 10.75H17.25V9"
-      stroke="var(--accent)"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <circle cx="10" cy="7" r="1.4" fill="var(--accent)" />
-  </svg>
-);
-
-const FilmLutSwatch: React.FC<{ primary: string; secondary: string }> = ({
-  primary,
-  secondary,
-}) => (
-  <svg
-    className="sc-film-swatch"
-    width="12"
-    height="12"
-    viewBox="0 0 12 12"
-    aria-hidden="true"
-  >
-    <path d="M 2.46 9.54 A 5 5 0 0 1 9.54 2.46 Z" fill={primary} />
-    <path d="M 9.54 2.46 A 5 5 0 0 1 2.46 9.54 Z" fill={secondary} />
-    <circle
-      cx="6"
-      cy="6"
-      r="5"
-      fill="none"
-      stroke="currentColor"
-      strokeOpacity="0.28"
-      strokeWidth="1"
-    />
-  </svg>
-);
-
 export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   isLaunchpad = false,
   projectId,
@@ -270,6 +244,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   storyboard,
   queue,
   focusedShotId,
+  bridgeStatus = null,
+  coachSession = null,
+  streamingCoach = null,
+  driveSyncStatus = null,
+  driveSyncBusy = false,
+  driveSyncedFlash = false,
+  onSyncToGoogleDrive,
+  onOpenGoogleDriveFolder,
+  onCoachSessionChange,
+  onOpenBridgeModal,
+  onOpenGeminiTab,
+  onLaunchpadCoachStarted,
+  onLaunchpadCoachReady,
+  onStudioModeChange,
   onCreateProjectFromLaunchpad,
   onLaunchpadReady,
   onBlueprintChange,
@@ -288,19 +276,21 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   const isZh = lang === 'zh';
 
   // Composer & Zero-Project Launchpad state
+  const formUid = useId();
+  const premiseTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [launchpadTitle, setLaunchpadTitle] = useState<string>('');
   const [launchpadAspect, setLaunchpadAspect] = useState<AspectRatio>(aspectRatio || '9:16');
   const [premiseInput, setPremiseInput] = useState<string>('');
-  const [selectedGenre, setSelectedGenre] = useState<string>(STORY_GENRE_OPTIONS[0].id);
+  const [selectedGenre, setSelectedGenre] = useState<string>('');
   const [selectedShotCount, setSelectedShotCount] = useState<number>(6);
-  const [selectedFilmStock, setSelectedFilmStock] = useState<string>(
-    FILM_STOCK_PRESETS[0].prompt,
-  );
+  const [selectedFilmStock, setSelectedFilmStock] = useState<string>('');
   const [composerExpanded, setComposerExpanded] = useState<boolean>(true);
   const [generating, setGenerating] = useState<boolean>(false);
+  const [coachBooting, setCoachBooting] = useState<boolean>(false);
+  const [studioMode, setStudioMode] = useState<'coach' | 'classic'>('coach');
+  const [restartCoachOpen, setRestartCoachOpen] = useState<boolean>(false);
   const [advancing, setAdvancing] = useState<boolean>(false);
   const [savingDraft, setSavingDraft] = useState<boolean>(false);
-  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatusResponse | null>(null);
 
   const effectiveAspect: AspectRatio = isLaunchpad ? launchpadAspect : aspectRatio;
 
@@ -348,19 +338,6 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     };
   }, []);
 
-  // Probe optional local Ollama once on mount
-  useEffect(() => {
-    let cancelled = false;
-    void fetchOllamaStatusApi()
-      .then((res) => {
-        if (!cancelled) setOllamaStatus(res);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // Sync incoming blueprint from server / WebSocket
   const lastBpSyncSignature = useRef<string>('');
   useEffect(() => {
@@ -379,8 +356,10 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setViewingPhase(blueprint.currentPhase);
       setSopCollapsed(blueprint.currentPhase === 'shoot_deliver');
 
-      if (blueprint.filmStockPrompt?.trim()) {
-        setSelectedFilmStock(blueprint.filmStockPrompt);
+      if (isDefaultFilmStockFallback(blueprint.filmStockPrompt)) {
+        setSelectedFilmStock('');
+      } else {
+        setSelectedFilmStock(blueprint.filmStockPrompt!.trim());
       }
       if (blueprint.genre?.trim()) {
         setSelectedGenre(blueprint.genre);
@@ -401,8 +380,26 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setComposerExpanded(true);
       setViewingPhase('outline');
       setLaunchpadTitle('');
+      setSelectedGenre('');
+      setSelectedFilmStock('');
+      setStudioMode('coach');
+      setRestartCoachOpen(false);
+      setCoachBooting(false);
     }
   }, [isLaunchpad]);
+
+  const prevProjIdRef = useRef<string>(projectId);
+  useEffect(() => {
+    if (projectId && projectId !== prevProjIdRef.current) {
+      prevProjIdRef.current = projectId;
+      setStudioMode('coach');
+      setRestartCoachOpen(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    onStudioModeChange?.(studioMode);
+  }, [studioMode, onStudioModeChange]);
 
   // Notify App.tsx when viewingPhase changes (controls docked TimelineDock visibility)
   useEffect(() => {
@@ -420,8 +417,6 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
   const activePace =
     STORY_PACE_OPTIONS.find((p) => p.shotCount === selectedShotCount) ?? STORY_PACE_OPTIONS[1];
-  const activeGenreSpec =
-    STORY_GENRE_OPTIONS.find((g) => g.id === selectedGenre) ?? STORY_GENRE_OPTIONS[0];
 
   const updateDraft = (updater: (prev: StoryBlueprint) => StoryBlueprint): void => {
     setDraftBp((prev) => {
@@ -435,14 +430,98 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   // Section A Actions: Generate, Co-Create & Gemini Web Import
   // ==========================================================================
 
+  const handleStartCoachSession = async (
+    preferGeminiWeb: boolean,
+    allowLegacyFallback = false,
+  ): Promise<void> => {
+    const cleanPremise =
+      premiseInput.trim() ||
+      draftBp?.rawPremise.trim() ||
+      (allowLegacyFallback ? draftBp?.logline.trim() || stylePrompt.trim() : '');
+    if (!cleanPremise) {
+      premiseTextareaRef.current?.focus();
+      onNotify(isZh ? '请先输入你想拍的故事内容' : 'Please enter your story idea first');
+      return;
+    }
+
+    setCoachBooting(true);
+    try {
+      let targetProjectId = projectId;
+      let targetEpisodeId = episodeId;
+      let newlyCreatedProject: ProjectMeta | null = null;
+
+      if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
+        const inferredTitle =
+          launchpadTitle.trim() ||
+          inferProjectTitleFromPremise(cleanPremise, selectedGenre, isZh);
+        newlyCreatedProject = await onCreateProjectFromLaunchpad({
+          title: inferredTitle,
+          synopsis: cleanPremise.slice(0, 140),
+          aspectRatio: launchpadAspect,
+          stylePrompt: selectedFilmStock.trim(),
+        });
+        targetProjectId = newlyCreatedProject.id;
+        targetEpisodeId = newlyCreatedProject.defaultEpisodeId;
+
+        if (preferGeminiWeb && onLaunchpadCoachStarted) {
+          onLaunchpadCoachStarted(newlyCreatedProject, 1);
+        }
+      }
+
+      const createdSession = await initCoachSessionApi(targetProjectId, {
+        episodeId: targetEpisodeId,
+        rawPremise: cleanPremise,
+        genre: selectedGenre.trim() || undefined,
+        filmStockPrompt: selectedFilmStock.trim() || undefined,
+        shotCount: activePace.shotCount,
+        preferGeminiWeb,
+      });
+
+      setRestartCoachOpen(false);
+      setComposerExpanded(false);
+      setStudioMode('coach');
+
+      if (newlyCreatedProject && onLaunchpadCoachReady) {
+        setLaunchpadTitle('');
+        await onLaunchpadCoachReady(newlyCreatedProject, createdSession);
+        onNotify(
+          preferGeminiWeb
+            ? isZh
+              ? `已连线网页 Gemini 创建《${newlyCreatedProject.title}》并开启 Step 1`
+              : `Created "${newlyCreatedProject.title}" live with Gemini Web`
+            : isZh
+              ? `已创建《${newlyCreatedProject.title}》并开启逐步导演讲义台`
+              : `Created "${newlyCreatedProject.title}" and opened Step-by-Step Coach`,
+        );
+      } else {
+        onCoachSessionChange?.(createdSession);
+        onNotify(
+          preferGeminiWeb
+            ? isZh
+              ? '网页 Gemini 已为您定制好专属逐步导演方案，正在讲授 Step 1'
+              : 'Gemini Web customized your step-by-step director plan'
+            : isZh
+              ? '已为您生成全套逐步导演讲义与动作卡'
+              : 'Step-by-step director coach desk is ready',
+        );
+      }
+    } catch (err) {
+      onCoachSessionChange?.(null);
+      onNotify(
+        isZh
+          ? `启动逐步导学失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to start coach desk: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setCoachBooting(false);
+    }
+  };
+
   const handleGenerateBlueprint = async (): Promise<void> => {
     const cleanPremise = premiseInput.trim() || draftBp?.rawPremise.trim() || '';
     if (!cleanPremise) {
-      onNotify(
-        isZh
-          ? '请先输入一句话故事灵感，或点击下方灵感胶囊一键试玩'
-          : 'Please enter a story idea or click an inspiration chip first',
-      );
+      premiseTextareaRef.current?.focus();
+      onNotify(isZh ? '请先输入你想拍的故事内容' : 'Please enter your story idea first');
       return;
     }
 
@@ -469,9 +548,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       const created = await generateStoryBlueprintApi(targetProjectId, {
         episodeId: targetEpisodeId,
         rawPremise: cleanPremise,
-        genre: selectedGenre,
-        tone: isZh ? activeGenreSpec.toneZh : activeGenreSpec.toneEn,
-        filmStockPrompt: selectedFilmStock.trim(),
+        genre: selectedGenre.trim() || undefined,
+        filmStockPrompt: selectedFilmStock.trim() || undefined,
         targetDurationSec: activePace.targetDurationSec,
         shotCount: activePace.shotCount,
         preferOllama: true,
@@ -596,6 +674,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setComposerExpanded(false);
       setGeminiModalOpen(false);
       setGeminiPasteText('');
+      setRestartCoachOpen(false);
+      setStudioMode('classic');
       if (newlyCreatedProject && onLaunchpadReady) {
         setLaunchpadTitle('');
         await onLaunchpadReady(newlyCreatedProject, imported);
@@ -743,7 +823,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         `Aesthetic & Film Stock: ${effectiveStylePrompt}`,
       ].join('. '),
       referenceImages: refImgs,
-      outputRelativePath: `bible/characters/${cast.id}_${firstVar.id}_2x2.png`,
+      outputRelativePath: `${STUDIO_DIRS.mastersCharacters}/${cast.id}_${firstVar.id}_2x2.png`,
     };
     const updatedQueue = await enqueueTasksApi(projectId, [draft]);
     onQueueUpdated(updatedQueue);
@@ -766,7 +846,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         `Film Stock & Look: ${effectiveStylePrompt}`,
       ].join('. '),
       referenceImages: [],
-      outputRelativePath: `bible/locations/${loc.id}_concept.png`,
+      outputRelativePath: `${STUDIO_DIRS.mastersLocations}/${loc.id}_concept.png`,
     };
     const updatedQueue = await enqueueTasksApi(projectId, [draft]);
     onQueueUpdated(updatedQueue);
@@ -928,11 +1008,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
   const phaseMeta = getPhaseMeta(viewingPhase, isZh);
   const aspectSpec = ASPECT_SPECS[aspectRatio];
-  const launchpadAspectSpec = ASPECT_SPECS[launchpadAspect];
   const activeFilmLabel = getDisplayFilmStockLabel(
     draftBp?.filmStockPrompt ?? selectedFilmStock,
     isZh,
   );
+
+  const handleComposerFormSubmit = (e: React.FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    if (coachBooting || generating) return;
+    if (isLaunchpad || restartCoachOpen) {
+      void handleStartCoachSession(geminiConnected);
+    } else {
+      void handleGenerateBlueprint();
+    }
+  };
 
   const resolveLinkedShot = (beat: StoryBeatItem, idx: number): ShotItem | null => {
     if (!storyboard) return null;
@@ -971,49 +1060,223 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     };
   }, [draftBp?.beats, storyboard]);
 
+  const optimisticStreamingSession: GeminiCoachSession | null = useMemo(() => {
+    if (coachSession || (!coachBooting && !streamingCoach) || !projectId) {
+      return null;
+    }
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      projectId,
+      episodeId,
+      conversationUrl: streamingCoach?.conversationUrl,
+      sourceMode: 'gemini_web',
+      aspectRatio,
+      fps,
+      filmStockPrompt: selectedFilmStock || stylePrompt,
+      rawPremise: premiseInput || draftBp?.rawPremise || '',
+      genre: selectedGenre,
+      overviewMarkdown: '',
+      directorySpec: [],
+      activeStepNumber: streamingCoach?.stepNumber ?? 1,
+      steps: [
+        {
+          stepNumber: 1,
+          title: isZh
+            ? '正在与网页 Gemini 实时规划全片导演方案…'
+            : 'Co-Directing Live Plan with Gemini Web…',
+          summary: premiseInput || draftBp?.rawPremise || '',
+          status: 'active',
+          stageGroup: isZh ? '一、筹备与规格锁死' : 'Phase 1 · Setup & Spec Lock',
+          lessonMarkdown: streamingCoach?.markdown ?? '',
+          acceptanceCriteria: [],
+          actions: [],
+          turns: [],
+        },
+      ],
+      streamingStepNumber: streamingCoach?.stepNumber ?? 1,
+      streamingMarkdown: streamingCoach?.markdown ?? '',
+      updatedAt: new Date().toISOString(),
+    };
+  }, [
+    aspectRatio,
+    coachBooting,
+    coachSession,
+    draftBp?.rawPremise,
+    episodeId,
+    fps,
+    isZh,
+    premiseInput,
+    projectId,
+    selectedFilmStock,
+    selectedGenre,
+    streamingCoach,
+    stylePrompt,
+  ]);
+
+  const activeCoachSession = coachSession ?? optimisticStreamingSession;
+  const geminiConnected = Boolean(bridgeStatus?.connected);
+  const startLabel = !isLaunchpad
+    ? (isZh ? '重新制定拍摄计划' : 'Rebuild shooting plan')
+    : geminiConnected
+      ? (isZh ? '用 Gemini 开始制作' : 'Start with Gemini')
+      : (isZh ? '开始制作' : 'Start project');
+  const showCoachDeskMode = !isLaunchpad && studioMode === 'coach' && !restartCoachOpen;
+  const showComposerSection = isLaunchpad || studioMode === 'classic' || restartCoachOpen;
+
   // ==========================================================================
   // Render
   // ==========================================================================
 
   return (
     <div className={`sc-story-wrap${isLaunchpad ? ' sc-story-wrap--launchpad' : ''}`}>
+      {/* Classic 4-Stage Quiet Mode Switch Strip */}
+      {!isLaunchpad && studioMode === 'classic' ? (
+        <div className="sc-coach-mode-bar">
+          <span className="sc-coach-mode-bar__label">
+            <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {isZh
+                ? '当前为经典四阶表单模式（适合直接批量精修蓝图与逐拍微调）'
+                : 'Classic 4-Stage Form Mode'}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="sc-btn sc-btn--sm sc-btn--pill"
+            onClick={() => setStudioMode('coach')}
+          >
+            <BookOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '返回 Gemini 导师讲义台' : 'Return to Coach Desk'}</span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Default In-Project Immersive Coach Desk OR Legacy Onboarding */}
+      {showCoachDeskMode ? (
+        activeCoachSession ? (
+          <GeminiCoachDesk
+            projectId={projectId}
+            episodeId={episodeId}
+            aspectRatio={aspectRatio}
+            fps={fps}
+            session={activeCoachSession}
+            streaming={streamingCoach}
+            bridgeStatus={bridgeStatus}
+            bible={bible}
+            storyboard={storyboard}
+            driveSyncStatus={driveSyncStatus}
+            driveSyncBusy={driveSyncBusy}
+            driveSyncedFlash={driveSyncedFlash}
+            onSyncToGoogleDrive={onSyncToGoogleDrive}
+            onOpenGoogleDriveFolder={onOpenGoogleDriveFolder}
+            onSessionChange={(next) => onCoachSessionChange?.(next)}
+            onFocusShotChange={onFocusShotChange}
+            onOpenBridgeModal={() => onOpenBridgeModal?.()}
+            onOpenGeminiTab={(url) => onOpenGeminiTab?.(url) ?? Promise.resolve()}
+            onOpenComposer={() => {
+              if (!premiseInput.trim() && activeCoachSession.rawPremise) {
+                setPremiseInput(activeCoachSession.rawPremise);
+              }
+              setRestartCoachOpen(true);
+            }}
+            onSwitchToClassic={() => setStudioMode('classic')}
+            onJumpToTab={onJumpToTab}
+            onOpenExportModal={onOpenExportModal}
+            onNotify={onNotify}
+          />
+        ) : (
+          <section
+            className="sc-coach-onboarding"
+            aria-label={isZh ? '开启逐步导演讲义台' : 'Activate Step-by-Step Coach Desk'}
+          >
+            <div className="sc-coach-onboarding__head">
+              <div>
+                <h2 className="sc-coach-onboarding__title">
+                  {isZh ? '为这部剧制定拍摄计划' : 'Plan your shoot'}
+                </h2>
+                <p className="sc-coach-onboarding__desc">
+                  {draftBp?.rawPremise || draftBp?.logline
+                    ? draftBp.rawPremise || draftBp.logline
+                    : isZh
+                      ? '从故事大纲开始，逐步确定角色、场景和分镜。'
+                      : 'Start with an outline, then work through the cast, locations and shots.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="sc-coach-onboarding__actions">
+              <button
+                type="button"
+                className="sc-btn sc-btn--primary sc-story-generate-btn"
+                disabled={coachBooting}
+                onClick={() =>
+                  void handleStartCoachSession(geminiConnected, true)
+                }
+              >
+                {coachBooting ? (
+                  <RefreshCw
+                    size={14}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="sc-icon-spin"
+                  />
+                ) : (
+                  <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>
+                  {coachBooting
+                    ? isZh
+                      ? '正在开启导师讲义台…'
+                      : 'Opening Coach Desk…'
+                    : geminiConnected
+                      ? isZh
+                        ? '用 Gemini 制定计划'
+                        : 'Plan with Gemini'
+                      : isZh
+                        ? '制定拍摄计划'
+                        : 'Create shooting plan'}
+                </span>
+              </button>
+
+              {!geminiConnected && onOpenBridgeModal ? (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--pill"
+                  onClick={onOpenBridgeModal}
+                >
+                  <Plug size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {isZh ? '连接 Gemini' : 'Connect Gemini'}
+                  </span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className="sc-btn sc-btn--ghost"
+                onClick={() => setStudioMode('classic')}
+              >
+                <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '切换至经典四阶表单' : 'Use Classic 4-Stage Form'}</span>
+              </button>
+            </div>
+          </section>
+        )
+      ) : null}
+
       {/* ====================================================================
-          Section A · Cinema Slate Story Launchpad / Story Input Composer
+          Section A · Minimalist Story Launchpad / Story Input Composer
           ==================================================================== */}
+      {showComposerSection ? (
       <section
         className={`sc-story-composer-shell${
           isLaunchpad ? ' sc-story-composer-shell--launchpad' : ''
         }`}
-        aria-label={
-          isLaunchpad
-            ? isZh
-              ? 'StageCut 剧情启动台'
-              : 'StageCut Story Launchpad'
-            : isZh
-              ? '剧情灵感与制片规格输入舱'
-              : 'Story Input Composer'
-        }
+        aria-labelledby={`${formUid}-heading`}
       >
         {isLaunchpad ? (
-          <div className="sc-cinema-slate-bar">
-            <div className="sc-cinema-slate-bar__gate">
-              <FilmGateMarkSvg />
-              <span>
-                GATE {launchpadAspect} · {launchpadAspectSpec.width}×{launchpadAspectSpec.height}
-              </span>
-            </div>
-
-            <div className="sc-cinema-slate-bar__telemetry">
-              <span className="sc-cinema-slate-pill sc-cinema-slate-pill--optical">
-                <span className="sc-cinema-slate-pill__dot" aria-hidden="true" />
-                <span>24 FPS</span>
-              </span>
-              <span className="sc-cinema-slate-pill">180° AXIS LOCK</span>
-              <span className="sc-cinema-slate-pill">ZERO API KEY</span>
-            </div>
-          </div>
+          <LaunchpadViewfinder ratio={launchpadAspect} onChange={setLaunchpadAspect} headingId={`${formUid}-heading`} />
         ) : null}
-
         {!isLaunchpad && !composerExpanded && draftBp ? (
           <div className="sc-story-pill-summary">
             <div className="sc-story-pill-summary__left">
@@ -1026,7 +1289,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               <span className="sc-story-pill-summary__premise" title={draftBp.rawPremise}>
                 {draftBp.rawPremise || draftBp.logline}
               </span>
-              <span className="sc-badge">{activeFilmLabel}</span>
+              {!isDefaultFilmStockFallback(draftBp.filmStockPrompt) ? (
+                <span className="sc-badge">{activeFilmLabel}</span>
+              ) : null}
             </div>
 
             <div className="sc-story-pill-summary__actions">
@@ -1037,7 +1302,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               >
                 <Globe size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>
-                  {isZh ? '借助 Gemini 网页版深度定制并导入' : 'Customize via Gemini Web'}
+                  {isZh ? '粘贴已有 Gemini 方案' : 'Import Gemini Reply'}
                 </span>
               </button>
               <button
@@ -1051,7 +1316,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 }}
               >
                 <PenLine size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>{isZh ? '换个新故事 / 修改质感' : 'Edit Story / New Idea'}</span>
+                <span>{isZh ? '修改故事内容' : 'Edit Story'}</span>
                 <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
@@ -1064,323 +1329,278 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
           }`}
         >
           <div className="sc-story-collapse__inner">
-            <div className={`sc-story-composer${isLaunchpad ? ' sc-story-composer--launchpad' : ''}`}>
+            <form
+              className={`sc-story-composer${isLaunchpad ? ' sc-story-composer--launchpad' : ''}`}
+              aria-labelledby={`${formUid}-heading`}
+              noValidate
+              onSubmit={handleComposerFormSubmit}
+            >
+              {isLaunchpad ? (
+                <div className="sc-draft-heading">
+                  <label htmlFor={`${formUid}-premise`}>{isZh ? '故事构想' : 'Story idea'}</label>
+                  <button type="button" className="sc-btn sc-btn--ghost sc-btn--sm" onClick={() => setGeminiModalOpen(true)}>
+                    <FileText size={15} aria-hidden="true" />
+                    {isZh ? '导入已有方案' : 'Import a plan'}
+                  </button>
+                </div>
+              ) : (
               <div className="sc-story-composer__top">
-                <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+                <div style={{ flex: '1 1 380px', minWidth: 0 }}>
                   <h1
-                    className={`sc-story-composer__headline${
-                      isLaunchpad ? ' sc-story-composer__headline--launchpad' : ''
-                    }`}
+                    id={`${formUid}-heading`}
+                    className="sc-story-composer__headline"
                   >
-                    {isLaunchpad
-                      ? isZh
-                        ? '今天想拍一段什么故事？'
-                        : 'What story do you want to tell today?'
-                      : isZh
-                        ? '想拍一段什么故事？直接说剧情，剩下的流程交给我。'
-                        : 'Tell your story idea—StageCut maps out every step with you.'}
+                    {isZh ? '调整故事内容或重开剧本' : 'Edit your story idea'}
                   </h1>
                   <p className="sc-story-composer__sub">
-                    {isLaunchpad
-                      ? isZh
-                        ? '直接输入一句话脑洞、粘贴小说片段，或从 Gemini 网页版导入方案——系统将自动为你建好工程并铺开 12 步制片手册。'
-                        : 'Enter a one-line idea, paste a novel excerpt, or import a plan from Gemini Web—StageCut automatically creates your project and opens a 12-step production playbook.'
-                      : isZh
-                        ? '输入一句话冲突或小说段落，自动拆解「故事钩子 · 演员定妆与场地 · 180° 防跳轴分镜 · 逐拍成片」完整工业管线。'
-                        : 'Enter a one-line premise or chapter excerpt to generate a step-by-step SOP driving Cast, 3D Stage, Storyboard, and Final Cut.'}
+                    {isZh
+                      ? '直接写下故事想法或粘贴小说片段，AI 会顺着你的剧情一步步带你制作。'
+                      : 'Write your story idea or paste a scene—StageCut guides you step by step.'}
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  {ollamaStatus?.available && ollamaStatus.models.length > 0 ? (
-                    <span className="sc-badge sc-badge--ready">
-                      {isZh
-                        ? `本地模型在线 · ${ollamaStatus.models[0]}`
-                        : `Local LLM Ready · ${ollamaStatus.models[0]}`}
-                    </span>
-                  ) : (
-                    <span className="sc-badge">
-                      {isZh ? '本地戏剧引擎 · 秒级免联网' : 'Local Dramaturgy Engine · Instant'}
-                    </span>
-                  )}
-
-                  {!isLaunchpad && draftBp && draftBp.logline.trim() ? (
-                    <button
-                      type="button"
-                      className="sc-btn sc-btn--ghost sc-btn--sm"
-                      onClick={() => setComposerExpanded(false)}
-                    >
-                      <span>{isZh ? '收起输入舱' : 'Collapse'}</span>
-                      <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              <textarea
-                className="sc-story-textarea"
-                rows={3}
-                value={premiseInput}
-                onChange={(e) => setPremiseInput(e.target.value)}
-                placeholder={
-                  isZh
-                    ? '例如：豪门真假千金在深夜街角咖啡馆摊牌，假千金失手打翻热咖啡露出手腕旧疤……（也可直接粘贴一整段小说剧情）'
-                    : 'e.g., True and fake heiresses confront each other in a late-night corner cafe; spilled hot coffee exposes an old wrist scar...'
-                }
-              />
-
-              {/* 3 One-Click Inspiration Capsules */}
-              <div
-                className="sc-story-chips"
-                role="group"
-                aria-label={isZh ? '一键试玩灵感胶囊' : 'Story Inspirations'}
-              >
-                {STORY_INSPIRATIONS.map((item) => (
+                {restartCoachOpen && coachSession ? (
                   <button
-                    key={item.id}
                     type="button"
-                    className="sc-story-chip"
-                    onClick={() => {
-                      setPremiseInput(isZh ? item.premiseZh : item.premiseEn);
-                      setSelectedGenre(item.genreId);
-                      const presetStock = FILM_STOCK_PRESETS.find((f) => f.id === item.filmStockId);
-                      if (presetStock) setSelectedFilmStock(presetStock.prompt);
-                    }}
+                    className="sc-btn sc-btn--ghost sc-btn--sm"
+                    onClick={() => setRestartCoachOpen(false)}
                   >
-                    <Lightbulb
-                      size={13}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                      className="sc-story-chip__icon"
-                    />
-                    <span>{isZh ? item.chipZh : item.chipEn}</span>
+                    <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? '取消并返回讲义台' : 'Back to Coach Desk'}</span>
                   </button>
-                ))}
+                ) : !isLaunchpad && draftBp && draftBp.logline.trim() ? (
+                  <button
+                    type="button"
+                    className="sc-btn sc-btn--ghost sc-btn--sm"
+                    onClick={() => setComposerExpanded(false)}
+                  >
+                    <span>{isZh ? '收起' : 'Collapse'}</span>
+                    <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              )}
+
+              <div className="sc-story-input-block">
+                {!isLaunchpad && <label htmlFor={`${formUid}-premise`} className="sc-visually-hidden">
+                  {isZh ? '故事内容或小说片段' : 'Story premise or scene text'}
+                </label>}
+                <textarea
+                  ref={premiseTextareaRef}
+                  id={`${formUid}-premise`}
+                  name="premise"
+                  className="sc-story-textarea"
+                  rows={3}
+                  value={premiseInput}
+                  onChange={(e) => setPremiseInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder={
+                    isZh
+                      ? '例如，末班渡轮靠岸时，她在乘客名单上看见了自己的名字……'
+                      : 'Imagine the last ferry arriving. On the passenger list, she finds her own name…'
+                  }
+                />
               </div>
 
-              {/* Optional Project Title + Aspect Ratio (Zero-State Launchpad) + Genre, Pace & Film Stock */}
-              <div className="sc-story-selectors-grid">
-                {isLaunchpad ? (
-                  <>
+              <details className="sc-disclosure sc-composer-more">
+                <summary>
+                  <SlidersHorizontal size={15} aria-hidden="true" />
+                  {isZh ? '制作设置' : 'Production settings'}
+                </summary>
+                <div className="sc-composer-more__grid">
+                  {isLaunchpad ? (
                     <div className="sc-story-selector-group">
-                      <span className="sc-story-selector-label">
+                      <label htmlFor={`${formUid}-title`} className="sc-story-selector-label">
                         {isZh ? '剧集名称（选填）' : 'Project Title (Optional)'}
-                      </span>
+                      </label>
                       <input
+                        id={`${formUid}-title`}
+                        name="projectTitle"
                         className="sc-input"
                         value={launchpadTitle}
                         onChange={(e) => setLaunchpadTitle(e.target.value)}
                         placeholder={
                           isZh
-                            ? '剧集名称（留空将根据剧情自动命名）'
-                            : 'Project title (leave blank to auto-name from story)'
+                            ? '留空将根据剧情自动命名'
+                            : 'Leave blank to auto-name from story'
                         }
                       />
                     </div>
+                  ) : null}
 
-                    <div className="sc-story-selector-group">
-                      <span className="sc-story-selector-label">
-                        {isZh ? '画面比例' : 'Aspect Ratio'}
-                      </span>
-                      <div
-                        className="sc-story-pills-wrap"
-                        role="radiogroup"
-                        aria-label={isZh ? '画面比例' : 'Aspect Ratio'}
-                      >
-                        {LAUNCHPAD_ASPECT_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.ratio}
-                            type="button"
-                            role="radio"
-                            aria-checked={launchpadAspect === opt.ratio}
-                            className={`sc-story-option-pill sc-tabular${
-                              launchpadAspect === opt.ratio ? ' sc-story-option-pill--active' : ''
-                            }`}
-                            onClick={() => setLaunchpadAspect(opt.ratio)}
-                          >
-                            {isZh ? opt.labelZh : opt.labelEn}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                ) : null}
-
-                <div className="sc-story-selector-group">
-                  <span className="sc-story-selector-label">
-                    {isZh ? '题材氛围' : 'Genre & Atmosphere'}
-                  </span>
-                  <div className="sc-story-pills-wrap">
-                    {STORY_GENRE_OPTIONS.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className={`sc-story-option-pill${
-                          selectedGenre === g.id ? ' sc-story-option-pill--active' : ''
-                        }`}
-                        onClick={() => setSelectedGenre(g.id)}
-                      >
-                        {isZh ? g.labelZh : g.labelEn}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sc-story-selector-group">
-                  <span className="sc-story-selector-label">
-                    {isZh ? '目标节奏与镜数' : 'Target Pacing'}
-                  </span>
-                  <div className="sc-story-pills-wrap">
-                    {STORY_PACE_OPTIONS.map((p) => (
-                      <button
-                        key={p.shotCount}
-                        type="button"
-                        className={`sc-story-option-pill sc-tabular${
-                          selectedShotCount === p.shotCount ? ' sc-story-option-pill--active' : ''
-                        }`}
-                        onClick={() => setSelectedShotCount(p.shotCount)}
-                      >
-                        {isZh ? p.labelZh : p.labelEn}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sc-story-selector-group" style={{ gridColumn: '1 / -1' }}>
-                  <span className="sc-story-selector-label">
-                    {isZh
-                      ? '全片色彩与胶片质感锚点（自动注入全部母版与 Veo 3.1 提示词）'
-                      : 'Film Stock & Color Texture Lock (Auto-injected into all prompts)'}
-                  </span>
-                  <div className="sc-story-pills-wrap">
-                    {FILM_STOCK_PRESETS.map((stock) => {
-                      const active = selectedFilmStock === stock.prompt;
-                      return (
-                        <button
-                          key={stock.id}
-                          type="button"
-                          className={`sc-story-option-pill${
-                            active ? ' sc-story-option-pill--active' : ''
-                          }`}
-                          onClick={() => {
-                            setSelectedFilmStock(stock.prompt);
-                            if (draftBp) {
-                              updateDraft((prev) => ({ ...prev, filmStockPrompt: stock.prompt }));
-                            }
-                          }}
-                        >
-                          <FilmLutSwatch
-                            primary={stock.swatchColor}
-                            secondary={stock.swatchSecondary}
+                  <fieldset className="sc-composer-fieldset">
+                    <legend className="sc-story-selector-label">
+                      {isZh ? '预计镜数' : 'Target Shots'}
+                    </legend>
+                    <div className="sc-story-pills-wrap">
+                      {STORY_PACE_OPTIONS.map((p) => (
+                        <div key={p.shotCount} className="sc-radio-pill-item">
+                          <input
+                            type="radio"
+                            id={`${formUid}-shots-${p.shotCount}`}
+                            name="shotCount"
+                            value={p.shotCount}
+                            checked={selectedShotCount === p.shotCount}
+                            onChange={() => setSelectedShotCount(p.shotCount)}
+                            className="sc-visually-hidden"
                           />
-                          <span>{isZh ? stock.shortZh : stock.shortEn}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <input
-                    className="sc-input"
-                    style={{ marginTop: 4 }}
-                    value={selectedFilmStock}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedFilmStock(val);
-                      if (draftBp) {
-                        updateDraft((prev) => ({ ...prev, filmStockPrompt: val }));
+                          <label
+                            htmlFor={`${formUid}-shots-${p.shotCount}`}
+                            className={`sc-story-option-pill sc-tabular${
+                              selectedShotCount === p.shotCount ? ' sc-story-option-pill--active' : ''
+                            }`}
+                          >
+                            {isZh ? p.labelZh : p.labelEn}
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  <div className="sc-story-selector-group sc-composer-more__wide">
+                    <label htmlFor={`${formUid}-style`} className="sc-story-selector-label">
+                      {isZh ? '风格与色调备注（选填）' : 'Visual Style Notes (Optional)'}
+                    </label>
+                    <input
+                      id={`${formUid}-style`}
+                      name="filmStockPrompt"
+                      className="sc-input"
+                      value={selectedFilmStock}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedFilmStock(val);
+                        if (draftBp) {
+                          updateDraft((prev) => ({ ...prev, filmStockPrompt: val }));
+                        }
+                      }}
+                      placeholder={
+                        isZh
+                          ? '留空由 AI 根据剧情自动匹配，也可自定义填写…'
+                          : 'Leave blank for AI auto-match, or enter custom look notes...'
                       }
-                    }}
-                    placeholder={
-                      isZh
-                        ? '可自定义胶片型号或视觉质感描述，例如 Kodak Vision3 500T...'
-                        : 'Custom film stock or visual texture prompt...'
-                    }
-                  />
+                    />
+                  </div>
                 </div>
-              </div>
+              </details>
 
               {/* Action Row */}
               <div className="sc-story-composer__actions">
-                <div className="sc-story-composer__cta-group">
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--primary sc-story-generate-btn"
-                    disabled={generating}
-                    onClick={() => void handleGenerateBlueprint()}
-                  >
-                    {generating ? (
-                      <RefreshCw
-                        size={14}
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                        className="sc-icon-spin"
-                      />
-                    ) : (
-                      <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
-                    )}
-                    <span>
-                      {generating
-                        ? isLaunchpad
-                          ? isZh
-                            ? '正在建剧并拆解制片流程…'
-                            : 'Creating Project & Mapping Playbook…'
-                          : isZh
-                            ? '正在拆解制片流程…'
-                            : 'Mapping Production Flow…'
-                        : isLaunchpad
-                          ? isZh
-                            ? '一键建剧并生成超详细制片流程'
-                            : 'Create Project & Generate 12-Step Playbook'
-                          : isZh
-                            ? '生成超详细制片流程'
-                            : 'Generate Detailed Production Flow'}
-                    </span>
-                  </button>
+                {isLaunchpad || restartCoachOpen ? (
+                  <>
+                    <div className="sc-story-composer__cta-group">
+                      {geminiConnected ? (
+                        <button
+                          type="button" className="sc-btn sc-btn--ghost"
+                          disabled={coachBooting} onClick={() => void handleStartCoachSession(false)}
+                        >
+                          {isLaunchpad
+                            ? (isZh ? '在本机制作' : 'Start locally')
+                            : (isZh ? '在本机重新制定' : 'Rebuild locally')}
+                        </button>
+                      ) : !isLaunchpad && onOpenBridgeModal ? (
+                        <button type="button" className="sc-btn sc-btn--ghost" onClick={onOpenBridgeModal}>
+                          <Plug size={14} aria-hidden="true" />
+                          {isZh ? '连接 Gemini' : 'Connect Gemini'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="submit" className="sc-btn sc-btn--primary sc-story-generate-btn"
+                        aria-keyshortcuts="Control+Enter Meta+Enter" disabled={coachBooting}
+                      >
+                        <span>{coachBooting ? (isZh ? '正在准备…' : 'Starting…') : startLabel}</span>
+                        {coachBooting
+                          ? <RefreshCw size={15} className="sc-icon-spin" aria-hidden="true" />
+                          : <ArrowRight size={15} aria-hidden="true" />}
+                      </button>
+                    </div>
 
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--pill"
-                    onClick={() => setGeminiModalOpen(true)}
-                  >
-                    <Globe size={14} strokeWidth={1.75} aria-hidden="true" />
-                    <span>
-                      {isZh
-                        ? '借助 Gemini 网页版深度定制并导入'
-                        : 'Customize & Import via Gemini Web'}
-                    </span>
-                  </button>
-                </div>
+                    {!isLaunchpad && <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => setGeminiModalOpen(true)}
+                    >
+                      <Globe size={13} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{isZh ? '粘贴已有方案' : 'Paste Plan'}</span>
+                    </button>}
+                  </>
+                ) : (
+                  <>
+                    <div className="sc-story-composer__cta-group">
+                      <button
+                        type="submit"
+                        className="sc-btn sc-btn--primary sc-story-generate-btn"
+                        disabled={generating}
+                      >
+                        {generating ? (
+                          <RefreshCw
+                            size={14}
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                            className="sc-icon-spin"
+                          />
+                        ) : (
+                          <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                        <span>
+                          {generating
+                            ? isZh
+                              ? '正在生成…'
+                              : 'Generating…'
+                            : isZh
+                              ? '更新制片流程'
+                              : 'Update Production Flow'}
+                        </span>
+                      </button>
 
-                {!isLaunchpad ? (
-                  <button
-                    type="button"
-                    className={`sc-btn sc-btn--ghost sc-btn--sm${
-                      flashKey === 'antigravity_copy' ? ' sc-btn--success' : ''
-                    }`}
-                    onClick={() => void handleCopyAntigravityPrompt()}
-                  >
-                    {flashKey === 'antigravity_copy' ? (
-                      <Check size={13} strokeWidth={1.75} aria-hidden="true" />
-                    ) : (
-                      <Clapperboard size={13} strokeWidth={1.75} aria-hidden="true" />
-                    )}
-                    <span>
-                      {flashKey === 'antigravity_copy'
-                        ? isZh
-                          ? '已复制共创口令'
-                          : 'Co-Director Prompt Copied'
-                        : isZh
-                          ? '复制口令由 Antigravity 深度共创'
-                          : 'Copy Prompt for Antigravity Co-Creation'}
-                    </span>
-                  </button>
-                ) : null}
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--pill"
+                        onClick={() => setGeminiModalOpen(true)}
+                      >
+                        <Globe size={14} strokeWidth={1.75} aria-hidden="true" />
+                        <span>
+                          {isZh ? '粘贴已有 Gemini 方案' : 'Import Gemini Reply'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className={`sc-btn sc-btn--ghost sc-btn--sm${
+                        flashKey === 'antigravity_copy' ? ' sc-btn--success' : ''
+                      }`}
+                      onClick={() => void handleCopyAntigravityPrompt()}
+                    >
+                      {flashKey === 'antigravity_copy' ? (
+                        <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Clapperboard size={13} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>
+                        {flashKey === 'antigravity_copy'
+                          ? isZh
+                            ? '已复制口令'
+                            : 'Prompt Copied'
+                          : isZh
+                            ? '复制 AI 共创口令'
+                            : 'Copy AI Co-Write Prompt'}
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
-            </div>
+            </form>
           </div>
         </div>
       </section>
+      ) : null}
 
-      {draftBp ? (
+      {!isLaunchpad && studioMode === 'classic' && draftBp ? (
         <>
           {/* ================================================================
               Editorial Industrial Pipeline & Aesthetic Spec Lock Callout
@@ -3604,9 +3824,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               value={premiseInput}
               onChange={(e) => setPremiseInput(e.target.value)}
               placeholder={
-                isZh
-                  ? '例如：豪门真假千金在深夜街角咖啡馆摊牌，打翻热咖啡露出手腕旧疤'
-                  : 'Enter your story concept...'
+                isZh ? '输入你的故事核心构想…' : 'Enter your story concept...'
               }
             />
           </label>

@@ -35,6 +35,7 @@ import {
   ASPECT_SPECS,
   compute180DegreeRig,
   computeVerticalFovDeg,
+  frameActorPair,
   FOCAL_LENGTH_OPTIONS,
   MANNEQUIN_POSES,
   ROOM_PRESETS,
@@ -77,16 +78,18 @@ import {
   HEAD_PITCH_MIN,
   HEAD_YAW_MAX,
   HEAD_YAW_MIN,
+  hasSameFraming,
   interpolateCameraRig,
   isCameraCrossing180Axis,
   normalizeAngleDeg,
   radToDeg,
   round2,
   swapRoomPresetFixtures,
-  waitAnimationFrames,
+  upgradeLegacyCafeMaster,
 } from './poseRigging';
 import { RoomWhitebox } from './RoomWhitebox';
 import { SafeFrameHud } from './SafeFrameHud';
+import { useShotCameraDraft } from './shotCameraDraft';
 import { formatPlainCameraPresetLabel, getStage3DText } from './stage3dI18n';
 import './stage3d.css';
 
@@ -181,12 +184,17 @@ const OpticalCameraDriver = React.forwardRef<
     () => ({
       captureRigPng: (rigOverride?: StageCameraRig): string => {
         const targetRig = rigOverride ?? activeRig;
-        applyRigToThreeCamera(camera, targetRig, spec.aspectNum);
-        gl.render(scene, camera);
-        return exportCanvasToAspectPngDataUrl(gl.domElement, aspectRatio);
+        try {
+          applyRigToThreeCamera(camera, targetRig, spec.aspectNum);
+          gl.render(scene, camera);
+          return exportCanvasToAspectPngDataUrl(gl.domElement, aspectRatio);
+        } finally {
+          applyRigToThreeCamera(camera, activeRig, spec.aspectNum);
+          invalidate();
+        }
       },
     }),
-    [activeRig, aspectRatio, camera, gl, scene, spec.aspectNum],
+    [activeRig, aspectRatio, camera, gl, scene, spec.aspectNum, invalidate],
   );
 
   return null;
@@ -283,8 +291,12 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
   // Baseline & local editable stage layout state synced when scene changes
   const baselineLayout = useMemo(
-    () => ensureInitializedStageLayout(stageLayout, bible, shot),
-    [stageLayout, bible, shot],
+    () => ensureInitializedStageLayout(stageLayout, bible, shot, aspectRatio),
+    [stageLayout, bible, shot, aspectRatio],
+  );
+  const baseRigA = useMemo(
+    () => shot.blockoutAPath ? shot.cameraRigA : upgradeLegacyCafeMaster(shot.cameraRigA, baselineLayout, aspectRatio),
+    [shot.cameraRigA, shot.blockoutAPath, baselineLayout, aspectRatio],
   );
   const [localLayout, setLocalLayout] = useState<StageLayout>(baselineLayout);
   const lastSceneIdRef = useRef<string>(stageLayout.sceneId);
@@ -389,12 +401,12 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   }, [localLayout.actors, localLayout.safeSideSign, axisActorAId, axisActorBId]);
 
   // Shot Optical Camera State (Rig A, Rig B, Interpolation Mode, Active Slot)
-  const [localMode, setLocalMode] = useState<InterpolationMode>(shot.interpolationMode);
-  const [localRigA, setLocalRigA] = useState<StageCameraRig>(shot.cameraRigA);
-  const [localRigB, setLocalRigB] = useState<StageCameraRig>(() =>
-    shot.cameraRigB ?? createDefaultRigBFromRigA(shot.cameraRigA),
-  );
-  const [activeSlot, setActiveSlot] = useState<'A' | 'B'>('A');
+  const baseRigB = useMemo(() => shot.cameraRigB ?? createDefaultRigBFromRigA(baseRigA), [shot.cameraRigB, baseRigA]);
+  const {
+    draftKey, hasDraft, restoreSaved, captureSucceeded,
+    localMode, localRigA, localRigB, activeSlot,
+    setLocalMode, setLocalRigA, setLocalRigB, setActiveSlot,
+  } = useShotCameraDraft(projectId, episodeId, shot, baseRigA, baseRigB);
   const [showHud, setShowHud] = useState<boolean>(true);
 
   // A ➔ B Camera Motion Preview & 1:1 Interruptible Trajectory Scrubber
@@ -402,20 +414,14 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const [previewProgress, setPreviewProgress] = useState<number>(0);
   const [scrubProgress, setScrubProgress] = useState<number | null>(null);
 
-  // Sync camera rigs when switching to a different shot
-  const prevShotIdRef = useRef<string>(shot.id);
-  useEffect(() => {
-    if (prevShotIdRef.current !== shot.id) {
-      prevShotIdRef.current = shot.id;
-      setLocalMode(shot.interpolationMode);
-      setLocalRigA(shot.cameraRigA);
-      setLocalRigB(shot.cameraRigB ?? createDefaultRigBFromRigA(shot.cameraRigA));
-      setActiveSlot('A');
-      setIsPreviewingMotion(false);
-      setScrubProgress(null);
-      setJustExported(false);
-    }
-  }, [shot]);
+  const visibleDraftKey = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    visibleDraftKey.current = draftKey;
+    setIsPreviewingMotion(false);
+    setScrubProgress(null);
+    setJustExported(false);
+    return () => { visibleDraftKey.current = null; };
+  }, [draftKey]);
 
   useEffect(() => {
     if (!isPreviewingMotion) return;
@@ -579,7 +585,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     );
     const solvedCams =
       createdActors.length >= 2
-        ? compute180DegreeRig(createdActors[0], createdActors[1], localLayout.safeSideSign).cameras
+        ? compute180DegreeRig(createdActors[0], createdActors[1], localLayout.safeSideSign, { ...localLayout, aspectRatio }).cameras
         : localLayout.cameras;
 
     setJustSavedLayout(false);
@@ -647,7 +653,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
           prev.actors.find(
             (x) => x.characterId === axisActorBId && x.characterId !== a.characterId,
           ) ?? prev.actors[1];
-        const rig3 = compute180DegreeRig(a, b, nextSign);
+        const rig3 = compute180DegreeRig(a, b, nextSign, { ...prev, aspectRatio });
         const masterCam: StageCameraRig = {
           ...rig3.master,
           name: formatPlainCameraPresetLabel('master', rig3.master.focalLengthMm, lang),
@@ -723,7 +729,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       ) ?? workingActors[1];
     if (!actorA || !actorB) return;
 
-    const solved = compute180DegreeRig(actorA, actorB, localLayout.safeSideSign);
+    const solved = compute180DegreeRig(actorA, actorB, localLayout.safeSideSign, { ...localLayout, aspectRatio });
     const masterCam: StageCameraRig = {
       ...solved.master,
       name: formatPlainCameraPresetLabel('master', solved.master.focalLengthMm, lang),
@@ -809,6 +815,41 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     updateActiveRig((prev) => ({ ...prev, focalLengthMm: mm }));
   };
 
+  const [previousFraming, setPreviousFraming] = useState<{
+    shotId: string;
+    slot: 'A' | 'B';
+    before: StageCameraRig;
+    after: StageCameraRig;
+  } | null>(null);
+  const canUndoFraming = previousFraming?.shotId === shot.id &&
+    previousFraming.slot === activeSlot && hasSameFraming(previousFraming.after, activeEditingRig);
+
+  const handleFramePair = (): void => {
+    if (canUndoFraming && previousFraming) {
+      updateActiveRig(() => previousFraming.before);
+      setPreviousFraming(null);
+      return;
+    }
+    const a = localLayout.actors.find((actor) => actor.characterId === axisActorAId) ?? localLayout.actors[0];
+    const b = localLayout.actors.find((actor) => actor.characterId === axisActorBId && actor !== a)
+      ?? localLayout.actors.find((actor) => actor !== a);
+    if (!a || !b) return;
+    const frame = frameActorPair(a, b, localLayout.safeSideSign, { ...localLayout, aspectRatio });
+    if (!frame) {
+      onNotify?.(txt.noClearPair);
+      return;
+    }
+    const after: StageCameraRig = {
+      ...frame,
+      id: activeSlot === 'B' ? 'cam_master_b' : 'cam_master',
+      preset: 'master',
+      focalLengthMm: 35,
+      name: formatPlainCameraPresetLabel('master', 35, lang),
+    };
+    setPreviousFraming({ shotId: shot.id, slot: activeSlot, before: activeEditingRig, after });
+    updateActiveRig(() => after);
+  };
+
   const handleApplyStagePresetCam = (cam: StageCameraRig): void => {
     setIsPreviewingMotion(false);
     setScrubProgress(null);
@@ -827,8 +868,6 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     setLocalMode(nextMode);
     if (nextMode === 'single') {
       setActiveSlot('A');
-    } else if (!localRigB) {
-      setLocalRigB(createDefaultRigBFromRigA(localRigA));
     }
   };
 
@@ -854,8 +893,6 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     setIsPreviewingMotion(false);
     setScrubProgress(null);
     try {
-      setActiveSlot('A');
-      await waitAnimationFrames(2);
       const dataUrlA = captureCleanDataUrlForRig(localRigA);
 
       const savedA = await saveBlockoutApi(projectId, {
@@ -863,7 +900,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         shotId: shot.id,
         slot: 'A',
         dataUrl: dataUrlA,
-        updateStoryboard: true,
+        updateStoryboard: false,
       });
 
       const nextStatus =
@@ -879,7 +916,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         status: nextStatus,
       });
 
-      triggerExportedFeedback();
+      if (captureSucceeded() && visibleDraftKey.current === draftKey) triggerExportedFeedback();
       onNotify?.(txt.toastFrameASaved);
     } catch (err) {
       console.error('[StageCut Stage3D] Export Frame A failed:', err);
@@ -895,38 +932,23 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
     setIsPreviewingMotion(false);
     setScrubProgress(null);
     try {
-      const samePos =
-        Math.hypot(
-          localRigA.position[0] - localRigB.position[0],
-          localRigA.position[1] - localRigB.position[1],
-          localRigA.position[2] - localRigB.position[2],
-        ) < 0.02;
-      const ensuredRigB =
-        !shot.cameraRigB && samePos ? createDefaultRigBFromRigA(localRigA) : localRigB;
-
-      setLocalMode('start_end');
-      setLocalRigB(ensuredRigB);
-
-      setActiveSlot('A');
-      await waitAnimationFrames(2);
+      // Capture both ends before yielding: the director can switch shots during the disk writes.
       const dataUrlA = captureCleanDataUrlForRig(localRigA);
+      const dataUrlB = captureCleanDataUrlForRig(localRigB);
       const savedA = await saveBlockoutApi(projectId, {
         episodeId,
         shotId: shot.id,
         slot: 'A',
         dataUrl: dataUrlA,
-        updateStoryboard: true,
+        updateStoryboard: false,
       });
 
-      setActiveSlot('B');
-      await waitAnimationFrames(2);
-      const dataUrlB = captureCleanDataUrlForRig(ensuredRigB);
       const savedB = await saveBlockoutApi(projectId, {
         episodeId,
         shotId: shot.id,
         slot: 'B',
         dataUrl: dataUrlB,
-        updateStoryboard: true,
+        updateStoryboard: false,
       });
 
       const nextStatus =
@@ -938,13 +960,13 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
         focalLengthMm: localRigA.focalLengthMm,
         cameraPreset: localRigA.preset,
         cameraRigA: localRigA,
-        cameraRigB: ensuredRigB,
+        cameraRigB: localRigB,
         blockoutAPath: savedA.relativePath,
         blockoutBPath: savedB.relativePath,
         status: nextStatus,
       });
 
-      triggerExportedFeedback();
+      if (captureSucceeded() && visibleDraftKey.current === draftKey) triggerExportedFeedback();
       onNotify?.(txt.toastFrameABSaved);
     } catch (err) {
       console.error('[StageCut Stage3D] Export Dual A->B failed:', err);
@@ -1700,6 +1722,12 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
               <div className="sc-stage3d-header-controls">
                 {/* Single Frame vs A ➔ B Camera Move Segmented Toggle */}
+                {localLayout.actors.length >= 2 && (
+                  <button type="button" className="sc-stage3d-toggle-pill sc-stage3d-tactile" onClick={handleFramePair}>
+                    {canUndoFraming ? <RotateCcw size={13} aria-hidden="true" /> : <Camera size={13} aria-hidden="true" />}
+                    <span>{canUndoFraming ? txt.undoFramePair : txt.framePair}</span>
+                  </button>
+                )}
                 <div
                   className="sc-stage3d-segmented"
                   style={modeSegStyle}
@@ -1755,6 +1783,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   <button
                     key={mm}
                     type="button"
+                    aria-pressed={isActive}
                     className={`sc-stage3d-segmented__btn sc-stage3d-lens-pill${
                       isActive ? ' is-active' : ''
                     }`}
@@ -1823,6 +1852,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
               {/* Pure HTML Cinema HUD Overlay — Never Baked into Captured PNG! */}
               <SafeFrameHud
+                isDraft={hasDraft}
                 visible={showHud}
                 aspectRatio={aspectRatio}
                 activeRig={monitorDisplayRig}
@@ -1966,6 +1996,23 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 </>
               )}
             </button>
+
+            {hasDraft && (
+              <button
+                type="button"
+                className="sc-stage3d-toggle-pill sc-stage3d-tactile"
+                onClick={() => {
+                  setIsPreviewingMotion(false);
+                  setScrubProgress(null);
+                  setJustExported(false);
+                  restoreSaved();
+                }}
+              >
+                {shot.interpolationMode === 'start_end' || localMode === 'start_end'
+                  ? (lang === 'zh' ? '恢复已存构图' : 'Restore saved framing')
+                  : (lang === 'zh' ? `恢复已存 ${baseRigA.focalLengthMm} mm` : `Restore saved ${baseRigA.focalLengthMm} mm`)}
+              </button>
+            )}
 
             {/* Captured Blockout Draft Filmstrip (Shown only when drafts exist) */}
             {shot.blockoutAPath || (localMode === 'start_end' && shot.blockoutBPath) ? (

@@ -409,6 +409,7 @@ export function formatCameraPresetLabel(preset: CameraPresetType, lang: Locale):
 }
 
 export function formatCandidateSourceLabel(source: string, lang: Locale): string {
+  if (source === 'colab') return lang === 'zh' ? 'Colab 校色' : 'Colab color grade';
   if (lang === 'zh') {
     switch (source) {
       case 'flow_auto_ingest':

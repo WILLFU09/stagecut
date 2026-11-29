@@ -71,6 +71,9 @@ export interface Stage3DText {
 
   // Right Card — Camera Viewfinder
   monitorTitle: string;
+  framePair: string;
+  undoFramePair: string;
+  noClearPair: string;
   lensLabels: Record<FocalLengthMm, StageLensCopy>;
   modeSingleFrame: string;
   modeStartEnd: string;
@@ -202,6 +205,9 @@ const STAGE3D_TEXT: Record<Locale, Stage3DText> = {
     heightBadgeUnit: 'cm',
 
     monitorTitle: '摄影机取景框（所见即所得）',
+    framePair: '重新框住两人',
+    undoFramePair: '撤销双人构图',
+    noClearPair: '这个机位侧的视线被挡住了。请移动演员或翻转机位侧后重试。',
     lensLabels: {
       16: { pill: '16mm 广角', short: '16mm 广角' },
       35: { pill: '35mm 全景', short: '35mm 全景' },
@@ -333,6 +339,9 @@ const STAGE3D_TEXT: Record<Locale, Stage3DText> = {
     heightBadgeUnit: 'cm',
 
     monitorTitle: 'Camera Viewfinder (WYSIWYG)',
+    framePair: 'Frame both actors',
+    undoFramePair: 'Undo framing',
+    noClearPair: 'The sightline on this side is blocked. Move the actors or flip the camera side and try again.',
     lensLabels: {
       16: { pill: '16mm Wide', short: '16mm Wide' },
       35: { pill: '35mm Full', short: '35mm Full' },

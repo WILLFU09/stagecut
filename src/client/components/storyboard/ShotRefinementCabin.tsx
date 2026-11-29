@@ -480,7 +480,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   };
 
   const handleRunLocalAudit = async (): Promise<void> => {
-    const report = runLocalContinuityCheck(draft, bible, localLayout, lang);
+    const report = runLocalContinuityCheck(draft, bible, localLayout?.sceneId === draft.sceneId ? localLayout : null, lang);
     await persistNext({
       ...draft,
       continuityAudit: report,
@@ -667,7 +667,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               </label>
             </div>
 
-            {renderStage3D && localLayout ? (
+            {renderStage3D && draft.id === shot.id && localLayout?.sceneId === draft.sceneId ? (
               renderStage3D({
                 projectId,
                 episodeId,

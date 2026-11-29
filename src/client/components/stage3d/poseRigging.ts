@@ -339,14 +339,37 @@ export function createActorFromCharacter(
   };
 }
 
-/**
- * Ensures an empty/uninitialized scene layout gets sensible default actors & 180° cameras
- * derived from `shot` and `bible` so the director can shoot immediately out-of-the-box.
- */
+export function hasSameFraming(a: StageCameraRig, b: StageCameraRig): boolean {
+  return a.focalLengthMm === b.focalLengthMm && (a.rollDeg ?? 0) === (b.rollDeg ?? 0) &&
+    a.position.every((v, i) => Math.abs(v - b.position[i]) < 0.0005) &&
+    a.target.every((v, i) => Math.abs(v - b.target[i]) < 0.0005);
+}
+
+export function upgradeLegacyCafeMaster(
+  rig: StageCameraRig,
+  layout: StageLayout,
+  aspectRatio: AspectRatio,
+): StageCameraRig {
+  if (layout.roomPreset !== 'neon_cafe_booth' || rig.preset !== 'master' ||
+      rig.focalLengthMm !== 35 || rig.rollDeg || layout.actors.length < 2) return rig;
+  const [a, b] = layout.actors;
+  const framed = compute180DegreeRig(a, b, layout.safeSideSign, { ...layout, aspectRatio }).master;
+  if (hasSameFraming(rig, framed)) return rig;
+  // Only migrate a generated preset, including a preset saved before a change of aspect ratio.
+  const legacy = compute180DegreeRig(a, b, layout.safeSideSign).master;
+  const isGenerated = hasSameFraming(rig, legacy) || Object.values(ASPECT_SPECS).some(({ ratio }) =>
+    ratio !== aspectRatio && hasSameFraming(rig, compute180DegreeRig(a, b, layout.safeSideSign, { ...layout, aspectRatio: ratio }).master),
+  );
+  if (!isGenerated) return rig;
+  return { ...rig, position: framed.position, target: framed.target };
+}
+
+/** Initialize missing cast and presets without replacing manually authored scene data. */
 export function ensureInitializedStageLayout(
   stageLayout: StageLayout,
   bible: SeriesBible,
   shot: ShotItem,
+  aspectRatio: AspectRatio,
 ): StageLayout {
   const matchedLoc = bible.locations.find((loc) => loc.id === shot.locationId);
   const effectivePreset: RoomPresetId =
@@ -362,10 +385,11 @@ export function ensureInitializedStageLayout(
   );
 
   if (stageLayout.actors.length > 0) {
+    const layout = { ...stageLayout, fixtures: mergedFixtures };
     return {
-      ...stageLayout,
+      ...layout,
       schemaVersion: SCHEMA_VERSION,
-      fixtures: mergedFixtures,
+      cameras: layout.cameras.map((cam) => upgradeLegacyCafeMaster(cam, layout, aspectRatio)),
     };
   }
 
@@ -389,7 +413,9 @@ export function ensureInitializedStageLayout(
 
   let cameras = stageLayout.cameras;
   if (cameras.length === 0 && actors.length >= 2) {
-    cameras = compute180DegreeRig(actors[0], actors[1], stageLayout.safeSideSign).cameras;
+    cameras = compute180DegreeRig(actors[0], actors[1], stageLayout.safeSideSign, {
+      roomPreset: effectivePreset, fixtures: mergedFixtures, aspectRatio,
+    }).cameras;
   } else if (cameras.length === 0) {
     cameras = [shot.cameraRigA];
   }

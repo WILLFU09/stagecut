@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { STUDIO_DIRS } from '../../shared/presets';
 import type {
   EncoderOverride,
   ExportResult,
@@ -11,7 +12,7 @@ import type {
   Storyboard,
   VideoEncoderId,
 } from '../../shared/types';
-import { sanitizeSlug } from '../services/projectStore';
+import { encodeMediaUrl, sanitizeSlug } from '../services/projectStore';
 import {
   buildSrtFromTimeline,
   fileExistsNonEmpty,
@@ -424,7 +425,7 @@ export async function exportEpisodeRoughCutMp4(
       projectId: safeProjectId,
       episodeId: safeEpisodeId,
       outputPath: outputAbsPath,
-      relativeUrl: `/media/${safeProjectId}/episodes/${safeEpisodeId}/exports/${outputFileName}`,
+      relativeUrl: encodeMediaUrl(safeProjectId, path.posix.join(STUDIO_DIRS.exports, outputFileName)),
       subtitlePath: srtAbsPath,
       encoderUsed: activeEncoder,
       durationSec: totalDurationSec,
@@ -433,9 +434,10 @@ export async function exportEpisodeRoughCutMp4(
       warnings,
     };
   } finally {
-    // Clean up temporary per-shot segment files while preserving concat_list.txt & roughcut_subs.srt
-    await Promise.all(
-      segFileNames.map((seg) => fs.rm(path.join(exportDir, seg), { force: true }).catch(() => {})),
-    );
+    // Clean up temporary per-shot segment files and concat list while preserving roughcut_subs.srt
+    await Promise.all([
+      ...segFileNames.map((seg) => fs.rm(path.join(exportDir, seg), { force: true }).catch(() => {})),
+      fs.rm(path.join(exportDir, 'concat_list.txt'), { force: true }).catch(() => {}),
+    ]);
   }
 }

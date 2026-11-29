@@ -28,17 +28,20 @@ function asOptionalString(val: unknown): string | undefined {
 export function registerM4Pipeline(ctx: ServerContext): void {
   const syncHub = startSyncHub(ctx);
   const downloadsIngest = startDownloadsIngest(ctx);
+  ctx.reconcileSyncHub = syncHub.reconcileRoot;
+  ctx.withPausedSyncHub = syncHub.withPausedWatcher;
 
   ctx.httpServer.once('close', () => {
     void syncHub.close();
     void downloadsIngest.close();
   });
 
-  // Retarget downloads watcher immediately whenever `/api/settings` is updated
+  // Retarget downloads watcher and SyncHub root immediately whenever `/api/settings` is updated
   ctx.app.use('/api/settings', (req: Request, res: Response, next: NextFunction) => {
     if (req.method === 'PUT' || req.method === 'POST') {
       res.once('finish', () => {
         void downloadsIngest.reconcileWithSettings();
+        void syncHub.reconcileRoot();
       });
     }
     next();

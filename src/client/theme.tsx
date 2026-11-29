@@ -23,7 +23,7 @@ function readInitialTheme(): ThemePreference {
       // Ignore storage access errors in restricted webviews
     }
   }
-  return 'dark';
+  return 'auto';
 }
 
 function computeResolvedTheme(pref: ThemePreference): ResolvedTheme {
@@ -40,6 +40,7 @@ function applyThemeToDocument(pref: ThemePreference): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.setAttribute('data-theme', pref);
+  root.setAttribute('data-appearance', computeResolvedTheme(pref));
 }
 
 // Apply immediately on module load to avoid initial flash
@@ -70,6 +71,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const mql = window.matchMedia('(prefers-color-scheme: light)');
     const onChange = (): void => {
+      applyThemeToDocument(theme);
       setResolvedTheme(mql.matches ? 'light' : 'dark');
     };
     mql.addEventListener('change', onChange);

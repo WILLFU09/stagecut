@@ -1,8 +1,9 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compute180DegreeRig, ROOM_PRESETS } from '../../shared/presets';
+import { compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
 import {
   normalizeBible,
   normalizeProject,
@@ -23,22 +24,172 @@ import {
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(CURRENT_DIR, '../../..');
-export const PROJECTS_ROOT = path.join(REPO_ROOT, 'projects');
 export const CONFIG_ROOT = path.join(REPO_ROOT, 'config');
 export const SETTINGS_FILE = path.join(CONFIG_ROOT, 'settings.json');
 
-export function sanitizeSlug(raw: string, fallback = 'project'): string {
+const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
+
+function isExistingDirectorySync(targetPath: string): boolean {
+  try {
+    return fsSync.statSync(targetPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Synchronously detects a mounted Google Drive "我的云端硬盘" / "My Drive" root on Windows.
+ * Checks `G:` first, then scans `D:` through `Z:`.
+ */
+export function detectGoogleDriveMyDriveRoot(): string | null {
+  if (process.platform !== 'win32') {
+    return null;
+  }
+
+  const folderNames = ['我的云端硬盘', 'My Drive'] as const;
+  const priorityCandidates = folderNames.map((name) => path.win32.join('G:\\', name));
+  for (const candidate of priorityCandidates) {
+    if (isExistingDirectorySync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const driveLetters = 'DEFGHIJKLMNOPQRSTUVWXYZ';
+  for (const letter of driveLetters) {
+    if (letter === 'G') continue;
+    for (const name of folderNames) {
+      const candidate = path.win32.join(`${letter}:\\`, name);
+      if (isExistingDirectorySync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getDefaultProjectsRoot(): string {
+  const envOverride = process.env.STAGECUT_PROJECTS_ROOT?.trim();
+  if (envOverride) {
+    return path.resolve(envOverride);
+  }
+  return path.join(REPO_ROOT, 'projects');
+}
+
+export function getDefaultGoogleDriveSyncRoot(): string {
+  const envOverride = process.env.STAGECUT_GDRIVE_SYNC_ROOT?.trim();
+  if (envOverride) {
+    return path.resolve(envOverride);
+  }
+  const driveRoot = detectGoogleDriveMyDriveRoot();
+  if (driveRoot) {
+    return path.join(driveRoot, STUDIO_DIRS.rootFolderName);
+  }
+  if (process.platform === 'win32') {
+    return path.win32.join('G:\\我的云端硬盘', STUDIO_DIRS.rootFolderName);
+  }
+  return path.join(os.homedir(), 'Google Drive', STUDIO_DIRS.rootFolderName);
+}
+
+export function isGoogleDriveMounted(): boolean {
+  const envOverride = process.env.STAGECUT_GDRIVE_SYNC_ROOT?.trim();
+  if (envOverride) {
+    const resolved = path.resolve(envOverride);
+    return isExistingDirectorySync(resolved) || isExistingDirectorySync(path.dirname(resolved));
+  }
+  return detectGoogleDriveMyDriveRoot() !== null;
+}
+
+let currentProjectsRoot = getDefaultProjectsRoot();
+export let PROJECTS_ROOT = currentProjectsRoot;
+
+export function getProjectsRoot(): string {
+  return currentProjectsRoot;
+}
+
+function applyProjectsRoot(nextRoot?: string): string {
+  const envOverride = process.env.STAGECUT_PROJECTS_ROOT?.trim();
+  if (envOverride) {
+    currentProjectsRoot = path.resolve(envOverride);
+  } else if (nextRoot && nextRoot.trim().length > 0) {
+    currentProjectsRoot = path.resolve(nextRoot.trim());
+  } else {
+    currentProjectsRoot = getDefaultProjectsRoot();
+  }
+  PROJECTS_ROOT = currentProjectsRoot;
+  return currentProjectsRoot;
+}
+
+export function toColabDrivePath(absProjectPath: string): string | undefined {
+  const normalized = absProjectPath.replace(/\\/g, '/').trim();
+  if (!normalized) return undefined;
+  const match = normalized.match(/(?:^|\/)(?:我的云端硬盘|My Drive)(?:\/(.*))?$/i);
+  if (!match) {
+    return undefined;
+  }
+  const tail = (match[1] ?? '').replace(/^\/+|\/+$/g, '');
+  return tail ? `/content/drive/MyDrive/${tail}` : '/content/drive/MyDrive';
+}
+
+export function encodeMediaUrl(projectId: string, relativePosix?: string): string {
+  if (!relativePosix || !relativePosix.trim()) {
+    return '';
+  }
+  const trimmed = relativePosix.trim();
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/media/') ||
+    trimmed.startsWith('data:')
+  ) {
+    return trimmed;
+  }
+  const cleanRel = trimmed.replace(/\\/g, '/').replace(/^\/+/, '');
+  const encodedSegments = cleanRel
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return `/media/${encodeURIComponent(projectId)}/${encodedSegments}`;
+}
+
+export function sanitizeSlug(raw: string, fallback = '未命名剧集'): string {
   const cleaned = raw
     .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return cleaned || fallback;
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-')
+    .replace(/\.\.+/g, '-')
+    .replace(/[^\p{L}\p{N}_\-·.]+/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[\s.-]+|[\s.-]+$/g, '');
+  const limited = Array.from(cleaned)
+    .slice(0, 64)
+    .join('')
+    .replace(/^[\s.-]+|[\s.-]+$/g, '');
+
+  if (!limited || WINDOWS_RESERVED_NAME_RE.test(limited)) {
+    return fallback;
+  }
+  return limited;
 }
 
 export function sanitizeFileName(raw: string): string {
-  const base = path.basename(raw).replace(/[^a-zA-Z0-9._-]+/g, '_');
-  return base || 'asset.bin';
+  const base = path.basename(raw.replace(/\\/g, '/')).trim();
+  const ext = path.extname(base);
+  const stemRaw = ext ? base.slice(0, base.length - ext.length) : base;
+  const safeExt = ext.replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
+  const safeStem = stemRaw
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_')
+    .replace(/\.\.+/g, '_')
+    .replace(/[^\p{L}\p{N}_\-·.()（）\s]+/gu, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[\s._-]+|[\s._-]+$/g, '');
+  const limitedStem = Array.from(safeStem).slice(0, 80).join('');
+
+  if (!limitedStem || WINDOWS_RESERVED_NAME_RE.test(limitedStem)) {
+    return `asset${safeExt || '.bin'}`;
+  }
+  return `${limitedStem}${safeExt}`;
 }
 
 export function getDefaultDownloadsDir(): string {
@@ -88,17 +239,183 @@ async function readJsonSafe(filePath: string): Promise<unknown> {
   }
 }
 
-async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientDriveFsError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return (
+    code === 'ENOENT' ||
+    code === 'EPERM' ||
+    code === 'EBUSY' ||
+    code === 'EAGAIN' ||
+    code === 'ENOTEMPTY' ||
+    code === 'EACCES'
+  );
+}
+
+/**
+ * Recursively removes a directory reliably on virtual cloud filesystems (Google DriveFS / WinFsp)
+ * by combining Node's built-in `maxRetries` with an outer transient-lock retry loop.
+ */
+export async function removeDirSafe(targetPath: string): Promise<void> {
+  const resolved = path.resolve(targetPath);
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      await fs.rm(resolved, {
+        recursive: true,
+        force: true,
+        maxRetries: 8,
+        retryDelay: 120,
+      });
+      if (!(await pathExists(resolved))) {
+        return;
+      }
+    } catch (err) {
+      if (!isTransientDriveFsError(err) || attempt === 5) {
+        throw err;
+      }
+    }
+    await sleepMs(160 * attempt);
+  }
+}
+
+/**
+ * Creates a directory tree reliably on virtual cloud filesystems (e.g. Google DriveFS / WinFsp)
+ * by creating ancestors sequentially and retrying transient DriveFS handle races.
+ */
+export async function ensureDirSafe(dirPath: string): Promise<void> {
+  const resolved = path.resolve(dirPath);
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    try {
+      await fs.mkdir(resolved, { recursive: true });
+      return;
+    } catch (err) {
+      if (!isTransientDriveFsError(err) || attempt === 4) {
+        throw err;
+      }
+      const parent = path.dirname(resolved);
+      if (parent && parent !== resolved) {
+        await fs.mkdir(parent, { recursive: true }).catch(() => undefined);
+      }
+      await sleepMs(45 * attempt);
+    }
+  }
+}
+
+export async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
   const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+  await ensureDirSafe(dir);
+  const serialized = `${JSON.stringify(data, null, 2)}\n`;
   const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(tempPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  await fs.rename(tempPath, filePath);
+  await fs.writeFile(tempPath, serialized, 'utf8');
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await fs.rename(tempPath, filePath);
+      return;
+    } catch (err) {
+      if (!isTransientDriveFsError(err) || attempt === 3) {
+        await fs.writeFile(filePath, serialized, 'utf8');
+        await fs.rm(tempPath, { force: true }).catch(() => undefined);
+        return;
+      }
+      await sleepMs(45 * attempt);
+    }
+  }
+}
+
+async function resolveReadablePath(candidates: readonly string[]): Promise<string | null> {
+  for (const candidate of candidates) {
+    if (await pathExists(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function resolveWritableJsonPath(
+  systemPath: string,
+  legacyPath: string,
+): Promise<string> {
+  if (await pathExists(systemPath)) {
+    return systemPath;
+  }
+  if (await pathExists(legacyPath)) {
+    return legacyPath;
+  }
+  return systemPath;
 }
 
 export function getProjectDir(projectId: string): string {
   const safeId = sanitizeSlug(projectId);
-  return path.join(PROJECTS_ROOT, safeId);
+  return path.join(getProjectsRoot(), safeId);
+}
+
+export function getSystemDir(projectId: string): string {
+  return path.join(getProjectDir(projectId), STUDIO_DIRS.system);
+}
+
+export function getProjectJsonPath(projectId: string): string {
+  return path.join(getSystemDir(projectId), 'project.json');
+}
+
+function getLegacyProjectJsonPath(projectId: string): string {
+  return path.join(getProjectDir(projectId), 'project.json');
+}
+
+export function getBibleJsonPath(projectId: string): string {
+  return path.join(getSystemDir(projectId), 'bible.json');
+}
+
+function getLegacyBibleJsonPath(projectId: string): string {
+  return path.join(getProjectDir(projectId), 'bible', 'bible.json');
+}
+
+export function getQueueJsonPath(projectId: string): string {
+  return path.join(getSystemDir(projectId), 'agent_queue.json');
+}
+
+function getLegacyQueueJsonPath(projectId: string): string {
+  return path.join(getProjectDir(projectId), 'agent_queue.json');
+}
+
+export function getStoryboardJsonPath(projectId: string, episodeId: string): string {
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  return path.join(getSystemDir(projectId), 'episodes', safeEp, 'storyboard.json');
+}
+
+function getLegacyStoryboardJsonPath(projectId: string, episodeId: string): string {
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  return path.join(getProjectDir(projectId), 'episodes', safeEp, 'storyboard.json');
+}
+
+export function getStageLayoutJsonPath(
+  projectId: string,
+  episodeId: string,
+  sceneId: string,
+): string {
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  const safeSc = sanitizeSlug(sceneId, 'sc01');
+  return path.join(
+    getSystemDir(projectId),
+    'episodes',
+    safeEp,
+    'scenes',
+    safeSc,
+    'stage_layout.json',
+  );
+}
+
+export function getEpisodeExportHistoryPath(projectId: string, episodeId: string): string {
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  return path.join(getSystemDir(projectId), 'episodes', safeEp, 'exports_history.json');
+}
+
+export function getEpisodeSlatesDir(projectId: string, episodeId: string): string {
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  return path.join(getSystemDir(projectId), 'episodes', safeEp, '_slates');
 }
 
 // ============================================================================
@@ -107,7 +424,19 @@ export function getProjectDir(projectId: string): string {
 
 export async function getSettings(): Promise<LocalComputeSettings> {
   const raw = await readJsonSafe(SETTINGS_FILE);
-  return normalizeSettings(raw, getDefaultDownloadsDir(), getDefaultJianyingDraftRoot());
+  const settings = normalizeSettings(
+    raw,
+    getDefaultDownloadsDir(),
+    getDefaultJianyingDraftRoot(),
+    getDefaultProjectsRoot(),
+    getDefaultGoogleDriveSyncRoot(),
+  );
+  if (!process.env.STAGECUT_PROJECTS_ROOT?.trim() && settings.projectsRootDir?.trim()) {
+    applyProjectsRoot(settings.projectsRootDir);
+  } else {
+    applyProjectsRoot();
+  }
+  return settings;
 }
 
 export async function saveSettings(
@@ -118,28 +447,80 @@ export async function saveSettings(
     { ...current, ...patch, schemaVersion: SCHEMA_VERSION },
     getDefaultDownloadsDir(),
     getDefaultJianyingDraftRoot(),
+    getDefaultProjectsRoot(),
+    getDefaultGoogleDriveSyncRoot(),
   );
   await writeJsonAtomic(SETTINGS_FILE, merged);
+  if (!process.env.STAGECUT_PROJECTS_ROOT?.trim() && merged.projectsRootDir?.trim()) {
+    applyProjectsRoot(merged.projectsRootDir);
+  } else {
+    applyProjectsRoot();
+  }
+  await ensureProjectsRoot();
   return merged;
 }
 
 // ============================================================================
-// Project Metadata CRUD (`projects/<id>/project.json`)
+// Project Metadata CRUD (`99_系统工程档案/project.json` w/ Legacy Fallback)
 // ============================================================================
 
 export async function ensureProjectsRoot(): Promise<void> {
-  await fs.mkdir(PROJECTS_ROOT, { recursive: true });
+  await ensureDirSafe(getProjectsRoot());
+}
+
+/**
+ * Ensures the canonical 01~07 + 99 Chinese studio directories exist sequentially
+ * to prevent WinFsp/Google DriveFS concurrent parent-mkdir ENOENT races.
+ */
+export async function ensureProjectDirectoryTree(
+  projectId: string,
+  episodeId = 'ep01',
+  sceneId = 'sc01',
+): Promise<void> {
+  const projectDir = getProjectDir(projectId);
+  const safeEp = sanitizeSlug(episodeId, 'ep01');
+  const safeSc = sanitizeSlug(sceneId, 'sc01');
+
+  const orderedSubdirs = [
+    '',
+    STUDIO_DIRS.scripts,
+    STUDIO_DIRS.masters,
+    STUDIO_DIRS.mastersCharacters,
+    STUDIO_DIRS.mastersLocations,
+    STUDIO_DIRS.mastersProps,
+    STUDIO_DIRS.mastersUploads,
+    STUDIO_DIRS.blockouts,
+    STUDIO_DIRS.keyframes,
+    STUDIO_DIRS.videos,
+    STUDIO_DIRS.audio,
+    STUDIO_DIRS.exports,
+    STUDIO_DIRS.system,
+    path.posix.join(STUDIO_DIRS.system, 'episodes'),
+    path.posix.join(STUDIO_DIRS.system, 'episodes', safeEp),
+    path.posix.join(STUDIO_DIRS.system, 'episodes', safeEp, 'scenes'),
+    path.posix.join(STUDIO_DIRS.system, 'episodes', safeEp, 'scenes', safeSc),
+  ];
+
+  for (const rel of orderedSubdirs) {
+    const absTarget = rel ? path.join(projectDir, ...rel.split('/')) : projectDir;
+    await ensureDirSafe(absTarget);
+  }
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
   await ensureProjectsRoot();
-  const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
+  const root = getProjectsRoot();
+  const entries = await fs.readdir(root, { withFileTypes: true });
   const projects: ProjectMeta[] = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const projectFile = path.join(PROJECTS_ROOT, entry.name, 'project.json');
-    if (!(await pathExists(projectFile))) continue;
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const projectDir = path.join(root, entry.name);
+    const projectFile = await resolveReadablePath([
+      path.join(projectDir, STUDIO_DIRS.system, 'project.json'),
+      path.join(projectDir, 'project.json'),
+    ]);
+    if (!projectFile) continue;
     const raw = await readJsonSafe(projectFile);
     projects.push(normalizeProject(raw, entry.name));
   }
@@ -149,13 +530,16 @@ export async function listProjects(): Promise<ProjectMeta[]> {
 }
 
 export async function getProject(projectId: string): Promise<ProjectMeta | null> {
-  const dir = getProjectDir(projectId);
-  const projectFile = path.join(dir, 'project.json');
-  if (!(await pathExists(projectFile))) {
+  const safeId = sanitizeSlug(projectId);
+  const projectFile = await resolveReadablePath([
+    getProjectJsonPath(safeId),
+    getLegacyProjectJsonPath(safeId),
+  ]);
+  if (!projectFile) {
     return null;
   }
   const raw = await readJsonSafe(projectFile);
-  return normalizeProject(raw, sanitizeSlug(projectId));
+  return normalizeProject(raw, safeId);
 }
 
 export interface CreateProjectInput {
@@ -169,13 +553,17 @@ export interface CreateProjectInput {
 
 export async function createProject(input: CreateProjectInput): Promise<ProjectMeta> {
   await ensureProjectsRoot();
+  const root = getProjectsRoot();
   const baseSlug = sanitizeSlug(
     input.id || input.title,
-    `drama-${Date.now().toString(36)}`,
+    `剧集_${Date.now().toString(36)}`,
   );
   let finalId = baseSlug;
   let suffix = 2;
-  while (await pathExists(path.join(PROJECTS_ROOT, finalId, 'project.json'))) {
+  while (
+    (await pathExists(path.join(root, finalId, STUDIO_DIRS.system, 'project.json'))) ||
+    (await pathExists(path.join(root, finalId, 'project.json')))
+  ) {
     finalId = `${baseSlug}-${suffix}`;
     suffix += 1;
   }
@@ -185,7 +573,7 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     {
       schemaVersion: SCHEMA_VERSION,
       id: finalId,
-      title: input.title.trim() || '新剧集项目',
+      title: input.title.trim() || '未命名剧集',
       synopsis: input.synopsis?.trim() ?? '',
       aspectRatio: input.aspectRatio ?? '9:16',
       fps: input.fps ?? 24,
@@ -198,18 +586,7 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     finalId,
   );
 
-  const projectDir = getProjectDir(finalId);
-  await fs.mkdir(path.join(projectDir, 'bible', 'characters'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'bible', 'locations'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'bible', 'props'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'scenes', 'sc01'), {
-    recursive: true,
-  });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'keyframes'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'videos'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'audio'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'blockouts'), { recursive: true });
-  await fs.mkdir(path.join(projectDir, 'episodes', 'ep01', 'exports'), { recursive: true });
+  await ensureProjectDirectoryTree(finalId, 'ep01', 'sc01');
 
   const starterBible: SeriesBible = {
     schemaVersion: SCHEMA_VERSION,
@@ -288,7 +665,7 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     headYawDeg: 0,
     headPitchDeg: 0,
   };
-  const rig = compute180DegreeRig(actorA, actorB, 1);
+  const rig = compute180DegreeRig(actorA, actorB, 1, { roomPreset: 'neon_cafe_booth', aspectRatio: project.aspectRatio });
 
   const starterLayout: StageLayout = {
     schemaVersion: SCHEMA_VERSION,
@@ -355,17 +732,11 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     tasks: [],
   };
 
-  await Promise.all([
-    writeJsonAtomic(path.join(projectDir, 'project.json'), project),
-    writeJsonAtomic(path.join(projectDir, 'bible', 'bible.json'), starterBible),
-    writeJsonAtomic(path.join(projectDir, 'episodes', 'ep01', 'storyboard.json'), starterStoryboard),
-    writeJsonAtomic(
-      path.join(projectDir, 'episodes', 'ep01', 'scenes', 'sc01', 'stage_layout.json'),
-      starterLayout,
-    ),
-    writeJsonAtomic(path.join(projectDir, 'scenes', 'sc01', 'stage_layout.json'), starterLayout),
-    writeJsonAtomic(path.join(projectDir, 'agent_queue.json'), starterQueue),
-  ]);
+  await writeJsonAtomic(getProjectJsonPath(finalId), project);
+  await writeJsonAtomic(getBibleJsonPath(finalId), starterBible);
+  await writeJsonAtomic(getStoryboardJsonPath(finalId, 'ep01'), starterStoryboard);
+  await writeJsonAtomic(getStageLayoutJsonPath(finalId, 'ep01', 'sc01'), starterLayout);
+  await writeJsonAtomic(getQueueJsonPath(finalId), starterQueue);
 
   return project;
 }
@@ -386,16 +757,24 @@ export async function updateProject(
     },
     existing.id,
   );
-  await writeJsonAtomic(path.join(getProjectDir(existing.id), 'project.json'), updated);
+  const targetPath = await resolveWritableJsonPath(
+    getProjectJsonPath(existing.id),
+    getLegacyProjectJsonPath(existing.id),
+  );
+  await writeJsonAtomic(targetPath, updated);
   return updated;
 }
 
 export async function deleteProject(projectId: string): Promise<boolean> {
-  const dir = getProjectDir(projectId);
-  if (!(await pathExists(path.join(dir, 'project.json')))) {
+  const safeId = sanitizeSlug(projectId);
+  const projectFile = await resolveReadablePath([
+    getProjectJsonPath(safeId),
+    getLegacyProjectJsonPath(safeId),
+  ]);
+  if (!projectFile) {
     return false;
   }
-  await fs.rm(dir, { recursive: true, force: true });
+  await removeDirSafe(getProjectDir(safeId));
   return true;
 }
 
@@ -403,35 +782,51 @@ async function touchProjectTimestamp(projectId: string): Promise<void> {
   const existing = await getProject(projectId);
   if (!existing) return;
   existing.updatedAt = new Date().toISOString();
-  await writeJsonAtomic(path.join(getProjectDir(existing.id), 'project.json'), existing);
+  const targetPath = await resolveWritableJsonPath(
+    getProjectJsonPath(existing.id),
+    getLegacyProjectJsonPath(existing.id),
+  );
+  await writeJsonAtomic(targetPath, existing);
 }
 
 // ============================================================================
-// Series Bible (`bible/bible.json`)
+// Series Bible (`99_系统工程档案/bible.json` w/ Legacy Fallback)
 // ============================================================================
 
 export async function getBible(projectId: string): Promise<SeriesBible> {
-  const biblePath = path.join(getProjectDir(projectId), 'bible', 'bible.json');
-  const raw = await readJsonSafe(biblePath);
+  const safeId = sanitizeSlug(projectId);
+  const biblePath = await resolveReadablePath([
+    getBibleJsonPath(safeId),
+    getLegacyBibleJsonPath(safeId),
+  ]);
+  const raw = biblePath ? await readJsonSafe(biblePath) : null;
   return normalizeBible(raw);
 }
 
 export async function saveBible(projectId: string, bibleInput: unknown): Promise<SeriesBible> {
+  const safeId = sanitizeSlug(projectId);
   const normalized = normalizeBible(bibleInput);
-  const biblePath = path.join(getProjectDir(projectId), 'bible', 'bible.json');
-  await writeJsonAtomic(biblePath, normalized);
-  await touchProjectTimestamp(projectId);
+  const targetPath = await resolveWritableJsonPath(
+    getBibleJsonPath(safeId),
+    getLegacyBibleJsonPath(safeId),
+  );
+  await writeJsonAtomic(targetPath, normalized);
+  await touchProjectTimestamp(safeId);
   return normalized;
 }
 
 // ============================================================================
-// Storyboard (`episodes/<epId>/storyboard.json`)
+// Storyboard (`99_系统工程档案/episodes/<epId>/storyboard.json` w/ Legacy Fallback)
 // ============================================================================
 
 export async function getStoryboard(projectId: string, episodeId: string): Promise<Storyboard> {
+  const safeId = sanitizeSlug(projectId);
   const safeEp = sanitizeSlug(episodeId, 'ep01');
-  const sbPath = path.join(getProjectDir(projectId), 'episodes', safeEp, 'storyboard.json');
-  const raw = await readJsonSafe(sbPath);
+  const sbPath = await resolveReadablePath([
+    getStoryboardJsonPath(safeId, safeEp),
+    getLegacyStoryboardJsonPath(safeId, safeEp),
+  ]);
+  const raw = sbPath ? await readJsonSafe(sbPath) : null;
   return normalizeStoryboard(raw, safeEp);
 }
 
@@ -440,16 +835,58 @@ export async function saveStoryboard(
   episodeId: string,
   storyboardInput: unknown,
 ): Promise<Storyboard> {
+  return withStoryboardWrite(projectId, episodeId, () => writeStoryboard(projectId, episodeId, storyboardInput));
+}
+
+// Serialize a storyboard read/modify/write with other saves to the same episode.
+// In particular a slow media download must not overwrite a second returning shot.
+const storyboardWrites = new Map<string, Promise<unknown>>();
+function withStoryboardWrite<T>(
+  projectId: string,
+  episodeId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const key = getStoryboardJsonPath(projectId, episodeId);
+  const previous = storyboardWrites.get(key) ?? Promise.resolve();
+  const result = previous.catch(() => undefined).then(operation);
+  storyboardWrites.set(key, result);
+  const release = () => { if (storyboardWrites.get(key) === result) storyboardWrites.delete(key); };
+  void result.then(release, release);
+  return result;
+}
+
+export function updateStoryboard(
+  projectId: string,
+  episodeId: string,
+  mutate: (board: Storyboard) => boolean,
+): Promise<boolean> {
+  return withStoryboardWrite(projectId, episodeId, async () => {
+    const board = await getStoryboard(projectId, episodeId);
+    if (!mutate(board)) return false;
+    await writeStoryboard(projectId, episodeId, board);
+    return true;
+  });
+}
+
+async function writeStoryboard(
+  projectId: string,
+  episodeId: string,
+  storyboardInput: unknown,
+): Promise<Storyboard> {
+  const safeId = sanitizeSlug(projectId);
   const safeEp = sanitizeSlug(episodeId, 'ep01');
   const normalized = normalizeStoryboard(storyboardInput, safeEp);
-  const sbPath = path.join(getProjectDir(projectId), 'episodes', safeEp, 'storyboard.json');
-  await writeJsonAtomic(sbPath, normalized);
-  await touchProjectTimestamp(projectId);
+  const targetPath = await resolveWritableJsonPath(
+    getStoryboardJsonPath(safeId, safeEp),
+    getLegacyStoryboardJsonPath(safeId, safeEp),
+  );
+  await writeJsonAtomic(targetPath, normalized);
+  await touchProjectTimestamp(safeId);
   return normalized;
 }
 
 // ============================================================================
-// Stage Layout (`episodes/<epId>/scenes/<scId>/stage_layout.json` & `scenes/<scId>/stage_layout.json`)
+// Stage Layout (`99_系统工程档案/episodes/<epId>/scenes/<scId>/stage_layout.json` w/ Legacy Fallback)
 // ============================================================================
 
 export async function getStageLayout(
@@ -457,24 +894,18 @@ export async function getStageLayout(
   episodeId: string,
   sceneId: string,
 ): Promise<StageLayout> {
+  const safeId = sanitizeSlug(projectId);
   const safeEp = sanitizeSlug(episodeId, 'ep01');
   const safeSc = sanitizeSlug(sceneId, 'sc01');
-  const epPath = path.join(
-    getProjectDir(projectId),
-    'episodes',
-    safeEp,
-    'scenes',
-    safeSc,
-    'stage_layout.json',
-  );
-  const rootScenePath = path.join(
-    getProjectDir(projectId),
-    'scenes',
-    safeSc,
-    'stage_layout.json',
-  );
+  const projectDir = getProjectDir(safeId);
 
-  const raw = (await readJsonSafe(epPath)) ?? (await readJsonSafe(rootScenePath));
+  const layoutPath = await resolveReadablePath([
+    getStageLayoutJsonPath(safeId, safeEp, safeSc),
+    path.join(projectDir, 'episodes', safeEp, 'scenes', safeSc, 'stage_layout.json'),
+    path.join(projectDir, 'scenes', safeSc, 'stage_layout.json'),
+  ]);
+
+  const raw = layoutPath ? await readJsonSafe(layoutPath) : null;
   if (raw !== null) {
     return normalizeStageLayout(raw, safeSc);
   }
@@ -499,41 +930,38 @@ export async function saveStageLayout(
   sceneId: string,
   layoutInput: unknown,
 ): Promise<StageLayout> {
+  const safeId = sanitizeSlug(projectId);
   const safeEp = sanitizeSlug(episodeId, 'ep01');
   const safeSc = sanitizeSlug(sceneId, 'sc01');
   const normalized = normalizeStageLayout(layoutInput, safeSc);
 
-  const epPath = path.join(
-    getProjectDir(projectId),
+  const systemLayoutPath = getStageLayoutJsonPath(safeId, safeEp, safeSc);
+  const legacyEpPath = path.join(
+    getProjectDir(safeId),
     'episodes',
     safeEp,
     'scenes',
     safeSc,
     'stage_layout.json',
   );
-  const rootScenePath = path.join(
-    getProjectDir(projectId),
-    'scenes',
-    safeSc,
-    'stage_layout.json',
-  );
+  const targetPath = await resolveWritableJsonPath(systemLayoutPath, legacyEpPath);
 
-  await Promise.all([
-    writeJsonAtomic(epPath, normalized),
-    writeJsonAtomic(rootScenePath, normalized),
-  ]);
-  await touchProjectTimestamp(projectId);
+  await writeJsonAtomic(targetPath, normalized);
+  await touchProjectTimestamp(safeId);
   return normalized;
 }
 
 // ============================================================================
-// Agent Queue (`agent_queue.json`)
+// Agent Queue (`99_系统工程档案/agent_queue.json` w/ Legacy Fallback)
 // ============================================================================
 
 export async function getQueue(projectId: string): Promise<AgentQueueFile> {
   const safeProject = sanitizeSlug(projectId);
-  const queuePath = path.join(getProjectDir(safeProject), 'agent_queue.json');
-  const raw = await readJsonSafe(queuePath);
+  const queuePath = await resolveReadablePath([
+    getQueueJsonPath(safeProject),
+    getLegacyQueueJsonPath(safeProject),
+  ]);
+  const raw = queuePath ? await readJsonSafe(queuePath) : null;
   return normalizeQueue(raw, safeProject);
 }
 
@@ -544,8 +972,11 @@ export async function saveQueue(
   const safeProject = sanitizeSlug(projectId);
   const normalized = normalizeQueue(queueInput, safeProject);
   normalized.updatedAt = new Date().toISOString();
-  const queuePath = path.join(getProjectDir(safeProject), 'agent_queue.json');
-  await writeJsonAtomic(queuePath, normalized);
+  const targetPath = await resolveWritableJsonPath(
+    getQueueJsonPath(safeProject),
+    getLegacyQueueJsonPath(safeProject),
+  );
+  await writeJsonAtomic(targetPath, normalized);
   return normalized;
 }
 
@@ -579,8 +1010,11 @@ export async function enqueueTasks(
     tasks: [...current.tasks, ...createdTasks],
   };
 
-  const queuePath = path.join(getProjectDir(safeProject), 'agent_queue.json');
-  await writeJsonAtomic(queuePath, updated);
+  const targetPath = await resolveWritableJsonPath(
+    getQueueJsonPath(safeProject),
+    getLegacyQueueJsonPath(safeProject),
+  );
+  await writeJsonAtomic(targetPath, updated);
   return updated;
 }
 
@@ -596,24 +1030,62 @@ export interface SaveUploadParams {
   buffer: Buffer;
 }
 
+function resolveUploadTargetDir(category: string, subDir?: string): {
+  dirPosix: string;
+  filePrefix: string;
+} {
+  const cleanSub = subDir ? sanitizeSlug(subDir, 'uploads') : 'uploads';
+  if (category === 'bible') {
+    if (cleanSub === 'characters') {
+      return { dirPosix: STUDIO_DIRS.mastersCharacters, filePrefix: '' };
+    }
+    if (cleanSub === 'locations') {
+      return { dirPosix: STUDIO_DIRS.mastersLocations, filePrefix: '' };
+    }
+    if (cleanSub === 'props') {
+      return { dirPosix: STUDIO_DIRS.mastersProps, filePrefix: '' };
+    }
+    return { dirPosix: STUDIO_DIRS.mastersUploads, filePrefix: '' };
+  }
+  if (category === 'keyframes') {
+    return {
+      dirPosix: STUDIO_DIRS.keyframes,
+      filePrefix: cleanSub !== 'uploads' ? `${cleanSub}_` : '',
+    };
+  }
+  if (category === 'videos') {
+    return {
+      dirPosix: STUDIO_DIRS.videos,
+      filePrefix: cleanSub !== 'uploads' ? `${cleanSub}_` : '',
+    };
+  }
+  if (category === 'audio') {
+    return {
+      dirPosix: STUDIO_DIRS.audio,
+      filePrefix: cleanSub !== 'uploads' ? `${cleanSub}_` : '',
+    };
+  }
+  return { dirPosix: STUDIO_DIRS.mastersUploads, filePrefix: '' };
+}
+
 export async function saveUploadedAsset(
   params: SaveUploadParams,
 ): Promise<{ relativePath: string; mediaUrl: string }> {
   const safeProject = sanitizeSlug(params.projectId);
   const allowedCategories = new Set(['bible', 'keyframes', 'videos', 'audio', 'uploads']);
   const cat = params.category && allowedCategories.has(params.category) ? params.category : 'bible';
-  const cleanSub = params.subDir ? sanitizeSlug(params.subDir, 'uploads') : 'uploads';
-  const fileName = `${Date.now()}_${sanitizeFileName(params.originalName)}`;
+  const { dirPosix, filePrefix } = resolveUploadTargetDir(cat, params.subDir);
+  const fileName = `${filePrefix}${Date.now()}_${sanitizeFileName(params.originalName)}`;
 
-  const relativePosix = path.posix.join(cat, cleanSub, fileName);
+  const relativePosix = path.posix.join(dirPosix, fileName);
   const absPath = path.join(getProjectDir(safeProject), ...relativePosix.split('/'));
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
+  await ensureDirSafe(path.dirname(absPath));
   await fs.writeFile(absPath, params.buffer);
   await touchProjectTimestamp(safeProject);
 
   return {
     relativePath: relativePosix,
-    mediaUrl: `/media/${safeProject}/${relativePosix}`,
+    mediaUrl: encodeMediaUrl(safeProject, relativePosix),
   };
 }
 
@@ -637,10 +1109,10 @@ export async function saveBlockoutPng(
   const base64Payload = params.dataUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
   const buffer = Buffer.from(base64Payload, 'base64');
 
-  const fileName = `${safeShot}_blockout_${slot}_${Date.now()}.png`;
-  const relativePosix = path.posix.join('episodes', safeEp, 'blockouts', fileName);
+  const fileName = `${safeEp}_${safeShot}_机位草图_${slot}_${Date.now()}.png`;
+  const relativePosix = path.posix.join(STUDIO_DIRS.blockouts, fileName);
   const absPath = path.join(getProjectDir(safeProject), ...relativePosix.split('/'));
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
+  await ensureDirSafe(path.dirname(absPath));
   await fs.writeFile(absPath, buffer);
 
   if (params.updateStoryboard !== false) {
@@ -662,6 +1134,6 @@ export async function saveBlockoutPng(
 
   return {
     relativePath: relativePosix,
-    mediaUrl: `/media/${safeProject}/${relativePosix}`,
+    mediaUrl: encodeMediaUrl(safeProject, relativePosix),
   };
 }

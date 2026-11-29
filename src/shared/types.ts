@@ -78,6 +78,8 @@ export type EncoderOverride = 'auto' | VideoEncoderId;
 
 export interface LocalComputeSettings {
   schemaVersion: number;
+  projectsRootDir?: string;
+  googleDriveSyncDir?: string;
   downloadsWatchDir: string;
   autoIngestDownloads: boolean;
   jianyingDraftRoot: string;
@@ -87,6 +89,30 @@ export interface LocalComputeSettings {
   voiceCloneEngine: VoiceCloneEngine;
   voiceCloneUrl: string;
   voiceCloneEnabled: boolean;
+}
+
+export interface GoogleDriveSyncStatus {
+  available: boolean;
+  driveRootDir: string;
+  projectTargetDir: string;
+  colabDrivePath?: string;
+  existsOnDrive: boolean;
+  lastSyncedAt?: string;
+}
+
+export interface GoogleDriveSyncResult {
+  ok: boolean;
+  projectId: string;
+  projectTitle: string;
+  targetDir: string;
+  colabDrivePath?: string;
+  pushedCount: number;
+  pulledCount: number;
+  registeredEpisodes: string[];
+  registeredCount: number;
+  receiptErrors: string[];
+  totalFiles: number;
+  syncedAt: string;
 }
 
 export type RoomPresetId =
@@ -270,7 +296,7 @@ export type ShotProductionStatus =
 export interface MediaCandidate {
   id: string;
   path: string;
-  source: 'agent' | 'comfyui' | 'upload' | 'blockout' | 'demo';
+  source: 'agent' | 'comfyui' | 'upload' | 'blockout' | 'colab' | 'demo';
   prompt?: string;
   createdAt: string;
   width?: number;
@@ -281,7 +307,7 @@ export interface MediaCandidate {
 export interface VideoCandidate {
   id: string;
   path: string;
-  source: 'flow_auto_ingest' | 'upload' | 'comfyui' | 'agent' | 'demo';
+  source: 'flow_auto_ingest' | 'upload' | 'comfyui' | 'agent' | 'colab' | 'demo';
   durationSec: number;
   createdAt: string;
   width?: number;
@@ -532,6 +558,84 @@ export interface StoryBlueprint {
   updatedAt: string;
 }
 
+export interface GeminiBridgeStatus {
+  connected: boolean;
+  extensionVersion?: string;
+  geminiTabOpen: boolean;
+  geminiLoggedIn: boolean;
+  activeConversationUrl?: string;
+  extensionDirPath: string;
+  busy: boolean;
+  lastError?: string;
+  updatedAt: string;
+}
+
+export type CoachActionKind = 'gemini_image' | 'flow_video' | 'colab_code' | 'copy_prompt';
+
+export type CoachTargetRole =
+  | 'character_master'
+  | 'character_grid'
+  | 'location_master'
+  | 'prop_master'
+  | 'shot_keyframe_a'
+  | 'shot_keyframe_b'
+  | 'general';
+
+export interface CoachStepActionCard {
+  id: string;
+  kind: CoachActionKind;
+  title: string;
+  targetFileName?: string;
+  targetRole?: CoachTargetRole;
+  targetEntityId?: string;
+  promptOrCode: string;
+  referencePaths?: string[];
+  resultRelativePath?: string;
+  status?: 'idle' | 'running' | 'done' | 'error';
+}
+
+export interface CoachTurnMessage {
+  id: string;
+  role: 'director' | 'gemini';
+  content: string;
+  createdAt: string;
+  images?: string[];
+}
+
+export interface CoachStepNode {
+  stepNumber: number;
+  title: string;
+  summary: string;
+  status: 'locked' | 'active' | 'completed';
+  stageGroup?: string;
+  lessonMarkdown: string;
+  acceptanceCriteria: string[];
+  actions: CoachStepActionCard[];
+  turns: CoachTurnMessage[];
+}
+
+export interface GeminiCoachSession {
+  schemaVersion: number;
+  projectId: string;
+  episodeId: string;
+  projectDiskPath?: string;
+  colabDrivePath?: string;
+  conversationUrl?: string;
+  sourceMode: 'gemini_web' | 'local_ollama' | 'offline_guide';
+  aspectRatio: AspectRatio;
+  fps: number;
+  filmStockPrompt: string;
+  rawPremise: string;
+  genre: string;
+  overviewMarkdown: string;
+  directorySpec: StorySopSpecRow[];
+  activeStepNumber: number;
+  steps: CoachStepNode[];
+  streamingStepNumber?: number;
+  streamingMarkdown?: string;
+  updatedAt: string;
+}
+
 export type WsEventType =
   | 'connected'
   | 'project:updated'
@@ -545,7 +649,12 @@ export type WsEventType =
   | 'export:progress'
   | 'export:completed'
   | 'settings:updated'
-  | 'hardware:updated';
+  | 'hardware:updated'
+  | 'gemini:bridge_status'
+  | 'gemini:stream_chunk'
+  | 'gemini:turn_done'
+  | 'gemini:turn_error'
+  | 'coach:updated';
 
 export interface WsMessage {
   type: WsEventType;
@@ -626,7 +735,7 @@ export function isFocalLengthMm(val: unknown): val is FocalLengthMm {
   return val === 16 || val === 35 || val === 50 || val === 85;
 }
 
-function normalizeCameraRig(raw: unknown, fallbackId = 'cam_default'): StageCameraRig {
+export function normalizeCameraRig(raw: unknown, fallbackId = 'cam_default'): StageCameraRig {
   const rec = isRecord(raw) ? raw : {};
   const presetRaw = rec.preset;
   const validPresets: readonly CameraPresetType[] = [
@@ -887,6 +996,7 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
   const normalizeImageCandidates = (arr: unknown): MediaCandidate[] => {
     if (!Array.isArray(arr)) return [];
     const validSources: readonly MediaCandidate['source'][] = [
+      'colab',
       'agent',
       'comfyui',
       'upload',
@@ -916,6 +1026,7 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
   const normalizeVideoCandidates = (arr: unknown): VideoCandidate[] => {
     if (!Array.isArray(arr)) return [];
     const validSources: readonly VideoCandidate['source'][] = [
+      'colab',
       'flow_auto_ingest',
       'upload',
       'comfyui',
@@ -1177,6 +1288,8 @@ export function normalizeSettings(
   raw: unknown,
   defaultDownloadsDir = '',
   defaultJianyingDir = '',
+  defaultProjectsRoot = '',
+  defaultGoogleDriveSyncDir = '',
 ): LocalComputeSettings {
   const rec = isRecord(raw) ? raw : {};
   const validEncoders: readonly EncoderOverride[] = [
@@ -1193,8 +1306,15 @@ export function normalizeSettings(
       ? (overrideRaw as EncoderOverride)
       : 'auto';
 
+  const rawProjectsRootDir = asOptionalString(rec.projectsRootDir);
+  const rawGoogleDriveSyncDir = asOptionalString(rec.googleDriveSyncDir);
+
   return {
     schemaVersion: SCHEMA_VERSION,
+    projectsRootDir: rawProjectsRootDir ? rawProjectsRootDir.trim() : defaultProjectsRoot,
+    googleDriveSyncDir: rawGoogleDriveSyncDir
+      ? rawGoogleDriveSyncDir.trim()
+      : defaultGoogleDriveSyncDir,
     downloadsWatchDir: asString(rec.downloadsWatchDir, defaultDownloadsDir),
     autoIngestDownloads: asBoolean(rec.autoIngestDownloads, true),
     jianyingDraftRoot: asString(rec.jianyingDraftRoot, defaultJianyingDir),
@@ -1462,6 +1582,172 @@ export function normalizeStoryBlueprint(
     locationDrafts,
     propDrafts,
     beats,
+    updatedAt: asString(rec.updatedAt, nowIso),
+  };
+}
+
+export function isCoachActionKind(val: unknown): val is CoachActionKind {
+  return (
+    val === 'gemini_image' ||
+    val === 'flow_video' ||
+    val === 'colab_code' ||
+    val === 'copy_prompt'
+  );
+}
+
+export function isCoachTargetRole(val: unknown): val is CoachTargetRole {
+  return (
+    val === 'character_master' ||
+    val === 'character_grid' ||
+    val === 'location_master' ||
+    val === 'prop_master' ||
+    val === 'shot_keyframe_a' ||
+    val === 'shot_keyframe_b' ||
+    val === 'general'
+  );
+}
+
+export function normalizeGeminiCoachSession(
+  raw: unknown,
+  projectId = 'untitled-project',
+  episodeId = 'ep01',
+): GeminiCoachSession {
+  const rec = isRecord(raw) ? raw : {};
+  const nowIso = new Date().toISOString();
+
+  const sourceMode: GeminiCoachSession['sourceMode'] =
+    rec.sourceMode === 'gemini_web' ||
+    rec.sourceMode === 'local_ollama' ||
+    rec.sourceMode === 'offline_guide'
+      ? rec.sourceMode
+      : 'offline_guide';
+
+  const directorySpecRaw = Array.isArray(rec.directorySpec) ? rec.directorySpec : [];
+  const directorySpec: StorySopSpecRow[] = directorySpecRaw
+    .filter((item): item is Record<string, unknown> => isRecord(item))
+    .map((item) => ({
+      folderOrKey: asString(item.folderOrKey, ''),
+      purpose: asString(item.purpose, ''),
+      namingExample: asString(item.namingExample, ''),
+    }));
+
+  const stepsRaw = Array.isArray(rec.steps) ? rec.steps : [];
+  const validStepStatuses: readonly CoachStepNode['status'][] = [
+    'locked',
+    'active',
+    'completed',
+  ];
+  const validActionStatuses: readonly NonNullable<CoachStepActionCard['status']>[] = [
+    'idle',
+    'running',
+    'done',
+    'error',
+  ];
+
+  const steps: CoachStepNode[] = stepsRaw.map((sItem, idx) => {
+    const s = isRecord(sItem) ? sItem : {};
+    const stepNumber = Math.max(1, Math.round(asNumber(s.stepNumber, idx + 1)));
+    const status: CoachStepNode['status'] =
+      typeof s.status === 'string' &&
+      (validStepStatuses as readonly string[]).includes(s.status)
+        ? (s.status as CoachStepNode['status'])
+        : idx === 0
+          ? 'active'
+          : 'locked';
+
+    const acceptanceCriteria = Array.isArray(s.acceptanceCriteria)
+      ? s.acceptanceCriteria
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim())
+      : [];
+
+    const actionsRaw = Array.isArray(s.actions) ? s.actions : [];
+    const actions: CoachStepActionCard[] = actionsRaw.map((aItem, aIdx) => {
+      const a = isRecord(aItem) ? aItem : {};
+      const actionStatus: CoachStepActionCard['status'] =
+        typeof a.status === 'string' &&
+        (validActionStatuses as readonly string[]).includes(a.status)
+          ? (a.status as NonNullable<CoachStepActionCard['status']>)
+          : 'idle';
+      const resultRelativePath = asOptionalString(a.resultRelativePath);
+      const normalizedStatus: CoachStepActionCard['status'] =
+        resultRelativePath && actionStatus === 'idle' ? 'done' : actionStatus;
+
+      return {
+        id: asString(a.id, `step_${stepNumber}_action_${aIdx + 1}`),
+        kind: isCoachActionKind(a.kind) ? a.kind : 'copy_prompt',
+        title: asString(a.title, `执行任务 ${aIdx + 1}`),
+        targetFileName: asOptionalString(a.targetFileName),
+        targetRole: isCoachTargetRole(a.targetRole) ? a.targetRole : undefined,
+        targetEntityId: asOptionalString(a.targetEntityId),
+        promptOrCode: asString(a.promptOrCode, ''),
+        referencePaths: Array.isArray(a.referencePaths)
+          ? a.referencePaths.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : undefined,
+        resultRelativePath,
+        status: normalizedStatus,
+      };
+    });
+
+    const turnsRaw = Array.isArray(s.turns) ? s.turns : [];
+    const turns: CoachTurnMessage[] = turnsRaw.map((tItem, tIdx) => {
+      const t = isRecord(tItem) ? tItem : {};
+      return {
+        id: asString(t.id, `turn_${stepNumber}_${tIdx + 1}`),
+        role: t.role === 'director' ? 'director' : 'gemini',
+        content: asString(t.content, ''),
+        createdAt: asString(t.createdAt, nowIso),
+        images: Array.isArray(t.images)
+          ? t.images.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : undefined,
+      };
+    });
+
+    return {
+      stepNumber,
+      title: asString(s.title, `Step ${stepNumber}`),
+      summary: asString(s.summary, ''),
+      status,
+      stageGroup: asOptionalString(s.stageGroup),
+      lessonMarkdown: asString(s.lessonMarkdown, ''),
+      acceptanceCriteria,
+      actions,
+      turns,
+    };
+  });
+
+  const activeStepCandidate = Math.max(1, Math.round(asNumber(rec.activeStepNumber, 1)));
+  const activeStepNumber =
+    steps.length > 0 && !steps.some((st) => st.stepNumber === activeStepCandidate)
+      ? (steps.find((st) => st.status === 'active')?.stepNumber ?? steps[0]!.stepNumber)
+      : activeStepCandidate;
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: asString(rec.projectId, projectId),
+    episodeId: asString(rec.episodeId, episodeId),
+    projectDiskPath: asOptionalString(rec.projectDiskPath),
+    colabDrivePath: asOptionalString(rec.colabDrivePath),
+    conversationUrl: asOptionalString(rec.conversationUrl),
+    sourceMode,
+    aspectRatio: isAspectRatio(rec.aspectRatio) ? rec.aspectRatio : '9:16',
+    fps: Math.max(1, Math.round(asNumber(rec.fps, 24))),
+    filmStockPrompt: asString(
+      rec.filmStockPrompt,
+      '随剧情自动匹配画面光影与色调',
+    ),
+    rawPremise: asString(rec.rawPremise, ''),
+    genre: asString(rec.genre, '电影感高张力短剧'),
+    overviewMarkdown: asString(rec.overviewMarkdown, ''),
+    directorySpec,
+    activeStepNumber,
+    steps,
+    streamingStepNumber:
+      typeof rec.streamingStepNumber === 'number' && Number.isFinite(rec.streamingStepNumber)
+        ? rec.streamingStepNumber
+        : undefined,
+    streamingMarkdown:
+      typeof rec.streamingMarkdown === 'string' ? rec.streamingMarkdown : undefined,
     updatedAt: asString(rec.updatedAt, nowIso),
   };
 }

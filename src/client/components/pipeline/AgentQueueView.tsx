@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { STUDIO_DIRS } from '../../../shared/presets';
 import {
   SCHEMA_VERSION,
   type AgentQueueFile,
@@ -290,8 +291,8 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
 
   const handleCopyAgentCommand = async (): Promise<void> => {
     const cmdText = isZh
-      ? `处理任务：请读取本地队列文件 projects/${projectId}/agent_queue.json 中所有 status 为 "pending" 的任务（共 ${counts.pending} 条）。严格遵循 GEMINI.md / AGENTS.md 零付费密钥规范，使用宿主内置生图或编剧审片技能依次生成产物并保存至每条任务的 outputRelativePath，同步回写 bible.json 或 episodes/${episodeId}/storyboard.json，并将已完成任务的 status 更新为 "completed"。`
-      : `Process Queue: Read all "pending" tasks (${counts.pending}) in projects/${projectId}/agent_queue.json. Follow GEMINI.md / AGENTS.md zero-API-key rules to generate each asset to outputRelativePath, backfill bible.json or episodes/${episodeId}/storyboard.json, and mark completed tasks as "completed".`;
+      ? `处理任务：请读取本地队列文件 ${projectId}/${STUDIO_DIRS.system}/agent_queue.json 中所有 status 为 "pending" 的任务（共 ${counts.pending} 条）。严格遵循 GEMINI.md / AGENTS.md 零付费密钥规范，使用宿主内置生图或编剧审片技能依次生成产物并保存至每条任务的 outputRelativePath，同步回写 ${STUDIO_DIRS.system}/bible.json 或 ${STUDIO_DIRS.system}/episodes/${episodeId}/storyboard.json，并将已完成任务的 status 更新为 "completed"。`
+      : `Process Queue: Read all "pending" tasks (${counts.pending}) in ${projectId}/${STUDIO_DIRS.system}/agent_queue.json. Follow GEMINI.md / AGENTS.md zero-API-key rules to generate each asset to outputRelativePath, backfill ${STUDIO_DIRS.system}/bible.json or ${STUDIO_DIRS.system}/episodes/${episodeId}/storyboard.json, and mark completed tasks as "completed".`;
 
     await navigator.clipboard.writeText(cmdText);
     flashCopy('hero_dispatch');
@@ -373,7 +374,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
         title: `${s.id} · ${s.title ?? s.actionSummary.slice(0, 24)}`,
         prompt: s.veoPrompt || s.actionSummary,
         referenceImages: s.blockoutAPath ? [s.blockoutAPath] : [],
-        outputRelativePath: `episodes/${episodeId}/keyframes/${s.id}_kfA_${Date.now()}.png`,
+        outputRelativePath: `${STUDIO_DIRS.keyframes}/${s.id}_kfA_${Date.now()}.png`,
       }));
 
     if (drafts.length === 0) {
@@ -884,7 +885,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
                   <span>
                     {isZh ? '保存位置：' : 'Saved to: '}
                     <code>
-                      projects/{projectId}/{task.outputRelativePath}
+                      {projectId}/{task.outputRelativePath}
                     </code>
                     {task.referenceImages.length > 0
                       ? ` · ${isZh ? '关联参考图' : 'Refs'}: ${task.referenceImages.length}`

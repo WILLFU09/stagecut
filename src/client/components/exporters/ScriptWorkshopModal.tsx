@@ -5,7 +5,6 @@ import {
   Film,
   Lightbulb,
   Loader2,
-  Sparkles,
   Wand2,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
@@ -30,25 +29,6 @@ export interface ScriptWorkshopModalProps {
   onSelectEpisode?: (episodeId: string) => void | Promise<void>;
 }
 
-const SAMPLE_IDEAS_ZH: ReadonlyArray<{ label: string; genre: string; text: string }> = [
-  {
-    label: '午夜电梯怀表',
-    genre: '高能悬疑反转 / Mystery Twist',
-    text: '失忆调查员在停摆的午夜电梯里捡起停在 23:47 的染血怀表，轿厢镜面映出自己正是按下急停的人。',
-  },
-  {
-    label: '顶楼董事会摊牌',
-    genre: '都市商战高能 / Urban Executive Thriller',
-    text: '被宣告坠海失踪三年的集团继承人推开摩天楼总裁办大门，将一份录音笔放在正准备签字夺权的副总面前。',
-  },
-];
-
-const SAMPLE_NOVEL_ZH = `深夜的街角咖啡馆空无一人，暖黄台灯在木纹桌面上投下清晰的明暗边界。
-沈知意推门走入卡座，将那份泛黄的火灾鉴定档案袋轻轻推到桌面中央。
-坐在对面的沈明珠没有抬头，指尖却下意识攥紧了遮住右手腕的丝绸长袖口。
-沈知意沉声道：“顶着我的名字在沈家住了二十年，今晚这杯咖啡喝完，该物归原主了。”
-沈明珠猛地抬头欲要反驳，手肘却失手撞翻滚烫的热美式——深褐咖啡浸湿白袖，她本能缩手擦拭的刹那，腕间那道月牙形旧疤赫然暴露在灯光下。`;
-
 export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
   open,
   onClose,
@@ -69,7 +49,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
   const [ideaText, setIdeaText] = useState<string>('');
   const [novelText, setNovelText] = useState<string>('');
   const [episodeTitle, setEpisodeTitle] = useState<string>('');
-  const [genre, setGenre] = useState<string>('高张力悬疑反转短剧');
+  const [genre, setGenre] = useState<string>('');
   const [targetShotCount, setTargetShotCount] = useState<number>(6);
   const [createNewEpisode, setCreateNewEpisode] = useState<boolean>(true);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(
@@ -96,7 +76,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
       setErrorMsg(
         mode === 'idea2drama'
           ? isZh
-            ? '请先输入一句话故事灵感，或点击上方的示例灵感快速体验'
+            ? '请先输入一句话故事构想'
             : 'Please enter a one-line story idea first'
           : isZh
             ? '请先粘贴需要拆解的小说或剧本正文'
@@ -231,46 +211,24 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
 
       {/* Mode-Specific Input Area */}
       {mode === 'idea2drama' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="sc-workshop-presets">
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {isZh ? '点选示例快速体验：' : 'Try a sample idea:'}
-            </span>
-            {SAMPLE_IDEAS_ZH.map((sample) => (
-              <button
-                key={sample.label}
-                type="button"
-                className="sc-btn sc-btn--sm sc-btn--pill"
-                onClick={() => {
-                  setIdeaText(sample.text);
-                  setGenre(sample.genre);
-                }}
-              >
-                <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>{sample.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <label className="sc-field">
-            <span className="sc-field__label">
-              {isZh ? '一句话故事灵感 / 核心冲突 *' : 'One-Sentence Story Idea *'}
-            </span>
-            <textarea
-              className="sc-textarea"
-              rows={3}
-              value={ideaText}
-              onChange={(e) => setIdeaText(e.target.value)}
-              placeholder={
-                isZh
-                  ? '例如：失忆法医在解剖台发现死者的手机里，存着自己十分钟后即将遇害的预言视频……'
-                  : 'e.g., A detective discovers the key witness holds a backup of a memory erased ten minutes ago...'
-              }
-            />
-          </label>
-        </div>
+        <label className="sc-field">
+          <span className="sc-field__label">
+            {isZh ? '一句话故事构想 / 核心冲突 *' : 'One-Sentence Story Idea *'}
+          </span>
+          <textarea
+            className="sc-textarea"
+            rows={4}
+            value={ideaText}
+            onChange={(e) => setIdeaText(e.target.value)}
+            placeholder={
+              isZh
+                ? '写下一句话故事核心或主要冲突……'
+                : 'Enter a one-line premise or core conflict...'
+            }
+          />
+        </label>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div
             style={{
               display: 'flex',
@@ -280,42 +238,26 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
               gap: 8,
             }}
           >
-            <div className="sc-workshop-presets">
-              <button
-                type="button"
-                className="sc-btn sc-btn--sm sc-btn--pill"
-                onClick={() => setNovelText(SAMPLE_NOVEL_ZH)}
-              >
-                <BookOpen size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>{isZh ? '填入示例小说段落' : 'Insert Sample Novel Passage'}</span>
-              </button>
-              <span className="sc-badge">
-                {isZh
-                  ? '新角色与新场地会自动补充进「角色与布景」'
-                  : 'Auto-adds new characters & sets into Cast & Sets'}
-              </span>
-            </div>
+            <span className="sc-field__label">
+              {isZh ? '粘贴小说章节或剧本正文 *' : 'Paste Novel Chapter or Scene Prose *'}
+            </span>
             <span className="sc-tabular" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {novelText.length} {isZh ? '字' : 'chars'}
             </span>
           </div>
 
-          <label className="sc-field">
-            <span className="sc-field__label">
-              {isZh ? '粘贴小说章节或剧本正文 *' : 'Paste Novel Chapter or Scene Prose *'}
-            </span>
-            <textarea
-              className="sc-textarea"
-              rows={6}
-              value={novelText}
-              onChange={(e) => setNovelText(e.target.value)}
-              placeholder={
-                isZh
-                  ? '直接粘贴小说正文，系统会自动识别人物对白与动作节拍，拆成排好正反打安全机位的分镜卡片……'
-                  : 'Paste novel prose and dialogue here to split into scenes, shots, and cast/set cards...'
-              }
-            />
-          </label>
+          <textarea
+            className="sc-textarea"
+            rows={6}
+            value={novelText}
+            onChange={(e) => setNovelText(e.target.value)}
+            aria-label={isZh ? '粘贴小说章节或剧本正文' : 'Paste Novel Chapter or Scene Prose'}
+            placeholder={
+              isZh
+                ? '直接粘贴小说正文，系统会自动识别人物对白与动作节拍，拆成排好安全机位的分镜卡片……'
+                : 'Paste novel prose and dialogue here to split into scenes, shots, and cast/set cards...'
+            }
+          />
         </div>
       )}
 
@@ -349,18 +291,19 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             className="sc-input"
             value={episodeTitle}
             onChange={(e) => setEpisodeTitle(e.target.value)}
-            placeholder={isZh ? '例如：第 2 集 · 雨夜暗巷回响' : 'e.g., Ep 02 · Neon Echoes'}
+            placeholder={isZh ? '留空将根据内容自动起名' : 'Leave blank to auto-name'}
           />
         </label>
       </div>
 
       <div className="sc-grid-2">
         <label className="sc-field">
-          <span className="sc-field__label">{isZh ? '题材与风格基调' : 'Genre & Tone'}</span>
+          <span className="sc-field__label">{isZh ? '题材与风格基调（选填）' : 'Genre & Tone (Optional)'}</span>
           <input
             className="sc-input"
             value={genre}
             onChange={(e) => setGenre(e.target.value)}
+            placeholder={isZh ? '选填，留空将根据内容自动判断' : 'Optional — leave blank to auto-detect'}
           />
         </label>
 
@@ -413,7 +356,7 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
             <div>
               {isZh ? '剧本文件：' : 'Screenplay: '}
-              <code>projects/{result.projectId}/{result.scriptRelativePath}</code>
+              <code>{result.projectId}/{result.scriptRelativePath}</code>
             </div>
             {result.addedCharacters.length > 0 || result.addedLocations.length > 0 ? (
               <div style={{ marginTop: 4 }}>

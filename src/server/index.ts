@@ -12,9 +12,14 @@ import {
   type LocalComputeSettings,
   type WsMessage,
 } from '../shared/types';
+import { STUDIO_DIRS } from '../shared/presets';
 import { registerM4Pipeline } from './extensions/m4PipelineExtension';
 import { registerM5Exporters } from './extensions/m5ExportersExtension';
 import { registerM6Story } from './extensions/m6StoryExtension';
+import {
+  attachGeminiBridgeHub,
+  isGeminiBridgeSocketRequest,
+} from './services/geminiBridgeHub';
 import { getCachedHardwareProfile, probeHardware } from './services/hardwareProfiler';
 import * as projectStore from './services/projectStore';
 
@@ -25,6 +30,8 @@ export interface ServerContext {
   broadcastWs: (msg: Omit<WsMessage, 'timestamp'> & { timestamp?: string }) => void;
   getHardwareProfile: (forceRefresh?: boolean) => Promise<HardwareProfile>;
   projectStore: typeof projectStore;
+  reconcileSyncHub?: () => Promise<void>;
+  withPausedSyncHub?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 export type ServerExtensionRegistrar = (ctx: ServerContext) => void | Promise<void>;
@@ -61,6 +68,8 @@ export async function createStageCutServer(
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
+  const bridgeSockets = new WeakSet<WebSocket>();
+
   const broadcastWs: ServerContext['broadcastWs'] = (partial) => {
     const fullMessage: WsMessage = {
       ...partial,
@@ -68,13 +77,26 @@ export async function createStageCutServer(
     };
     const serialized = JSON.stringify(fullMessage);
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
+      if (!bridgeSockets.has(client) && client.readyState === WebSocket.OPEN) {
         client.send(serialized);
       }
     }
   };
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
+    if (isGeminiBridgeSocketRequest(request)) {
+      bridgeSockets.add(socket);
+      socket.send(
+        JSON.stringify({
+          type: 'connected',
+          role: 'gemini-bridge',
+          message: 'StageCut Gemini Bridge WebSocket connected',
+          timestamp: new Date().toISOString(),
+        }),
+      );
+      return;
+    }
+
     const welcome: WsMessage = {
       type: 'connected',
       message: 'StageCut Studio WebSocket connected',
@@ -96,20 +118,49 @@ export async function createStageCutServer(
   app.use(cors());
   app.use(express.json({ limit: '30mb' }));
 
-  // Ensure projects root & settings are initialized
-  await projectStore.ensureProjectsRoot();
+  // Initialize settings first (probes Google Drive root / config override) then ensure directory exists
   await projectStore.getSettings();
+  await projectStore.ensureProjectsRoot();
 
-  // Static mount `/media` -> `projects/` with CORS-clean headers for WebGL canvas & <video>
-  app.use(
-    '/media',
-    express.static(projectStore.PROJECTS_ROOT, {
-      setHeaders: (res) => {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Cache-Control', 'no-cache');
-      },
-    }),
-  );
+  // Dynamic static mount `/media` -> active `projectStore.getProjectsRoot()` with Unicode decode & traversal guard
+  let cachedMediaRoot = '';
+  let cachedMediaStatic: ReturnType<typeof express.static> | null = null;
+
+  app.use('/media', (req: Request, res: Response, next) => {
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(req.path);
+    } catch {
+      res.status(400).json({ error: 'Malformed media URL encoding' });
+      return;
+    }
+    if (decodedPath.includes('\0')) {
+      res.status(400).json({ error: 'Invalid media path' });
+      return;
+    }
+
+    const resolvedBase = path.resolve(projectStore.getProjectsRoot());
+    const cleanRel = decodedPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const resolvedTarget = path.resolve(resolvedBase, ...cleanRel.split('/').filter(Boolean));
+    if (
+      resolvedTarget !== resolvedBase &&
+      !resolvedTarget.startsWith(`${resolvedBase}${path.sep}`)
+    ) {
+      res.status(403).json({ error: 'Forbidden media path' });
+      return;
+    }
+
+    if (!cachedMediaStatic || cachedMediaRoot !== resolvedBase) {
+      cachedMediaRoot = resolvedBase;
+      cachedMediaStatic = express.static(resolvedBase, {
+        setHeaders: (staticRes) => {
+          staticRes.setHeader('Access-Control-Allow-Origin', '*');
+          staticRes.setHeader('Cache-Control', 'no-cache');
+        },
+      });
+    }
+    cachedMediaStatic(req, res, next);
+  });
 
   const ctx: ServerContext = {
     app,
@@ -119,6 +170,9 @@ export async function createStageCutServer(
     getHardwareProfile: probeHardware,
     projectStore,
   };
+
+  // Attach Gemini Browser Bridge Hub before registering extensions
+  attachGeminiBridgeHub(ctx);
 
   // Mount M4 (SyncHub, Downloads Focus Auto-Ingest, Audio & Local Compute) and
   // M5 (FCPXML / JianYing / FFmpeg Exporters & Script Workshop) before core routes
@@ -134,81 +188,114 @@ export async function createStageCutServer(
   // Core M1 REST Endpoints
   // ==========================================================================
 
-  app.get('/api/health', async (_req: Request, res: Response) => {
-    const hw = getCachedHardwareProfile() ?? (await probeHardware());
-    res.json({
-      ok: true,
-      status: 'ok',
-      name: 'stagecut',
-      version: '0.1.0',
-      hardwareTier: hw.tier,
-      preferredEncoder: hw.preferredEncoder,
-      timestamp: new Date().toISOString(),
-    });
-  });
+  const wrapAsync =
+    (handler: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: (err?: unknown) => void): void => {
+      Promise.resolve(handler(req, res)).catch((err: unknown) => {
+        if (res.headersSent) {
+          next(err);
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ error: message });
+      });
+    };
 
-  app.get('/api/hardware', async (req: Request, res: Response) => {
-    const force = req.query.refresh === '1' || req.query.refresh === 'true';
-    const profile = await probeHardware(force);
-    if (force) {
-      broadcastWs({ type: 'hardware:updated', message: profile.summaryZh });
-    }
-    res.json(profile);
-  });
+  app.get(
+    '/api/health',
+    wrapAsync(async (_req: Request, res: Response) => {
+      const hw = getCachedHardwareProfile() ?? (await probeHardware());
+      res.json({
+        ok: true,
+        status: 'ok',
+        name: 'stagecut',
+        version: '0.1.0',
+        hardwareTier: hw.tier,
+        preferredEncoder: hw.preferredEncoder,
+        timestamp: new Date().toISOString(),
+      });
+    }),
+  );
 
-  const handleSaveSettings = async (req: Request, res: Response): Promise<void> => {
+  app.get(
+    '/api/hardware',
+    wrapAsync(async (req: Request, res: Response) => {
+      const force = req.query.refresh === '1' || req.query.refresh === 'true';
+      const profile = await probeHardware(force);
+      if (force) {
+        broadcastWs({ type: 'hardware:updated', message: profile.summaryZh });
+      }
+      res.json(profile);
+    }),
+  );
+
+  const handleSaveSettings = wrapAsync(async (req: Request, res: Response): Promise<void> => {
     const patch = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Partial<LocalComputeSettings>;
     const saved = await projectStore.saveSettings(patch);
+    await projectStore.ensureProjectsRoot();
+    await ctx.reconcileSyncHub?.();
     broadcastWs({ type: 'settings:updated' });
     res.json(saved);
-  };
-
-  app.get('/api/settings', async (_req: Request, res: Response) => {
-    const settings = await projectStore.getSettings();
-    res.json(settings);
   });
+
+  app.get(
+    '/api/settings',
+    wrapAsync(async (_req: Request, res: Response) => {
+      const settings = await projectStore.getSettings();
+      res.json(settings);
+    }),
+  );
 
   app.put('/api/settings', handleSaveSettings);
   app.post('/api/settings', handleSaveSettings);
 
-  app.get('/api/projects', async (_req: Request, res: Response) => {
-    const projects = await projectStore.listProjects();
-    res.json(projects);
-  });
+  app.get(
+    '/api/projects',
+    wrapAsync(async (_req: Request, res: Response) => {
+      const projects = await projectStore.listProjects();
+      res.json(projects);
+    }),
+  );
 
-  app.post('/api/projects', async (req: Request, res: Response) => {
-    const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
-      string,
-      unknown
-    >;
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!title) {
-      res.status(400).json({ error: 'Project title is required / 剧集名称不能为空' });
-      return;
-    }
-    const created = await projectStore.createProject({
-      id: typeof body.id === 'string' ? body.id : undefined,
-      title,
-      synopsis: typeof body.synopsis === 'string' ? body.synopsis : undefined,
-      aspectRatio: isAspectRatio(body.aspectRatio) ? body.aspectRatio : '9:16',
-      fps: typeof body.fps === 'number' ? body.fps : 24,
-      stylePrompt: typeof body.stylePrompt === 'string' ? body.stylePrompt : undefined,
-    });
-    broadcastWs({ type: 'project:updated', projectId: created.id });
-    res.status(201).json(created);
-  });
+  app.post(
+    '/api/projects',
+    wrapAsync(async (req: Request, res: Response) => {
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title) {
+        res.status(400).json({ error: 'Project title is required / 剧集名称不能为空' });
+        return;
+      }
+      const created = await projectStore.createProject({
+        id: typeof body.id === 'string' ? body.id : undefined,
+        title,
+        synopsis: typeof body.synopsis === 'string' ? body.synopsis : undefined,
+        aspectRatio: isAspectRatio(body.aspectRatio) ? body.aspectRatio : '9:16',
+        fps: typeof body.fps === 'number' ? body.fps : 24,
+        stylePrompt: typeof body.stylePrompt === 'string' ? body.stylePrompt : undefined,
+      });
+      broadcastWs({ type: 'project:updated', projectId: created.id });
+      res.status(201).json(created);
+    }),
+  );
 
-  app.get('/api/projects/:id', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    res.json(project);
-  });
+  app.get(
+    '/api/projects/:id',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      res.json(project);
+    }),
+  );
 
-  const handleUpdateProject = async (req: Request, res: Response): Promise<void> => {
+  const handleUpdateProject = wrapAsync(async (req: Request, res: Response): Promise<void> => {
     const projectId = String(req.params.id ?? '');
     const patch = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
       string,
@@ -221,48 +308,59 @@ export async function createStageCutServer(
     }
     broadcastWs({ type: 'project:updated', projectId: updated.id });
     res.json(updated);
-  };
+  });
 
   app.put('/api/projects/:id', handleUpdateProject);
   app.patch('/api/projects/:id', handleUpdateProject);
 
-  app.delete('/api/projects/:id', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const ok = await projectStore.deleteProject(projectId);
-    if (!ok) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    broadcastWs({ type: 'project:updated', projectId });
-    res.json({ ok: true, deletedId: projectId });
-  });
+  app.delete(
+    '/api/projects/:id',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const ok = ctx.withPausedSyncHub
+        ? await ctx.withPausedSyncHub(() => projectStore.deleteProject(projectId))
+        : await projectStore.deleteProject(projectId);
+      if (!ok) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      broadcastWs({ type: 'project:updated', projectId });
+      res.json({ ok: true, deletedId: projectId });
+    }),
+  );
 
-  app.get('/api/projects/:id/bible', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const bible = await projectStore.getBible(project.id);
-    res.json(bible);
-  });
+  app.get(
+    '/api/projects/:id/bible',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const bible = await projectStore.getBible(project.id);
+      res.json(bible);
+    }),
+  );
 
-  app.put('/api/projects/:id/bible', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const saved = await projectStore.saveBible(project.id, req.body);
-    broadcastWs({ type: 'bible:updated', projectId: project.id });
-    res.json(saved);
-  });
+  app.put(
+    '/api/projects/:id/bible',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const saved = await projectStore.saveBible(project.id, req.body);
+      broadcastWs({ type: 'bible:updated', projectId: project.id });
+      res.json(saved);
+    }),
+  );
 
   app.get(
     '/api/projects/:id/episodes/:epId/storyboard',
-    async (req: Request, res: Response) => {
+    wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
       const epId = String(req.params.epId ?? 'ep01');
       const project = await projectStore.getProject(projectId);
@@ -272,12 +370,12 @@ export async function createStageCutServer(
       }
       const sb = await projectStore.getStoryboard(project.id, epId);
       res.json(sb);
-    },
+    }),
   );
 
   app.put(
     '/api/projects/:id/episodes/:epId/storyboard',
-    async (req: Request, res: Response) => {
+    wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
       const epId = String(req.params.epId ?? 'ep01');
       const project = await projectStore.getProject(projectId);
@@ -292,12 +390,12 @@ export async function createStageCutServer(
         episodeId: epId,
       });
       res.json(saved);
-    },
+    }),
   );
 
   app.get(
     '/api/projects/:id/episodes/:epId/scenes/:scId/stage-layout',
-    async (req: Request, res: Response) => {
+    wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
       const epId = String(req.params.epId ?? 'ep01');
       const scId = String(req.params.scId ?? 'sc01');
@@ -308,12 +406,12 @@ export async function createStageCutServer(
       }
       const layout = await projectStore.getStageLayout(project.id, epId, scId);
       res.json(layout);
-    },
+    }),
   );
 
   app.put(
     '/api/projects/:id/episodes/:epId/scenes/:scId/stage-layout',
-    async (req: Request, res: Response) => {
+    wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
       const epId = String(req.params.epId ?? 'ep01');
       const scId = String(req.params.scId ?? 'sc01');
@@ -330,81 +428,90 @@ export async function createStageCutServer(
         sceneId: scId,
       });
       res.json(saved);
-    },
+    }),
   );
 
-  app.get('/api/projects/:id/queue', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const queue = await projectStore.getQueue(project.id);
-    res.json(queue);
-  });
+  app.get(
+    '/api/projects/:id/queue',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const queue = await projectStore.getQueue(project.id);
+      res.json(queue);
+    }),
+  );
 
-  app.put('/api/projects/:id/queue', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const saved = await projectStore.saveQueue(project.id, req.body);
-    broadcastWs({ type: 'queue:updated', projectId: project.id });
-    res.json(saved);
-  });
+  app.put(
+    '/api/projects/:id/queue',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const saved = await projectStore.saveQueue(project.id, req.body);
+      broadcastWs({ type: 'queue:updated', projectId: project.id });
+      res.json(saved);
+    }),
+  );
 
-  app.post('/api/projects/:id/queue', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const body = req.body as unknown;
-    const rawTasks = Array.isArray(body)
-      ? body
-      : typeof body === 'object' &&
-          body !== null &&
-          Array.isArray((body as Record<string, unknown>).tasks)
-        ? ((body as Record<string, unknown>).tasks as unknown[])
-        : [body];
+  app.post(
+    '/api/projects/:id/queue',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const body = req.body as unknown;
+      const rawTasks = Array.isArray(body)
+        ? body
+        : typeof body === 'object' &&
+            body !== null &&
+            Array.isArray((body as Record<string, unknown>).tasks)
+          ? ((body as Record<string, unknown>).tasks as unknown[])
+          : [body];
 
-    const validInputs: projectStore.NewQueueTaskInput[] = rawTasks
-      .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
-      .map((t) => ({
-        type:
-          typeof t.type === 'string'
-            ? (t.type as projectStore.NewQueueTaskInput['type'])
-            : 'shot_keyframe_a',
-        episodeId: typeof t.episodeId === 'string' ? t.episodeId : undefined,
-        sceneId: typeof t.sceneId === 'string' ? t.sceneId : undefined,
-        shotId: typeof t.shotId === 'string' ? t.shotId : undefined,
-        targetAssetId: typeof t.targetAssetId === 'string' ? t.targetAssetId : undefined,
-        variantId: typeof t.variantId === 'string' ? t.variantId : undefined,
-        aspectRatio: isAspectRatio(t.aspectRatio) ? t.aspectRatio : project.aspectRatio,
-        title: typeof t.title === 'string' ? t.title : 'AI Asset Task',
-        prompt: typeof t.prompt === 'string' ? t.prompt : '',
-        referenceImages: Array.isArray(t.referenceImages)
-          ? t.referenceImages.filter((x): x is string => typeof x === 'string')
-          : [],
-        outputRelativePath:
-          typeof t.outputRelativePath === 'string'
-            ? t.outputRelativePath
-            : `bible/uploads/generated_${Date.now()}.png`,
-      }));
+      const validInputs: projectStore.NewQueueTaskInput[] = rawTasks
+        .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+        .map((t) => ({
+          type:
+            typeof t.type === 'string'
+              ? (t.type as projectStore.NewQueueTaskInput['type'])
+              : 'shot_keyframe_a',
+          episodeId: typeof t.episodeId === 'string' ? t.episodeId : undefined,
+          sceneId: typeof t.sceneId === 'string' ? t.sceneId : undefined,
+          shotId: typeof t.shotId === 'string' ? t.shotId : undefined,
+          targetAssetId: typeof t.targetAssetId === 'string' ? t.targetAssetId : undefined,
+          variantId: typeof t.variantId === 'string' ? t.variantId : undefined,
+          aspectRatio: isAspectRatio(t.aspectRatio) ? t.aspectRatio : project.aspectRatio,
+          title: typeof t.title === 'string' ? t.title : 'AI Asset Task',
+          prompt: typeof t.prompt === 'string' ? t.prompt : '',
+          referenceImages: Array.isArray(t.referenceImages)
+            ? t.referenceImages.filter((x): x is string => typeof x === 'string')
+            : [],
+          outputRelativePath:
+            typeof t.outputRelativePath === 'string'
+              ? t.outputRelativePath
+              : `${STUDIO_DIRS.mastersUploads}/generated_${Date.now()}.png`,
+        }));
 
-    const updated = await projectStore.enqueueTasks(project.id, validInputs);
-    broadcastWs({ type: 'queue:updated', projectId: project.id });
-    res.status(201).json(updated);
-  });
+      const updated = await projectStore.enqueueTasks(project.id, validInputs);
+      broadcastWs({ type: 'queue:updated', projectId: project.id });
+      res.status(201).json(updated);
+    }),
+  );
 
   app.post(
     '/api/projects/:id/upload',
     uploadMiddleware.single('file'),
-    async (req: Request, res: Response) => {
+    wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
       const project = await projectStore.getProject(projectId);
       if (!project) {
@@ -432,42 +539,45 @@ export async function createStageCutServer(
         relativePath: saved.relativePath,
       });
       res.status(201).json(saved);
-    },
+    }),
   );
 
-  app.post('/api/projects/:id/blockout', async (req: Request, res: Response) => {
-    const projectId = String(req.params.id ?? '');
-    const project = await projectStore.getProject(projectId);
-    if (!project) {
-      res.status(404).json({ error: `Project not found: ${projectId}` });
-      return;
-    }
-    const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
-      string,
-      unknown
-    >;
-    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
-    const shotId = typeof body.shotId === 'string' ? body.shotId : 'shot_01';
-    if (!dataUrl) {
-      res.status(400).json({ error: 'Missing base64 PNG field "dataUrl"' });
-      return;
-    }
-    const saved = await projectStore.saveBlockoutPng({
-      projectId: project.id,
-      episodeId: typeof body.episodeId === 'string' ? body.episodeId : project.defaultEpisodeId,
-      shotId,
-      slot: body.slot === 'B' ? 'B' : 'A',
-      dataUrl,
-      updateStoryboard: body.updateStoryboard !== false,
-    });
-    broadcastWs({
-      type: 'storyboard:updated',
-      projectId: project.id,
-      shotId,
-      relativePath: saved.relativePath,
-    });
-    res.status(201).json(saved);
-  });
+  app.post(
+    '/api/projects/:id/blockout',
+    wrapAsync(async (req: Request, res: Response) => {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+      const shotId = typeof body.shotId === 'string' ? body.shotId : 'shot_01';
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Missing base64 PNG field "dataUrl"' });
+        return;
+      }
+      const saved = await projectStore.saveBlockoutPng({
+        projectId: project.id,
+        episodeId: typeof body.episodeId === 'string' ? body.episodeId : project.defaultEpisodeId,
+        shotId,
+        slot: body.slot === 'B' ? 'B' : 'A',
+        dataUrl,
+        updateStoryboard: body.updateStoryboard !== false,
+      });
+      broadcastWs({
+        type: 'storyboard:updated',
+        projectId: project.id,
+        shotId,
+        relativePath: saved.relativePath,
+      });
+      res.status(201).json(saved);
+    }),
+  );
 
   // Frontend hosting: Vite middleware in dev, dist/client static SPA in --prod
   if (isProd) {

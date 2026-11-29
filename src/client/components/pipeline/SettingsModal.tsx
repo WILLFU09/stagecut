@@ -2,8 +2,10 @@ import {
   Activity,
   Check,
   CheckCircle2,
+  CloudUpload,
   Cpu,
   FolderDown,
+  FolderOpen,
   Mic,
   RefreshCw,
   Save,
@@ -12,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { STUDIO_DIRS } from '../../../shared/presets';
 import {
   SCHEMA_VERSION,
   type EncoderOverride,
@@ -45,6 +48,8 @@ export interface SettingsModalProps {
 
 const DEFAULT_SETTINGS: LocalComputeSettings = {
   schemaVersion: SCHEMA_VERSION,
+  projectsRootDir: '',
+  googleDriveSyncDir: '',
   downloadsWatchDir: '',
   autoIngestDownloads: true,
   jianyingDraftRoot: '',
@@ -302,6 +307,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </>
         ) : null}
+      </div>
+
+      {/* 1b. Google Drive One-Click Sync Target & Fast Local Workspace */}
+      <div className="sc-settings-section">
+        <div className="sc-settings-section__header">
+          <h3 className="sc-settings-section__title">
+            <CloudUpload size={16} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
+            <span>
+              {isZh
+                ? 'Google Drive 一键同步与本地工作区目录'
+                : 'Google Drive Sync & Local Workspace'}
+            </span>
+          </h3>
+        </div>
+
+        <label className="sc-field">
+          <span className="sc-field__label">
+            {isZh
+              ? 'Google Drive 一键同步目标目录（G: 盘）'
+              : 'Google Drive Sync Target Directory'}
+          </span>
+          <input
+            className="sc-input sc-mono"
+            aria-label={
+              isZh
+                ? 'Google Drive 一键同步目标目录（G: 盘）'
+                : 'Google Drive Sync Target Directory'
+            }
+            value={draft.googleDriveSyncDir ?? ''}
+            onChange={(e) => setDraft({ ...draft, googleDriveSyncDir: e.target.value })}
+            placeholder={`G:\\我的云端硬盘\\${STUDIO_DIRS.rootFolderName}`}
+          />
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+            {isZh
+              ? '点击工作台「同步到 G 盘」按键时，会把整部戏按 01~07 中文规范目录镜像备份到这里（同步后手机与 Google Colab 均可直接读取）。'
+              : 'Clicking "Sync Drive" mirrors the entire project into 01–07 Chinese folders here for mobile and Google Colab access.'}
+          </span>
+        </label>
+
+        <label className="sc-field" style={{ marginTop: 12 }}>
+          <span
+            className="sc-field__label"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <FolderOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {isZh ? '剧集工程本地工作区目录' : 'Local Projects Workspace Directory'}
+            </span>
+          </span>
+          <input
+            className="sc-input sc-mono"
+            aria-label={
+              isZh ? '剧集工程本地工作区目录路径' : 'Local Projects Workspace Directory Path'
+            }
+            value={draft.projectsRootDir ?? ''}
+            onChange={(e) => setDraft({ ...draft, projectsRootDir: e.target.value })}
+            placeholder="./projects"
+          />
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+            {isZh
+              ? '平时本地极速读写不卡顿，所有剧集默认保存在本机硬盘。'
+              : 'Keeps daily reading and writing blazing fast on your local disk without cloud-drive stalls.'}
+          </span>
+        </label>
       </div>
 
       {/* 2. Downloads Focus Auto-Ingest */}
@@ -605,8 +674,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </h3>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 {isZh
-                  ? `删除《${activeProject.title}》将一并移除本地目录 projects/${activeProject.id}，操作不可恢复。`
-                  : `Deleting "${activeProject.title}" permanently removes projects/${activeProject.id} from disk.`}
+                  ? `删除《${activeProject.title}》将一并移除本地工程目录 ${
+                      draft.projectsRootDir?.trim()
+                        ? `${draft.projectsRootDir.trim()}\\${activeProject.id}`
+                        : `projects/${activeProject.id}`
+                    }，操作不可恢复。`
+                  : `Deleting "${activeProject.title}" permanently removes ${
+                      draft.projectsRootDir?.trim()
+                        ? `${draft.projectsRootDir.trim()}/${activeProject.id}`
+                        : `projects/${activeProject.id}`
+                    } from disk.`}
               </span>
             </div>
 

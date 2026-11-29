@@ -192,6 +192,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(STORAGE_KEY, lang);
       document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.title = lang === 'zh' ? 'StageCut · 导演工作台' : 'StageCut · Director workspace';
     }
   }, [lang]);
 

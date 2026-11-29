@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { STUDIO_DIRS } from '../../shared/presets';
 import {
   ASPECT_SPECS,
   type AspectSpec,
@@ -10,7 +11,12 @@ import {
   type ShotItem,
   type Storyboard,
 } from '../../shared/types';
-import { getProjectDir, sanitizeSlug } from '../services/projectStore';
+import {
+  getEpisodeExportHistoryPath,
+  getEpisodeSlatesDir,
+  getProjectDir,
+  sanitizeSlug,
+} from '../services/projectStore';
 
 export const EXPORT_FPS = 24 as const;
 export const FCPXML_FRAME_NUM = 100 as const;
@@ -54,9 +60,27 @@ export async function resolveProjectRelativeFile(
 
   let candidateAbs: string;
   const mediaPrefix = `/media/${safeId}/`;
-  if (trimmed.startsWith(mediaPrefix)) {
-    const sub = trimmed.slice(mediaPrefix.length);
-    candidateAbs = path.join(projectDir, ...sub.split('/'));
+  const encodedPrefix = `/media/${encodeURIComponent(safeId)}/`;
+  if (trimmed.startsWith(mediaPrefix) || trimmed.startsWith(encodedPrefix) || trimmed.startsWith('/media/')) {
+    const rawAfterMedia = trimmed.startsWith(mediaPrefix)
+      ? trimmed.slice(mediaPrefix.length)
+      : trimmed.startsWith(encodedPrefix)
+        ? trimmed.slice(encodedPrefix.length)
+        : (() => {
+            const after = trimmed.slice('/media/'.length);
+            const idx = after.indexOf('/');
+            return idx >= 0 ? after.slice(idx + 1) : '';
+          })();
+    let decodedSub = rawAfterMedia;
+    try {
+      decodedSub = rawAfterMedia
+        .split('/')
+        .map((seg) => decodeURIComponent(seg))
+        .join('/');
+    } catch {
+      // Keep raw subpath if percent decoding fails
+    }
+    candidateAbs = path.join(projectDir, ...decodedSub.split('/').filter(Boolean));
   } else if (path.isAbsolute(trimmed)) {
     candidateAbs = trimmed;
   } else {
@@ -174,10 +198,9 @@ export function buildFallbackSlatePngBuffer(
   ]);
 }
 
-export function getEpisodeExportDir(projectId: string, episodeId: string): string {
+export function getEpisodeExportDir(projectId: string, _episodeId = 'ep01'): string {
   const safeId = sanitizeSlug(projectId);
-  const safeEp = sanitizeSlug(episodeId, 'ep01');
-  return path.join(getProjectDir(safeId), 'episodes', safeEp, 'exports');
+  return path.join(getProjectDir(safeId), STUDIO_DIRS.exports);
 }
 
 export function getEffectiveShotFrames(shot: ShotItem): {
@@ -226,7 +249,7 @@ export async function resolveEpisodeTimeline(params: {
 }> {
   const { project, storyboard, bible, exportDir, warnings } = params;
   const aspectSpec = ASPECT_SPECS[project.aspectRatio] ?? ASPECT_SPECS['16:9'];
-  const slateDir = path.join(exportDir, '_slates');
+  const slateDir = getEpisodeSlatesDir(project.id, storyboard.episodeId);
   await fs.mkdir(exportDir, { recursive: true });
 
   const orderedShots = [...storyboard.shots].sort((a, b) => a.index - b.index);
@@ -386,24 +409,37 @@ export async function recordExportHistory(
   episodeId: string,
   result: ExportResult,
 ): Promise<ExportResult[]> {
-  const exportDir = getEpisodeExportDir(projectId, episodeId);
-  await fs.mkdir(exportDir, { recursive: true });
-  const historyPath = path.join(exportDir, HISTORY_FILE_NAME);
+  const historyPath = getEpisodeExportHistoryPath(projectId, episodeId);
+  await fs.mkdir(path.dirname(historyPath), { recursive: true });
+
+  const legacyPaths = [
+    path.join(
+      getProjectDir(sanitizeSlug(projectId)),
+      'episodes',
+      sanitizeSlug(episodeId, 'ep01'),
+      'exports',
+      HISTORY_FILE_NAME,
+    ),
+    path.join(getEpisodeExportDir(projectId, episodeId), HISTORY_FILE_NAME),
+  ];
 
   let existing: ExportResult[] = [];
-  try {
-    const raw = JSON.parse(await fs.readFile(historyPath, 'utf8')) as unknown;
-    if (Array.isArray(raw)) {
-      existing = raw.filter(
-        (entry): entry is ExportResult =>
-          typeof entry === 'object' &&
-          entry !== null &&
-          typeof (entry as Record<string, unknown>).format === 'string' &&
-          typeof (entry as Record<string, unknown>).outputPath === 'string',
-      );
+  for (const candidatePath of [historyPath, ...legacyPaths]) {
+    try {
+      const raw = JSON.parse(await fs.readFile(candidatePath, 'utf8')) as unknown;
+      if (Array.isArray(raw)) {
+        existing = raw.filter(
+          (entry): entry is ExportResult =>
+            typeof entry === 'object' &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>).format === 'string' &&
+            typeof (entry as Record<string, unknown>).outputPath === 'string',
+        );
+        if (existing.length > 0) break;
+      }
+    } catch {
+      // Try next history path
     }
-  } catch {
-    existing = [];
   }
 
   const next = [
@@ -421,29 +457,42 @@ export async function listEpisodeExports(
   projectId: string,
   episodeId: string,
 ): Promise<ExportResult[]> {
-  const exportDir = getEpisodeExportDir(projectId, episodeId);
-  const historyPath = path.join(exportDir, HISTORY_FILE_NAME);
-  try {
-    const raw = JSON.parse(await fs.readFile(historyPath, 'utf8')) as unknown;
-    if (!Array.isArray(raw)) return [];
-    const verified: ExportResult[] = [];
-    for (const item of raw) {
-      if (
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as Record<string, unknown>).outputPath === 'string'
-      ) {
-        const candidate = item as ExportResult;
-        try {
-          await fs.access(candidate.outputPath);
-          verified.push(candidate);
-        } catch {
-          // Skip stale deleted export entry
+  const candidatePaths = [
+    getEpisodeExportHistoryPath(projectId, episodeId),
+    path.join(
+      getProjectDir(sanitizeSlug(projectId)),
+      'episodes',
+      sanitizeSlug(episodeId, 'ep01'),
+      'exports',
+      HISTORY_FILE_NAME,
+    ),
+    path.join(getEpisodeExportDir(projectId, episodeId), HISTORY_FILE_NAME),
+  ];
+
+  for (const historyPath of candidatePaths) {
+    try {
+      const raw = JSON.parse(await fs.readFile(historyPath, 'utf8')) as unknown;
+      if (!Array.isArray(raw)) continue;
+      const verified: ExportResult[] = [];
+      for (const item of raw) {
+        if (
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as Record<string, unknown>).outputPath === 'string'
+        ) {
+          const candidate = item as ExportResult;
+          try {
+            await fs.access(candidate.outputPath);
+            verified.push(candidate);
+          } catch {
+            // Skip stale deleted export entry
+          }
         }
       }
+      return verified;
+    } catch {
+      // Try fallback history path
     }
-    return verified;
-  } catch {
-    return [];
   }
+  return [];
 }

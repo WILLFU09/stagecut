@@ -28,17 +28,40 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function toMediaUrl(projectId: string, relativePath?: string): string {
-  if (!relativePath) return '';
+  if (!relativePath || !relativePath.trim()) return '';
+  const trimmed = relativePath.trim();
   if (
-    relativePath.startsWith('http://') ||
-    relativePath.startsWith('https://') ||
-    relativePath.startsWith('/media/') ||
-    relativePath.startsWith('data:')
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:')
   ) {
-    return relativePath;
+    return trimmed;
   }
-  const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
-  return `/media/${encodeURIComponent(projectId)}/${cleanRel}`;
+  if (trimmed.startsWith('/media/')) {
+    const needsEncoding = /[^\x21-\x7e]|\s/.test(trimmed);
+    if (!needsEncoding) {
+      return trimmed;
+    }
+    const rest = trimmed.slice('/media/'.length).replace(/\\/g, '/');
+    const encodedRest = rest
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => {
+        try {
+          return encodeURIComponent(decodeURIComponent(seg));
+        } catch {
+          return encodeURIComponent(seg);
+        }
+      })
+      .join('/');
+    return `/media/${encodedRest}`;
+  }
+  const cleanRel = trimmed.replace(/\\/g, '/').replace(/^\/+/, '');
+  const encodedSegments = cleanRel
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment));
+  return `/media/${encodeURIComponent(projectId)}/${encodedSegments.join('/')}`;
 }
 
 export function fetchHardware(refresh = false): Promise<HardwareProfile> {

@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { STUDIO_DIRS } from '../../shared/presets';
 import type { ExportResult, ProjectMeta, SeriesBible, Storyboard } from '../../shared/types';
-import { sanitizeSlug } from '../services/projectStore';
+import { encodeMediaUrl, sanitizeSlug } from '../services/projectStore';
 import {
   buildSrtFromTimeline,
   escapeXml,
@@ -247,7 +248,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     projectId: safeProjectId,
     episodeId: safeEpisodeId,
     outputPath: fcpxmlAbsPath,
-    relativeUrl: `/media/${safeProjectId}/episodes/${safeEpisodeId}/exports/${fcpxmlFileName}`,
+    relativeUrl: encodeMediaUrl(safeProjectId, path.posix.join(STUDIO_DIRS.exports, fcpxmlFileName)),
     subtitlePath: srtAbsPath,
     durationSec: totalDurationSec,
     shotCount: items.length,

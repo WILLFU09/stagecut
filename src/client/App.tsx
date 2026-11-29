@@ -5,6 +5,9 @@ import {
   SCHEMA_VERSION,
   type AgentQueueFile,
   type AspectRatio,
+  type GeminiBridgeStatus,
+  type GeminiCoachSession,
+  type GoogleDriveSyncStatus,
   type HardwareProfile,
   type LocalComputeSettings,
   type ProjectMeta,
@@ -46,7 +49,8 @@ import {
 } from './components/pipeline/pipelineApi';
 import { SettingsModal } from './components/pipeline/SettingsModal';
 import { SeriesBibleView } from './components/SeriesBibleView';
-import { DualScreenStage3D } from './components/stage3d/DualScreenStage3D';
+import { StageViewport } from './components/stage3d/StageViewport';
+import { ShotLensLabel } from './components/stage3d/shotCameraDraft';
 import {
   buildDeduplicatedShotQueueDrafts,
   buildFlowClipboardPackage,
@@ -58,9 +62,17 @@ import {
   type CabinTab,
 } from './components/storyboard/StoryboardView';
 import {
+  fetchBridgeStatusApi,
+  fetchCoachSessionApi,
+  fetchDriveSyncStatusApi,
   fetchStoryBlueprintApi,
+  GeminiBridgeModal,
   getPhaseMeta,
+  normalizeBridgeStatus,
+  openGeminiWebTabApi,
+  openProjectDriveFolderApi,
   StoryStudioView,
+  syncProjectToDriveApi,
 } from './components/story';
 import { TimelineDock } from './components/timeline/TimelineDock';
 import { I18nProvider, useI18n } from './i18n';
@@ -76,6 +88,10 @@ const EMPTY_BIBLE: SeriesBible = {
 const StudioShell: React.FC = () => {
   const { lang, t } = useI18n();
   const isZh = lang === 'zh';
+  const [bootstrap, setBootstrap] = useState<
+    { status: 'loading' | 'ready' } | { status: 'failed'; message: string }
+  >({ status: 'loading' });
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
 
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [settings, setSettings] = useState<LocalComputeSettings | null>(null);
@@ -86,11 +102,32 @@ const StudioShell: React.FC = () => {
 
   const [storyBlueprint, setStoryBlueprint] = useState<StoryBlueprint | null>(null);
   const [storyViewingPhase, setStoryViewingPhase] = useState<StoryPhaseId>('outline');
+  const [storyStudioMode, setStoryStudioMode] = useState<'coach' | 'classic'>('coach');
+  const [bridgeStatus, setBridgeStatus] = useState<GeminiBridgeStatus | null>(null);
+  const [coachSession, setCoachSession] = useState<GeminiCoachSession | null>(null);
+  const [streamingCoach, setStreamingCoach] = useState<{
+    stepNumber: number;
+    markdown: string;
+    conversationUrl?: string;
+  } | null>(null);
+  const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
+
   const [bible, setBible] = useState<SeriesBible>(EMPTY_BIBLE);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
-  const [stageLayout, setStageLayout] = useState<StageLayout | null>(null);
-  const [activeSceneId, setActiveSceneId] = useState<string>('sc01');
+  const [fallbackSceneId, setFallbackSceneId] = useState('sc01');
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
+  const activeStageShot = storyboard?.shots.find((shot) => shot.id === selectedShotId)
+    ?? (selectedShotId ? storyboard?.shots[0] : storyboard?.shots.find((shot) => shot.sceneId === fallbackSceneId))
+    ?? null;
+  const activeSceneId = activeStageShot?.sceneId ?? fallbackSceneId;
+  const activeScene = storyboard?.scenes.find((scene) => scene.id === activeSceneId);
+  const stageKey = JSON.stringify([activeProjectId, activeEpisodeId, activeSceneId]);
+  const [loadedStage, setLoadedStage] = useState<{ key: string; layout?: StageLayout; error?: string } | null>(null);
+  const stageLayout = loadedStage?.key === stageKey ? loadedStage.layout ?? null : null;
+  const stageError = loadedStage?.key === stageKey ? loadedStage.error : undefined;
+  const [layoutRevision, setLayoutRevision] = useState(0);
+  const refreshStage = useCallback(() => setLayoutRevision((version) => version + 1), []);
+  const bundleRequest = useRef(0);
   const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [queue, setQueue] = useState<AgentQueueFile | null>(null);
 
@@ -99,7 +136,24 @@ const StudioShell: React.FC = () => {
   const [cabinInitialTab, setCabinInitialTab] = useState<CabinTab | undefined>(undefined);
 
   const [toast, setToast] = useState<string>('');
+  const [toastVisible, setToastVisible] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
+
+  const [driveSyncStatus, setDriveSyncStatus] = useState<GoogleDriveSyncStatus | null>(null);
+  const [driveSyncBusy, setDriveSyncBusy] = useState<boolean>(false);
+  const [driveSyncedFlash, setDriveSyncedFlash] = useState<boolean>(false);
+  const driveFlashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      if (driveFlashTimerRef.current !== null) {
+        window.clearTimeout(driveFlashTimerRef.current);
+      }
+    };
+  }, []);
 
   // Modals
   const [newProjOpen, setNewProjOpen] = useState(false);
@@ -118,11 +172,12 @@ const StudioShell: React.FC = () => {
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
+    setToastVisible(true);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
-      setToast('');
+      setToastVisible(false);
     }, 2800);
   }, []);
 
@@ -134,14 +189,20 @@ const StudioShell: React.FC = () => {
     setActiveTab('story');
     setStoryBlueprint(null);
     setStoryViewingPhase('outline');
+    setCoachSession(null);
+    setStreamingCoach(null);
     setBible(EMPTY_BIBLE);
     setStoryboard(null);
-    setStageLayout(null);
-    setActiveSceneId('sc01');
+    bundleRequest.current++;
+    setLoadedStage(null);
+    setFallbackSceneId('sc01');
     setSelectedShotId(null);
     setFocusedShotId(null);
     setQueue(null);
     setCabinShotId(null);
+    setDriveSyncStatus(null);
+    setDriveSyncBusy(false);
+    setDriveSyncedFlash(false);
   }, []);
 
   const refreshFocusStatus = useCallback(async (currentProjectId?: string) => {
@@ -160,15 +221,31 @@ const StudioShell: React.FC = () => {
   const loadProjectBundle = useCallback(
     async (projectId: string, episodeId: string) => {
       if (!projectId) return;
-      const [bibleData, sbData, queueData, bpData] = await Promise.all([
+      const request = ++bundleRequest.current;
+      setStoryboard(null);
+      const [bibleData, sbData, queueData, bpData, coachData, driveData] = await Promise.all([
         fetchBible(projectId),
         fetchStoryboard(projectId, episodeId),
         fetchQueue(projectId),
         fetchStoryBlueprintApi(projectId, episodeId).catch(() => null),
+        fetchCoachSessionApi(projectId, episodeId).catch(() => null),
+        fetchDriveSyncStatusApi(projectId).catch(() => null),
       ]);
+      if (request !== bundleRequest.current) return;
       setBible(bibleData);
       setStoryboard(sbData);
       setQueue(queueData);
+      setCoachSession(coachData);
+      setDriveSyncStatus(driveData);
+      if (coachData && typeof coachData.streamingStepNumber === 'number') {
+        setStreamingCoach({
+          stepNumber: coachData.streamingStepNumber,
+          markdown: coachData.streamingMarkdown ?? '',
+          conversationUrl: coachData.conversationUrl,
+        });
+      } else {
+        setStreamingCoach(null);
+      }
       if (bpData) {
         setStoryBlueprint(bpData);
         setStoryViewingPhase(bpData.currentPhase);
@@ -180,9 +257,7 @@ const StudioShell: React.FC = () => {
       );
 
       const sceneId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
-      setActiveSceneId(sceneId);
-      const layoutData = await fetchStageLayout(projectId, episodeId, sceneId);
-      setStageLayout(layoutData);
+      setFallbackSceneId(sceneId);
       await refreshFocusStatus(projectId);
     },
     [refreshFocusStatus],
@@ -193,15 +268,19 @@ const StudioShell: React.FC = () => {
     let cancelled = false;
     void (async () => {
       try {
-        const [hw, cfg, projList] = await Promise.all([
+        const [hw, cfg, projList, bridge] = await Promise.all([
           fetchHardware(),
           fetchSettings(),
           fetchProjects(),
+          fetchBridgeStatusApi().catch(() => null),
         ]);
         if (cancelled) return;
         setHardware(hw);
         setSettings(cfg);
         setProjects(projList);
+        if (bridge) {
+          setBridgeStatus(bridge);
+        }
 
         const preferred = projList[0] ?? null;
         if (preferred) {
@@ -211,24 +290,33 @@ const StudioShell: React.FC = () => {
         } else {
           resetToZeroState();
         }
+        if (!cancelled) setBootstrap({ status: 'ready' });
       } catch (err) {
         console.error('[StageCut] Bootstrap failed:', err);
+        if (!cancelled) setBootstrap({
+          status: 'failed', message: err instanceof Error ? err.message : String(err),
+        });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadProjectBundle, resetToZeroState]);
+  }, [bootstrapAttempt, loadProjectBundle, resetToZeroState]);
 
-  // Keep stageLayout synced when user selects a shot in another scene
+  const hasStoryboard = storyboard !== null;
   useEffect(() => {
-    if (!activeProjectId || !storyboard || !selectedShotId) return;
-    const shot = storyboard.shots.find((s) => s.id === selectedShotId);
-    if (shot && shot.sceneId !== activeSceneId) {
-      setActiveSceneId(shot.sceneId);
-      void fetchStageLayout(activeProjectId, activeEpisodeId, shot.sceneId).then(setStageLayout);
-    }
-  }, [activeProjectId, activeEpisodeId, activeSceneId, selectedShotId, storyboard]);
+    if (!activeProjectId || !hasStoryboard) return;
+    let current = true;
+    void fetchStageLayout(activeProjectId, activeEpisodeId, activeSceneId).then(
+      (layout) => {
+        if (current) setLoadedStage({ key: stageKey, layout });
+      },
+      (reason: unknown) => {
+        if (current) setLoadedStage({ key: stageKey, error: reason instanceof Error ? reason.message : String(reason) });
+      },
+    );
+    return () => { current = false; };
+  }, [activeProjectId, activeEpisodeId, activeSceneId, hasStoryboard, layoutRevision, stageKey]);
 
   // WebSocket live sync
   const activeRef = useRef({
@@ -280,18 +368,19 @@ const StudioShell: React.FC = () => {
               msg.type === 'audio:processed') &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) {
-              void fetchStoryboard(projectId, episodeId).then(setStoryboard);
+            if (projectId && (!msg.episodeId || msg.episodeId === episodeId)) {
+              void fetchStoryboard(projectId, episodeId).then((updated) => {
+                const current = activeRef.current;
+                if (current.projectId === projectId && current.episodeId === episodeId) setStoryboard(updated);
+              });
               void refreshFocusStatus(projectId);
             }
           } else if (
             msg.type === 'stage_layout:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) {
-              void fetchStageLayout(projectId, episodeId, msg.sceneId ?? sceneId).then(
-                setStageLayout,
-              );
+            if (projectId && (!msg.episodeId || msg.episodeId === episodeId) && (!msg.sceneId || msg.sceneId === sceneId)) {
+              refreshStage();
             }
           } else if (
             msg.type === 'blueprint:updated' &&
@@ -312,8 +401,78 @@ const StudioShell: React.FC = () => {
             if (projectId) void fetchQueue(projectId).then(setQueue);
           } else if (msg.type === 'settings:updated') {
             void fetchSettings().then(setSettings);
+            if (projectId) {
+              void fetchDriveSyncStatusApi(projectId)
+                .then(setDriveSyncStatus)
+                .catch(() => undefined);
+            }
           } else if (msg.type === 'hardware:updated') {
             void fetchHardware().then(setHardware);
+          } else if (msg.type === 'gemini:bridge_status') {
+            if (msg.payload) {
+              setBridgeStatus(normalizeBridgeStatus(msg.payload));
+            } else {
+              void fetchBridgeStatusApi().then(setBridgeStatus).catch(() => undefined);
+            }
+          } else if (msg.type === 'gemini:stream_chunk') {
+            if (
+              projectId &&
+              (!msg.projectId || msg.projectId === projectId) &&
+              (!msg.episodeId || msg.episodeId === episodeId)
+            ) {
+              const payload = msg.payload ?? {};
+              const stepNumber =
+                typeof payload.stepNumber === 'number' && Number.isFinite(payload.stepNumber)
+                  ? payload.stepNumber
+                  : 1;
+              const markdown = typeof payload.markdown === 'string' ? payload.markdown : '';
+              const conversationUrl =
+                typeof payload.conversationUrl === 'string' && payload.conversationUrl.trim()
+                  ? payload.conversationUrl.trim()
+                  : undefined;
+              setStreamingCoach({ stepNumber, markdown, conversationUrl });
+            }
+          } else if (
+            msg.type === 'coach:updated' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
+            if (projectId) {
+              const targetEp = msg.episodeId ?? episodeId;
+              void fetchCoachSessionApi(projectId, targetEp)
+                .then((nextSession) => {
+                  setCoachSession(nextSession);
+                  if (!nextSession || typeof nextSession.streamingStepNumber !== 'number') {
+                    setStreamingCoach(null);
+                  }
+                })
+                .catch(() => undefined);
+            }
+          } else if (
+            msg.type === 'gemini:turn_done' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
+            setStreamingCoach(null);
+            if (projectId) {
+              void fetchCoachSessionApi(projectId, msg.episodeId ?? episodeId)
+                .then(setCoachSession)
+                .catch(() => undefined);
+            }
+          } else if (
+            msg.type === 'gemini:turn_error' &&
+            (!msg.projectId || msg.projectId === projectId)
+          ) {
+            setStreamingCoach(null);
+            if (projectId) {
+              void fetchCoachSessionApi(projectId, msg.episodeId ?? episodeId)
+                .then(setCoachSession)
+                .catch(() => undefined);
+            }
+            const errPayload = msg.payload?.error;
+            const errMsg =
+              typeof errPayload === 'string' && errPayload.trim()
+                ? errPayload.trim()
+                : msg.message?.trim() || '网页 Gemini 响应遇到异常，请重试';
+            showToast(errMsg);
           }
         } catch {
           // Ignore malformed WS message
@@ -333,7 +492,7 @@ const StudioShell: React.FC = () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [loadProjectBundle, refreshFocusStatus, resetToZeroState]);
+  }, [loadProjectBundle, refreshFocusStatus, refreshStage, resetToZeroState, showToast]);
 
   const handleSelectProject = async (nextProjectId: string): Promise<void> => {
     const found = projects.find((p) => p.id === nextProjectId);
@@ -427,13 +586,14 @@ const StudioShell: React.FC = () => {
   const handleSaveStageLayout = async (nextLayout: StageLayout): Promise<void> => {
     if (!activeProjectId) return;
     const targetSceneId = nextLayout.sceneId || activeSceneId || 'sc01';
-    const saved = await saveStageLayoutApi(
+    await saveStageLayoutApi(
       activeProjectId,
       activeEpisodeId,
       targetSceneId,
       nextLayout,
     );
-    setStageLayout(saved);
+    const current = activeRef.current;
+    if (current.projectId === activeProjectId && current.episodeId === activeEpisodeId && current.sceneId === targetSceneId) refreshStage();
   };
 
   const handleEnqueueTask = async (draft: EnqueueTaskDraft): Promise<void> => {
@@ -514,12 +674,112 @@ const StudioShell: React.FC = () => {
     window.setTimeout(() => setHwRefreshedOk(false), 1800);
   };
 
+  const handleRefreshBridgeStatus = async (): Promise<void> => {
+    try {
+      const next = await fetchBridgeStatusApi();
+      setBridgeStatus(next);
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  const handleOpenGeminiTab = async (conversationUrl?: string): Promise<void> => {
+    try {
+      const res = await openGeminiWebTabApi(conversationUrl);
+      if (!res.ok) {
+        window.open(
+          res.tabUrl || conversationUrl || 'https://gemini.google.com/app',
+          '_blank',
+          'noopener,noreferrer',
+        );
+      }
+      await handleRefreshBridgeStatus();
+    } catch {
+      window.open(
+        conversationUrl || 'https://gemini.google.com/app',
+        '_blank',
+        'noopener,noreferrer',
+      );
+    }
+  };
+
+  const handleSyncToGoogleDrive = async (): Promise<void> => {
+    if (!activeProject || driveSyncBusy) return;
+    setDriveSyncBusy(true);
+    try {
+      const res = await syncProjectToDriveApi(activeProject.id);
+      const nextStatus = await fetchDriveSyncStatusApi(activeProject.id).catch(() => null);
+      if (nextStatus) {
+        setDriveSyncStatus(nextStatus);
+      } else {
+        setDriveSyncStatus((prev) => ({
+          available: true,
+          driveRootDir: prev?.driveRootDir ?? '',
+          projectTargetDir: res.targetDir,
+          colabDrivePath: res.colabDrivePath ?? prev?.colabDrivePath,
+          existsOnDrive: true,
+          lastSyncedAt: res.syncedAt,
+        }));
+      }
+
+      if (res.pulledCount > 0 || res.registeredCount > 0) {
+        const [nextBible, nextSb] = await Promise.all([
+          fetchBible(activeProject.id).catch(() => null),
+          fetchStoryboard(activeProject.id, activeEpisodeId).catch(() => null),
+        ]);
+        if (nextBible) setBible(nextBible);
+        if (nextSb) setStoryboard(nextSb);
+      }
+
+      setDriveSyncedFlash(true);
+      if (driveFlashTimerRef.current !== null) {
+        window.clearTimeout(driveFlashTimerRef.current);
+      }
+      driveFlashTimerRef.current = window.setTimeout(() => {
+        setDriveSyncedFlash(false);
+      }, 3000);
+
+      const summary = isZh
+        ? `已同步至 G 盘（推送 ${res.pushedCount} 个、拉回 ${res.pulledCount} 个文件）`
+        : `Synced to Google Drive (pushed ${res.pushedCount}, pulled ${res.pulledCount} files)`;
+      const registered = res.registeredCount ? (isZh ? `，${res.registeredCount} 个素材已归入镜头` : `, ${res.registeredCount} assets assigned to shots`) : '';
+      const issue = res.receiptErrors?.[0];
+      showToast(summary + registered + (issue ? (isZh ? `。有回执未登记：${issue}` : `. Unregistered delivery: ${issue}`) : ''));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(isZh ? `同步到 G 盘失败：${msg}` : `Google Drive sync failed: ${msg}`);
+    } finally {
+      setDriveSyncBusy(false);
+    }
+  };
+
+  const handleOpenGoogleDriveFolder = async (): Promise<void> => {
+    if (!activeProject) return;
+    try {
+      const res = await openProjectDriveFolderApi(activeProject.id);
+      void fetchDriveSyncStatusApi(activeProject.id)
+        .then(setDriveSyncStatus)
+        .catch(() => undefined);
+      showToast(isZh ? `已打开文件夹：${res.targetDir}` : `Opened folder: ${res.targetDir}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(isZh ? `打开 G 盘目录失败：${msg}` : `Failed to open Drive folder: ${msg}`);
+    }
+  };
+
   const pendingQueueCount =
     queue?.tasks.filter((task) => task.status === 'pending' || task.status === 'processing')
       .length ?? 0;
 
-  const activeStageShot: ShotItem | null =
-    storyboard?.shots.find((s) => s.id === selectedShotId) ?? storyboard?.shots[0] ?? null;
+  const shouldShowStoryTimeline =
+    Boolean(activeProject && storyboard && storyboard.shots.length > 0) &&
+    (storyStudioMode === 'classic'
+      ? storyViewingPhase === 'shoot_deliver'
+      : Boolean(
+          coachSession &&
+            coachSession.steps.length > 0 &&
+            coachSession.activeStepNumber >= Math.max(10, coachSession.steps.length - 2),
+        ));
 
   const cabinShot: ShotItem | null =
     cabinShotId && storyboard ? (storyboard.shots.find((s) => s.id === cabinShotId) ?? null) : null;
@@ -528,12 +788,17 @@ const StudioShell: React.FC = () => {
     <div className="sc-app">
       <HeaderBar
         projects={projects}
-        activeProject={activeProject}
+        activeProject={bootstrap.status === 'ready' ? activeProject : null}
+        workspaceReady={bootstrap.status === 'ready'}
         activeEpisodeId={activeEpisodeId}
         activeTab={activeTab}
         pendingQueueCount={pendingQueueCount}
         focusedShotId={focusedShotId}
         hardware={hardware}
+        bridgeStatus={bridgeStatus}
+        driveSyncStatus={driveSyncStatus}
+        driveSyncBusy={driveSyncBusy}
+        driveSyncedFlash={driveSyncedFlash}
         onSelectProject={(id) => void handleSelectProject(id)}
         onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
         onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
@@ -541,12 +806,42 @@ const StudioShell: React.FC = () => {
         onClearFocusShot={() => void handleClearFocusShot()}
         onOpenNewProject={() => setNewProjOpen(true)}
         onOpenWorkshop={() => setWorkshopModalOpen(true)}
+        onSyncToGoogleDrive={() => handleSyncToGoogleDrive()}
+        onOpenGoogleDriveFolder={() => handleOpenGoogleDriveFolder()}
         onOpenExport={() => setExportModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onOpenHardware={() => setHwModalOpen(true)}
+        onOpenBridgeModal={() => setBridgeModalOpen(true)}
       />
 
-      <main className="sc-main">
+      <main
+        key={activeTab}
+        className={`sc-main${activeProject ? ' sc-main--workspace' : ''}`}
+      >
+        {bootstrap.status !== 'ready' ? (
+          <section className="sc-workspace-notice" role="status">
+            {bootstrap.status === 'failed' ? (
+              <>
+                <strong>{isZh ? '工作台暂时无法打开' : 'The workspace could not load'}</strong>
+                <small>{bootstrap.message}</small>
+                <button
+                  type="button" className="sc-btn" onClick={() => {
+                    setBootstrap({ status: 'loading' });
+                    setBootstrapAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {isZh ? '重新加载工作台' : 'Reload workspace'}
+                </button>
+              </>
+            ) : (isZh ? '正在打开工作台…' : 'Opening workspace…')}
+          </section>
+        ) : (
+        <div
+          className="sc-workspace-panel"
+          role={activeProject ? 'tabpanel' : undefined}
+          id="sc-workspace-panel"
+          aria-labelledby={activeProject ? `sc-workspace-${activeTab}` : undefined}
+        >
         {/* Contextual Return Breadcrumb on Secondary Tabs (UX Rule 2 & 8: never get lost) */}
         {activeProject && activeTab !== 'story' ? (
           <section
@@ -560,7 +855,7 @@ const StudioShell: React.FC = () => {
             >
               <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>
-                {isZh ? '返回剧情导引继续对齐' : 'Back to Story Studio'}
+                {isZh ? '返回剧情导引' : 'Back to story'}
               </span>
             </button>
 
@@ -569,11 +864,6 @@ const StudioShell: React.FC = () => {
                 <>
                   <span className="sc-badge sc-badge--tier1">
                     {getPhaseMeta(storyBlueprint.currentPhase, isZh).shortTitle}
-                  </span>
-                  <span>
-                    {isZh
-                      ? '在此页微调的设定、机位与素材均实时同步回剧情主线'
-                      : 'Changes made here stay synced with your active Story Blueprint'}
                   </span>
                 </>
               ) : null}
@@ -597,18 +887,46 @@ const StudioShell: React.FC = () => {
               stageLayout={stageLayout}
               queue={queue}
               focusedShotId={focusedShotId}
+              bridgeStatus={bridgeStatus}
+              coachSession={coachSession}
+              streamingCoach={streamingCoach}
+              driveSyncStatus={driveSyncStatus}
+              driveSyncBusy={driveSyncBusy}
+              driveSyncedFlash={driveSyncedFlash}
+              onSyncToGoogleDrive={() => handleSyncToGoogleDrive()}
+              onOpenGoogleDriveFolder={() => handleOpenGoogleDriveFolder()}
+              onCoachSessionChange={(next) => {
+                setCoachSession(next);
+                if (!next || typeof next.streamingStepNumber !== 'number') {
+                  setStreamingCoach(null);
+                }
+              }}
+              onOpenBridgeModal={() => setBridgeModalOpen(true)}
+              onOpenGeminiTab={handleOpenGeminiTab}
+              onStudioModeChange={setStoryStudioMode}
               onCreateProjectFromLaunchpad={async (params) => createProjectApi(params)}
-              onLaunchpadReady={async (createdProj, createdBp) => {
+              onLaunchpadCoachStarted={(createdProj, stepNumber) => {
+                setProjects((prev) =>
+                  prev.some((p) => p.id === createdProj.id) ? prev : [createdProj, ...prev],
+                );
+                setActiveProjectId(createdProj.id);
+                setActiveEpisodeId(createdProj.defaultEpisodeId);
+                setActiveTab('story');
+                setCoachSession(null);
+                setStreamingCoach({ stepNumber, markdown: '' });
+              }}
+              onLaunchpadCoachReady={async (createdProj, createdCoach) => {
                 const epId = createdProj.defaultEpisodeId;
-                const [projList, bibleData, sbData, queueData] = await Promise.all([
+                const [projList, bibleData, sbData, queueData, bpData, driveData] = await Promise.all([
                   fetchProjects(),
                   fetchBible(createdProj.id),
                   fetchStoryboard(createdProj.id, epId),
                   fetchQueue(createdProj.id),
+                  fetchStoryBlueprintApi(createdProj.id, epId).catch(() => null),
+                  fetchDriveSyncStatusApi(createdProj.id).catch(() => null),
                 ]);
                 const firstShot = sbData.shots[0] ?? null;
                 const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
-                const layoutData = await fetchStageLayout(createdProj.id, epId, scId);
 
                 setProjects(projList);
                 setActiveProjectId(createdProj.id);
@@ -617,11 +935,40 @@ const StudioShell: React.FC = () => {
                 setBible(bibleData);
                 setStoryboard(sbData);
                 setQueue(queueData);
-                setStageLayout(layoutData);
-                setActiveSceneId(scId);
+                setFallbackSceneId(scId);
+                setSelectedShotId(firstShot?.id ?? null);
+                setCoachSession(createdCoach);
+                setStreamingCoach(null);
+                setDriveSyncStatus(driveData);
+                if (bpData) {
+                  setStoryBlueprint(bpData);
+                  setStoryViewingPhase(bpData.currentPhase);
+                }
+              }}
+              onLaunchpadReady={async (createdProj, createdBp) => {
+                const epId = createdProj.defaultEpisodeId;
+                const [projList, bibleData, sbData, queueData, driveData] = await Promise.all([
+                  fetchProjects(),
+                  fetchBible(createdProj.id),
+                  fetchStoryboard(createdProj.id, epId),
+                  fetchQueue(createdProj.id),
+                  fetchDriveSyncStatusApi(createdProj.id).catch(() => null),
+                ]);
+                const firstShot = sbData.shots[0] ?? null;
+                const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
+
+                setProjects(projList);
+                setActiveProjectId(createdProj.id);
+                setActiveEpisodeId(epId);
+                setActiveTab('story');
+                setBible(bibleData);
+                setStoryboard(sbData);
+                setQueue(queueData);
+                setFallbackSceneId(scId);
                 setSelectedShotId(firstShot?.id ?? null);
                 setStoryBlueprint(createdBp);
                 setStoryViewingPhase(createdBp.currentPhase);
+                setDriveSyncStatus(driveData);
               }}
               onBlueprintChange={setStoryBlueprint}
               onAdvanceCompleted={(res) => {
@@ -629,11 +976,11 @@ const StudioShell: React.FC = () => {
                 setStoryViewingPhase(res.blueprint.currentPhase);
                 setBible(res.bible);
                 setStoryboard(res.storyboard);
-                setStageLayout(res.stageLayout);
+                refreshStage();
                 const firstShot = res.storyboard.shots[0] ?? null;
                 if (firstShot) {
                   setSelectedShotId(firstShot.id);
-                  setActiveSceneId(firstShot.sceneId);
+                  setFallbackSceneId(firstShot.sceneId);
                 }
               }}
               onSyncBeatCompleted={(res) => {
@@ -663,10 +1010,7 @@ const StudioShell: React.FC = () => {
               onNotify={showToast}
             />
 
-            {activeProject &&
-            storyViewingPhase === 'shoot_deliver' &&
-            storyboard &&
-            storyboard.shots.length > 0 ? (
+            {shouldShowStoryTimeline && activeProject && storyboard ? (
               <TimelineDock
                 projectId={activeProject.id}
                 episodeId={activeEpisodeId}
@@ -715,11 +1059,11 @@ const StudioShell: React.FC = () => {
                 setCabinShotId(shot.id);
               }}
               onOpenStage3D={(sceneId, shotId) => {
-                setActiveSceneId(sceneId);
-                if (shotId) setSelectedShotId(shotId);
+                setFallbackSceneId(sceneId);
+                setSelectedShotId(shotId ?? null);
                 setActiveTab('stage3d');
               }}
-              renderStage3D={(ctx) => <DualScreenStage3D {...ctx} />}
+              renderStage3D={(ctx) => <StageViewport {...ctx} />}
               onNotify={showToast}
             />
 
@@ -757,12 +1101,12 @@ const StudioShell: React.FC = () => {
         ) : null}
 
         {/* M3 Core View: Dual-Screen React Three Fiber 3D Director Stage */}
-        {activeTab === 'stage3d' && activeProject && activeStageShot && stageLayout ? (
+        {activeTab === 'stage3d' && activeProject ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {storyboard && storyboard.shots.length > 1 ? (
+            {storyboard ? (
               <div className="sc-section-bar" style={{ padding: '10px 14px' }}>
                 <span style={{ fontWeight: 600, fontSize: 13 }}>
-                  {isZh ? '当前排演镜头：' : 'Active Shot:'}
+                  {activeScene?.title ?? activeSceneId}{activeStageShot ? ` / #${activeStageShot.index} ${activeStageShot.title || activeStageShot.id}` : ''}
                 </span>
                 <div className="sc-segmented" style={{ flexWrap: 'wrap' }}>
                   {storyboard.shots.map((sh) => (
@@ -770,21 +1114,23 @@ const StudioShell: React.FC = () => {
                       key={sh.id}
                       type="button"
                       className={`sc-segmented__btn${
-                        sh.id === activeStageShot.id ? ' sc-segmented__btn--active' : ''
+                        sh.id === activeStageShot?.id ? ' sc-segmented__btn--active' : ''
                       }`}
+                      aria-pressed={sh.id === activeStageShot?.id}
                       onClick={() => setSelectedShotId(sh.id)}
                     >
                       <span>
                         #{sh.index} {sh.title ?? sh.id} ·
                       </span>
-                      <span className="sc-mono">{sh.focalLengthMm}mm</span>
+                      <ShotLensLabel projectId={activeProject.id} episodeId={activeEpisodeId} shot={sh} isZh={isZh} />
                     </button>
                   ))}
                 </div>
               </div>
             ) : null}
 
-            <DualScreenStage3D
+            {activeStageShot && stageLayout ? <StageViewport
+              key={stageKey}
               projectId={activeProject.id}
               episodeId={activeEpisodeId}
               aspectRatio={activeProject.aspectRatio}
@@ -794,7 +1140,17 @@ const StudioShell: React.FC = () => {
               onSaveStageLayout={handleSaveStageLayout}
               onUpdateShot={handleUpdateSingleShot}
               onNotify={showToast}
-            />
+            /> : (
+              <div className="sc-workspace-notice" role="status">
+                {stageError ? <>
+                  <strong>{isZh ? '场景布景加载失败' : 'Scene layout could not load'}</strong>
+                  <small>{stageError}</small>
+                  <button className="sc-btn" type="button" onClick={refreshStage}>{isZh ? '重试' : 'Retry'}</button>
+                </> : storyboard && !activeStageShot ? (
+                  isZh ? '本场还没有镜头，请在分镜看台添加镜头。' : 'Add a shot to this scene in the storyboard.'
+                ) : (isZh ? '正在加载本场布景…' : 'Loading scene layout…')}
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -816,13 +1172,19 @@ const StudioShell: React.FC = () => {
             onNotify={showToast}
           />
         ) : null}
+        </div>
+        )}
       </main>
 
-      {toast ? (
-        <div className="sc-toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      ) : null}
+      <div
+        className="sc-toast" role="status" aria-live="polite" aria-atomic="true"
+        data-visible={toastVisible}
+        onTransitionEnd={(event) => {
+          if (!toastVisible && event.propertyName === 'opacity') setToast('');
+        }}
+      >
+        {toast}
+      </div>
 
       {/* Shared Shot Refinement Cabin Modal (accessible from both StoryboardView & TimelineDock) */}
       {activeProject ? (
@@ -843,11 +1205,11 @@ const StudioShell: React.FC = () => {
           onQueueShotTask={handleQueueShotTaskFromCabin}
           onJumpToWorkspaceStage3d={(sceneId, shotId) => {
             setCabinShotId(null);
-            setActiveSceneId(sceneId);
+            setFallbackSceneId(sceneId);
             setSelectedShotId(shotId);
             setActiveTab('stage3d');
           }}
-          renderStage3D={(ctx) => <DualScreenStage3D {...ctx} />}
+          renderStage3D={(ctx) => <StageViewport {...ctx} />}
           onNotify={showToast}
         />
       ) : null}
@@ -921,7 +1283,7 @@ const StudioShell: React.FC = () => {
 
         <details className="sc-disclosure">
           <summary>
-            {isZh ? '自定义全剧视觉画风（已预填电影级默认画风）' : 'Customize Global Visual Style'}
+            {isZh ? '自定义视觉风格（选填）' : 'Customize Visual Style (Optional)'}
           </summary>
           <label className="sc-field" style={{ marginTop: 10 }}>
             <span className="sc-field__label">{t('fieldStylePrompt')}</span>
@@ -1017,7 +1379,14 @@ const StudioShell: React.FC = () => {
         settings={settings}
         activeProject={activeProject}
         onDeleteProject={(id) => handleDeleteProject(id)}
-        onSaveSettings={(saved) => setSettings(saved)}
+        onSaveSettings={(saved) => {
+          setSettings(saved);
+          if (activeProjectId) {
+            void fetchDriveSyncStatusApi(activeProjectId)
+              .then(setDriveSyncStatus)
+              .catch(() => undefined);
+          }
+        }}
         onRefreshHardware={handleRefreshHardware}
         onNotify={showToast}
       />
@@ -1054,6 +1423,16 @@ const StudioShell: React.FC = () => {
           await handleSelectEpisode(epId);
           setActiveTab('storyboard');
         }}
+      />
+
+      {/* Web Gemini Browser Bridge 10-Second Setup & Status Modal */}
+      <GeminiBridgeModal
+        open={bridgeModalOpen}
+        bridgeStatus={bridgeStatus}
+        onClose={() => setBridgeModalOpen(false)}
+        onRefreshStatus={handleRefreshBridgeStatus}
+        onOpenGeminiTab={handleOpenGeminiTab}
+        onNotify={showToast}
       />
     </div>
   );

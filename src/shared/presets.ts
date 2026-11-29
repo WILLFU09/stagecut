@@ -16,6 +16,22 @@ import {
 export { ASPECT_SPECS };
 export type { AspectRatio, AspectSpec, FocalLengthMm, MannequinPoseId, RoomPresetId };
 
+export const STUDIO_DIRS = {
+  rootFolderName: 'AI影视制片工坊',
+  scripts: '01_剧本与导演讲义',
+  masters: '02_角色与场景母版',
+  mastersCharacters: '02_角色与场景母版/演员角色',
+  mastersLocations: '02_角色与场景母版/拍摄场地',
+  mastersProps: '02_角色与场景母版/关键道具',
+  mastersUploads: '02_角色与场景母版/参考素材',
+  blockouts: '03_3D机位构图草图',
+  keyframes: '04_同构首尾关键帧',
+  videos: '05_Flow动态视频原片',
+  audio: '06_配音与环境音效',
+  exports: '07_成片与剪辑工程',
+  system: '99_系统工程档案',
+} as const;
+
 export const FOCAL_LENGTH_OPTIONS: readonly FocalLengthMm[] = [16, 35, 50, 85] as const;
 
 export const SHOT_SIZE_OPTIONS: ReadonlyArray<{
@@ -624,6 +640,109 @@ function roundVec3(v: Vec3Tuple): Vec3Tuple {
   return [Number(v[0].toFixed(3)), Number(v[1].toFixed(3)), Number(v[2].toFixed(3))];
 }
 
+interface MasterFramingContext {
+  roomPreset: RoomPresetId;
+  aspectRatio: AspectRatio;
+  fixtures?: readonly StageFixture[];
+}
+
+/** Intersect the open sightline with the fixture in its own (possibly rotated) axes. */
+function fixtureBlocksSightline(from: Vec3Tuple, to: Vec3Tuple, fixture: StageFixture): boolean {
+  const rotation = ((fixture.rotationYDeg ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const localPoint = ([x, y, z]: Vec3Tuple): Vec3Tuple => {
+    const dx = x - fixture.position[0];
+    const dz = z - fixture.position[2];
+    return [dx * cos - dz * sin, y - fixture.position[1], dx * sin + dz * cos];
+  };
+  const start = localPoint(from);
+  const end = localPoint(to);
+  let enter = 0;
+  let exit = 1;
+  for (let axis = 0; axis < 3; axis++) {
+    const half = fixture.size[axis] * 0.5;
+    const delta = end[axis] - start[axis];
+    if (Math.abs(delta) < 0.00001) {
+      if (Math.abs(start[axis]) > half) return false;
+      continue;
+    }
+    const t1 = (-half - start[axis]) / delta;
+    const t2 = (half - start[axis]) / delta;
+    enter = Math.max(enter, Math.min(t1, t2));
+    exit = Math.min(exit, Math.max(t1, t2));
+    if (enter > exit) return false;
+  }
+  return true;
+}
+
+/**
+ * Keep the 35mm two-shot on the existing side of the action line. A vertical gate
+ * often needs more distance than a corner booth allows straight out to the side.
+ * In that case turn along the SAME side before clipping either actor or crossing a wall.
+ */
+export function frameActorPair(
+  actorA: RigActorInput,
+  actorB: RigActorInput,
+  safeSideSign: 1 | -1,
+  context: MasterFramingContext,
+): Pick<StageCameraRig, 'position' | 'target'> | null {
+  const room = ROOM_PRESETS[context.roomPreset];
+  const fixtures = context.fixtures ?? room.fixtures;
+  const aspect = ASPECT_SPECS[context.aspectRatio].aspectNum;
+  const tanV = Math.tan((computeVerticalFovDeg(35, aspect) * Math.PI) / 360);
+  const tanH = tanV * aspect;
+  const eyeA: Vec3Tuple = [actorA.position[0], getActorEyeY(actorA), actorA.position[2]];
+  const eyeB: Vec3Tuple = [actorB.position[0], getActorEyeY(actorB), actorB.position[2]];
+  const midX = (eyeA[0] + eyeB[0]) / 2;
+  const midZ = (eyeA[2] + eyeB[2]) / 2;
+  const length = Math.hypot(eyeB[0] - eyeA[0], eyeB[2] - eyeA[2]);
+  const dx = length > 0.001 ? (eyeB[0] - eyeA[0]) / length : 1;
+  const dz = length > 0.001 ? (eyeB[2] - eyeA[2]) / length : 0;
+  const headTop = Math.max(eyeA[1], eyeB[1]) + 0.15;
+  const bottom = Math.min(actorA.position[1], actorB.position[1]);
+  // Include shoulder width on both figures and keep the heads inside the action-safe frame.
+  const radius = Math.max(actorA.heightCm ?? 175, actorB.heightCm ?? 175) * 0.0014;
+  const cameraY = (eyeA[1] + eyeB[1]) / 2 + 0.08;
+  let best: Pick<StageCameraRig, 'position' | 'target'> | null = null;
+  let bestCoverage = 0;
+  const toWall = (mid: number, normal: number, size: number): number =>
+    Math.abs(normal) < 0.00001 ? Infinity : (Math.sign(normal) * (size / 2 - 0.18) - mid) / normal;
+  for (const degrees of [0, 15, -15, 30, -30, 40, -40, 50, -50, 55, -55, 60, -60, 65, -65]) {
+    const yaw = (degrees * Math.PI) / 180;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const nx = -dz * safeSideSign * cos + dx * sin;
+    const nz = dx * safeSideSign * cos + dz * sin;
+    const nearDepth = (length / 2) * Math.abs(sin) + radius;
+    const widthDepth = ((length / 2) * cos + radius) / (0.88 * tanH);
+    const heightDepth = (headTop - bottom) / (2 * 0.86 * tanV);
+    // A small setback from the room shell keeps the near clipping plane inside the set.
+    const distance = Math.min(
+      nearDepth + Math.max(widthDepth, heightDepth),
+      toWall(midX, nx, room.dimensions[0]),
+      toWall(midZ, nz, room.dimensions[2]),
+    );
+    if (distance <= nearDepth + 0.25) continue;
+    const position: Vec3Tuple = [midX + nx * distance, cameraY, midZ + nz * distance];
+    const blocked = fixtures.some((fixture) =>
+      fixtureBlocksSightline(position, eyeA, fixture) || fixtureBlocksSightline(position, eyeB, fixture),
+    );
+    if (blocked) continue;
+    const clearDepth = distance - nearDepth;
+    const widthCoverage = Math.min(1, clearDepth / widthDepth);
+    const heightCoverage = Math.min(1, clearDepth / heightDepth);
+    // Prefer both actors in frame over a full-length view of only one.
+    const coverage = widthCoverage * 0.8 + heightCoverage * 0.2;
+    if (coverage <= bestCoverage) continue;
+    bestCoverage = coverage;
+    const targetY = Math.max((bottom + headTop) / 2, headTop - clearDepth * 0.86 * tanV);
+    best = { position: roundVec3(position), target: roundVec3([midX, targetY, midZ]) };
+    if (coverage >= 0.99999) break;
+  }
+  return best;
+}
+
 /**
  * Solves the 180-degree Line-of-Action 3-camera setup (Master + OTS-A + OTS-B)
  * strictly staying on the `safeSideSign` (+1 or -1) half-plane so screen direction
@@ -633,6 +752,7 @@ export function compute180DegreeRig(
   actorA: RigActorInput,
   actorB: RigActorInput,
   safeSideSign: 1 | -1 = 1,
+  framing?: MasterFramingContext,
 ): ThreeCamera180Rig {
   const ax = actorA.position[0];
   const az = actorA.position[2];
@@ -665,13 +785,16 @@ export function compute180DegreeRig(
   const midZ = (az + bz) * 0.5;
 
   const masterDist = Math.max(2.5, clampedDist * 1.32);
+  const fitted = framing?.roomPreset === 'neon_cafe_booth'
+    ? frameActorPair(actorA, actorB, safeSideSign, framing)
+    : null;
   const master: StageCameraRig = {
     id: 'cam_master',
     name: 'Master 35mm 全景主镜',
     preset: 'master',
     focalLengthMm: 35,
-    position: roundVec3([midX + nx * masterDist, avgEyeY + 0.06, midZ + nz * masterDist]),
-    target: roundVec3([midX, avgEyeY - 0.08, midZ]),
+    position: fitted?.position ?? roundVec3([midX + nx * masterDist, avgEyeY + 0.06, midZ + nz * masterDist]),
+    target: fitted?.target ?? roundVec3([midX, avgEyeY - 0.08, midZ]),
   };
 
   // OTS-A: Behind Actor A on safe side, shooting Actor B's face (50mm)

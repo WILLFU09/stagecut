@@ -1,0 +1,292 @@
+.sc-story-wrap.sc-story-wrap--launchpad {
+  max-width: 1160px;
+  margin: clamp(4px, 1.4vw, 22px) auto 24px;
+}
+
+.sc-story-composer-shell.sc-story-composer-shell--launchpad {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.sc-viewfinder {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-card);
+}
+
+.sc-viewfinder__scene {
+  position: relative;
+  isolation: isolate;
+  container-type: size;
+  height: clamp(234px, 26vw, 335px);
+  overflow: hidden;
+  background: #253946;
+  color: white;
+}
+
+.sc-viewfinder__still {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 77% 53%;
+}
+
+.sc-viewfinder__scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(75deg, rgba(8, 16, 25, .66), transparent 65%);
+  pointer-events: none;
+}
+
+.sc-viewfinder__title {
+  position: absolute;
+  z-index: 1;
+  left: clamp(21px, 4.2%, 52px);
+  bottom: 12%;
+  max-width: 55%;
+}
+
+.sc-viewfinder__title h1 {
+  margin: 0;
+  color: white;
+  font-size: clamp(34px, 4.5vw, 62px);
+  line-height: 1.13;
+  letter-spacing: -.055em;
+  font-weight: 650;
+  text-wrap: balance;
+}
+
+.sc-viewfinder__title p {
+  margin: 12px 0 0;
+  font-size: clamp(13px, 1.25vw, 17px);
+  line-height: 1.55;
+  color: #f0f4f7;
+  text-wrap: pretty;
+}
+
+/* Only the four guides move. The photograph keeps the same framing and layout. */
+.sc-viewfinder__frame {
+  --half-width: min(19cqw, calc(32cqh * var(--frame-ratio)));
+  --half-height: min(32cqh, calc(19cqw / var(--frame-ratio)));
+  position: absolute;
+  z-index: 1;
+  left: 77%;
+  top: 54%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.sc-viewfinder__frame i {
+  --x: -1;
+  --y: -1;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  border: solid rgba(255, 255, 255, .94);
+  border-width: 2px 0 0 2px;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5));
+  transform: translate3d(calc(var(--x) * var(--half-width)), calc(var(--y) * var(--half-height)), 0);
+  transition: transform var(--dur-panel) var(--ease-apple-spring);
+}
+
+.sc-viewfinder__frame i:nth-child(even) {
+  --x: 1;
+  left: auto;
+  right: 0;
+  border-left-width: 0;
+  border-right-width: 2px;
+}
+
+.sc-viewfinder__frame i:nth-child(n+3) {
+  --y: 1;
+  top: auto;
+  bottom: 0;
+  border-top-width: 0;
+  border-bottom-width: 2px;
+}
+
+.sc-viewfinder__bar, .sc-viewfinder__readout {
+  display: flex;
+  align-items: center;
+}
+
+.sc-viewfinder__bar {
+  justify-content: space-between;
+  gap: 15px;
+  padding: 13px clamp(16px, 2.2vw, 30px);
+}
+
+.sc-viewfinder__formats {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.sc-viewfinder__formats legend {
+  float: left;
+  padding: 0;
+  margin-right: 14px;
+  line-height: 35px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sc-viewfinder__segments {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  background: var(--bg-segmented);
+  border-radius: 10px;
+}
+
+.sc-viewfinder .sc-viewfinder__segments::before {
+  width: calc((100% - 6px) / 3);
+  transform: translateX(calc(var(--selected-format) * 100%));
+}
+
+.sc-viewfinder__format { position: relative; min-width: 0; cursor: pointer; }
+.sc-viewfinder__format span {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  padding-inline: 13px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.sc-viewfinder__format input:checked + span { color: var(--text-primary); font-weight: 700; }
+.sc-viewfinder__format input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+.sc-viewfinder__readout { gap: 8px; font-size: 12px; white-space: nowrap; color: var(--text-secondary); }
+.sc-viewfinder__readout output { font-family: var(--font-mono); font-size: 11px; }
+
+.sc-story-composer-shell--launchpad .sc-story-collapse__inner { overflow: visible; }
+.sc-story-composer.sc-story-composer--launchpad {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px 16px;
+  margin-top: 22px;
+  padding: clamp(18px, 2.3vw, 32px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+}
+.sc-draft-heading, .sc-story-composer--launchpad .sc-story-input-block,
+.sc-story-composer--launchpad .sc-composer-more[open] { grid-column: 1 / -1; }
+.sc-draft-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sc-draft-heading label { font-size: clamp(19px, 2vw, 24px); font-weight: 650; letter-spacing: -.035em; }
+.sc-draft-heading .sc-btn { min-height: 34px; }
+
+.sc-story-composer--launchpad .sc-story-textarea {
+  display: block;
+  min-height: 108px;
+  padding: 16px 18px;
+  line-height: 1.7;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.sc-story-composer--launchpad .sc-story-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.sc-story-composer--launchpad .sc-composer-more {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.sc-story-composer--launchpad .sc-composer-more > summary { min-height: 40px; }
+.sc-composer-more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  gap: 8px;
+  list-style: none;
+}
+.sc-composer-more > summary::-webkit-details-marker { display: none; }
+.sc-composer-more > summary::after {
+  content: '';
+  height: 6px; width: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--dur-fast) var(--ease-apple-out);
+}
+.sc-composer-more[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  .sc-composer-more { interpolate-size: allow-keywords; }
+  .sc-composer-more::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size var(--dur-base) var(--ease-apple-out),
+      content-visibility var(--dur-base) allow-discrete;
+  }
+  .sc-composer-more[open]::details-content { block-size: auto; }
+}
+.sc-story-composer--launchpad .sc-composer-more__grid {
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-input);
+}
+.sc-story-composer--launchpad .sc-story-composer__actions { justify-self: end; grid-column: 2; grid-row: 3; padding: 0; }
+.sc-story-composer--launchpad .sc-story-generate-btn {
+  min-height: 40px;
+  padding-inline: 20px;
+  border-radius: 10px;
+}
+
+@media (max-width: 700px) {
+  .sc-viewfinder__readout > span { display: none; }
+  .sc-viewfinder__formats legend { margin-right: 8px; }
+  .sc-viewfinder__format span { padding-inline: 8px; }
+}
+
+@media (max-width: 520px) {
+  .sc-viewfinder, .sc-story-composer.sc-story-composer--launchpad { border-radius: 15px; }
+  .sc-viewfinder__scene { height: clamp(178px, 50vw, 225px); }
+  .sc-viewfinder__title { left: 17px; }
+  .sc-viewfinder__title h1 { font-size: 31px; }
+  .sc-viewfinder__title p { margin-top: 8px; font-size: 12px; }
+  .sc-viewfinder__bar { padding: 10px; }
+  .sc-viewfinder__formats, .sc-viewfinder__segments { width: 100%; }
+  .sc-viewfinder__formats legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sc-viewfinder__readout {
+    position: absolute; top: 12px; right: 12px;
+    gap: 5px; padding: 3px 6px; border-radius: 5px;
+    background: rgba(14, 23, 34, .65); color: white;
+  }
+  .sc-viewfinder__readout svg { width: 12px; }
+  .sc-story-composer.sc-story-composer--launchpad { gap: 10px; margin-top: 14px; padding: 15px; }
+  .sc-story-composer--launchpad .sc-story-textarea { font-size: 16px; padding: 12px; }
+  .sc-story-composer--launchpad .sc-story-composer__actions:has(.sc-btn + .sc-btn) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    justify-self: stretch;
+  }
+  .sc-story-composer--launchpad .sc-story-composer__cta-group:has(.sc-btn + .sc-btn) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: 100%;
+    gap: 8px;
+  }
+}

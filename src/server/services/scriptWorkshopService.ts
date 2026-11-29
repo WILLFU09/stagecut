@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { compute180DegreeRig, ROOM_PRESETS } from '../../shared/presets';
+import { compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
 import {
   isAspectRatio,
   SCHEMA_VERSION,
@@ -757,15 +757,8 @@ export async function runScriptWorkshop(
       defaultEpisodeId: targetEpisodeId,
     })) ?? project;
 
-  // Ensure episode subdirectories exist
-  const epDir = path.join(projectStore.getProjectDir(project.id), 'episodes', targetEpisodeId);
-  await Promise.all([
-    fs.mkdir(path.join(epDir, 'keyframes'), { recursive: true }),
-    fs.mkdir(path.join(epDir, 'videos'), { recursive: true }),
-    fs.mkdir(path.join(epDir, 'audio'), { recursive: true }),
-    fs.mkdir(path.join(epDir, 'blockouts'), { recursive: true }),
-    fs.mkdir(path.join(epDir, 'exports'), { recursive: true }),
-  ]);
+  // Ensure clean 01~07 + 99_系统工程档案 directories exist sequentially (Google DriveFS safe)
+  await projectStore.ensureProjectDirectoryTree(project.id, targetEpisodeId, 'sc01');
 
   // 3. Build scenes, 180°-safe stage layout, and structured shots
   const leadA = savedBible.characters[0]!;
@@ -837,7 +830,9 @@ export async function runScriptWorkshop(
       lookAtTarget: [-1.1, 1.3, 0],
     };
 
-    const rig = compute180DegreeRig(actorA, actorB, 1);
+    const rig = compute180DegreeRig(actorA, actorB, 1, {
+      roomPreset: loc.roomPreset, fixtures: loc.customFixtures ?? ROOM_PRESETS[loc.roomPreset].fixtures, aspectRatio: project.aspectRatio,
+    });
     rigBySceneId.set(scene.id, rig);
 
     const layout: StageLayout = {
@@ -945,13 +940,11 @@ export async function runScriptWorkshop(
     shots,
   });
 
-  // 4. Write readable `script.md` inside `episodes/<epId>/script.md`
-  const scriptRelPosix = path.posix.join('episodes', targetEpisodeId, 'script.md');
+  // 4. Write readable screenplay inside `01_剧本与导演讲义/<epId>_分场剧本.md`
+  const scriptRelPosix = path.posix.join(STUDIO_DIRS.scripts, `${targetEpisodeId}_分场剧本.md`);
   const scriptAbsPath = path.join(
     projectStore.getProjectDir(project.id),
-    'episodes',
-    targetEpisodeId,
-    'script.md',
+    ...scriptRelPosix.split('/'),
   );
   const scriptMarkdown = buildMarkdownScript({
     projectTitle: updatedProject.title,
@@ -967,12 +960,20 @@ export async function runScriptWorkshop(
   });
   await fs.writeFile(scriptAbsPath, scriptMarkdown, 'utf8');
 
-  // 5. Enqueue `script_idea2drama` or `script_novel2drama` task into `agent_queue.json`
+  // 5. Enqueue `script_idea2drama` or `script_novel2drama` task into `99_系统工程档案/agent_queue.json`
   const queueTaskType = mode === 'idea2drama' ? 'script_idea2drama' : 'script_novel2drama';
+  const storyboardRelPath = path.posix.join(
+    STUDIO_DIRS.system,
+    'episodes',
+    targetEpisodeId,
+    'storyboard.json',
+  );
+  const bibleRelPath = path.posix.join(STUDIO_DIRS.system, 'bible.json');
+  const queueRelPath = path.posix.join(STUDIO_DIRS.system, 'agent_queue.json');
   const taskPrompt = [
     `Invoke skill \`.agents/skills/stagecut-screenwriter/SKILL.md\` (${mode}).`,
-    `Project: projects/${project.id} | Episode: ${targetEpisodeId} (${episodeTitle}) | Genre: ${genre} | Aspect: ${effectiveAspect} | Target Shots: ${targetShotCount}.`,
-    `Read \`projects/${project.id}/${scriptRelPosix}\`, \`projects/${project.id}/bible/bible.json\`, and \`projects/${project.id}/episodes/${targetEpisodeId}/storyboard.json\`.`,
+    `Project: ${project.id} | Episode: ${targetEpisodeId} (${episodeTitle}) | Genre: ${genre} | Aspect: ${effectiveAspect} | Target Shots: ${targetShotCount}.`,
+    `Read \`${scriptRelPosix}\`, \`${bibleRelPath}\`, and \`${storyboardRelPath}\`.`,
     mode === 'idea2drama'
       ? `Deep-polish the 3-second opening hook, subtext-rich dialogue, 180°-safe camera progression, and Google Flow Veo 3.1 prompts for premise: "${sourceText}".`
       : `Refine the novel-to-drama adaptation, enrich newly extracted Bible character/location anchors, tighten spoken lines (<24 chars/shot), and sharpen Veo 3.1 visual prompts.`,
@@ -990,12 +991,12 @@ export async function runScriptWorkshop(
           : `[Novel2Drama] 小说拆集精修 · ${episodeTitle}`,
       prompt: taskPrompt,
       referenceImages: [],
-      outputRelativePath: `episodes/${targetEpisodeId}/storyboard.json`,
+      outputRelativePath: storyboardRelPath,
     },
   ]);
 
   const queuedTask = queueFile.tasks[queueFile.tasks.length - 1]!;
-  const agentCommandPrompt = `请加载 .agents/skills/stagecut-screenwriter/SKILL.md 技能，读取并执行 projects/${project.id}/agent_queue.json 中的工单 ${queuedTask.id}（${queueTaskType}），精修 episodes/${targetEpisodeId}/script.md 与 storyboard.json 后将工单标记为 completed。`;
+  const agentCommandPrompt = `请加载 .agents/skills/stagecut-screenwriter/SKILL.md 技能，读取并执行工程「${project.id}」内 ${queueRelPath} 中的工单 ${queuedTask.id}（${queueTaskType}），精修 ${scriptRelPosix} 与 ${storyboardRelPath} 后将工单标记为 completed。`;
 
   return {
     mode,

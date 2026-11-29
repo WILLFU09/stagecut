@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { STUDIO_DIRS } from '../../shared/presets';
 import type {
   ExportResult,
   LocalComputeSettings,
@@ -9,7 +10,7 @@ import type {
   SeriesBible,
   Storyboard,
 } from '../../shared/types';
-import { sanitizeFileName, sanitizeSlug } from '../services/projectStore';
+import { encodeMediaUrl, sanitizeFileName, sanitizeSlug } from '../services/projectStore';
 import {
   buildSrtFromTimeline,
   getEpisodeExportDir,
@@ -622,7 +623,10 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
     projectId: safeProjectId,
     episodeId: safeEpisodeId,
     outputPath: localDraftDir,
-    relativeUrl: `/media/${safeProjectId}/episodes/${safeEpisodeId}/exports/jianying_drafts/${draftFolderName}/draft_content.json`,
+    relativeUrl: encodeMediaUrl(
+      safeProjectId,
+      path.posix.join(STUDIO_DIRS.exports, 'jianying_drafts', draftFolderName, 'draft_content.json'),
+    ),
     subtitlePath: srtPath,
     durationSec: totalDurationSec,
     shotCount: items.length,

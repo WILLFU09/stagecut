@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { STUDIO_DIRS } from '../../shared/presets';
 import {
   ASPECT_SPECS,
   type HardwareProfile,
@@ -386,8 +387,8 @@ export async function generateViaComfyUi(
 
   const imgBuf = Buffer.from(await viewRes.arrayBuffer());
   const ext = path.extname(imageMeta.filename) || '.png';
-  const outFileName = `${safeShot}_comfy_${slot}_${Date.now()}${ext}`;
-  const outRel = path.posix.join('episodes', safeEp, 'keyframes', outFileName);
+  const outFileName = `${safeEp}_${safeShot}_comfy_${slot}_${Date.now()}${ext}`;
+  const outRel = path.posix.join(STUDIO_DIRS.keyframes, outFileName);
   const outAbs = path.join(projectStore.getProjectDir(safeProject), ...outRel.split('/'));
   await fs.mkdir(path.dirname(outAbs), { recursive: true });
   await fs.writeFile(outAbs, imgBuf);
@@ -568,18 +569,13 @@ export async function synthesizeViaVoiceClone(
   const warnings: string[] = [];
 
   try {
-    const stemsDirRel = path.posix.join('episodes', safeEp, 'stems');
-    const stemsDirAbs = path.join(
-      projectStore.getProjectDir(safeProject),
-      'episodes',
-      safeEp,
-      'stems',
-    );
-    await fs.mkdir(stemsDirAbs, { recursive: true });
+    const audioDirRel = STUDIO_DIRS.audio;
+    const audioDirAbs = path.join(projectStore.getProjectDir(safeProject), audioDirRel);
+    await fs.mkdir(audioDirAbs, { recursive: true });
 
     // If character does not have a reference WAV file yet, synthesize a temporary clean reference WAV so zero-shot servers still work
     if (!refAudioAbs) {
-      const tempRefAbs = path.join(stemsDirAbs, `${safeShot}_default_ref.wav`);
+      const tempRefAbs = path.join(audioDirAbs, `${safeEp}_${safeShot}_default_ref.wav`);
       await fs.writeFile(
         tempRefAbs,
         createPcmWavBuffer(2.4, { sampleRate: 24_000, channels: 1, cadence: true }),
@@ -674,8 +670,8 @@ export async function synthesizeViaVoiceClone(
       throw new Error('Voice clone endpoint returned empty audio payload');
     }
 
-    const clonedRel = path.posix.join('episodes', safeEp, 'stems', `${safeShot}_cloned.wav`);
-    const srtRel = path.posix.join('episodes', safeEp, 'stems', `${safeShot}_cloned.srt`);
+    const clonedRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_cloned.wav`);
+    const srtRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_cloned.srt`);
     const clonedAbs = path.join(projectStore.getProjectDir(safeProject), ...clonedRel.split('/'));
     const srtAbs = path.join(projectStore.getProjectDir(safeProject), ...srtRel.split('/'));
 

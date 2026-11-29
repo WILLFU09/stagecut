@@ -1,0 +1,2875 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { ASPECT_SPECS, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
+import {
+  isCoachActionKind,
+  isCoachTargetRole,
+  normalizeGeminiCoachSession,
+  normalizeStoryBlueprint,
+  SCHEMA_VERSION,
+  type AspectRatio,
+  type CoachActionKind,
+  type CoachStepActionCard,
+  type CoachStepNode,
+  type CoachTargetRole,
+  type GeminiCoachSession,
+  type MediaCandidate,
+  type SeriesBible,
+  type ShotItem,
+  type StoryBeatItem,
+  type StoryBlueprint,
+  type Storyboard,
+  type StoryCastDraft,
+  type StoryLocationDraft,
+  type StoryPropDraft,
+  type StorySopSpecRow,
+} from '../../shared/types';
+import * as geminiBridgeHub from './geminiBridgeHub';
+import type { GeminiAttachmentPayload } from './geminiBridgeHub';
+import * as googleDriveSyncService from './googleDriveSyncService';
+import { buildColorMatchSnippet } from './colabColorMatch';
+import * as projectStore from './projectStore';
+import {
+  advanceStoryPhase,
+  DEFAULT_FILM_STOCK,
+  generateStoryBlueprint,
+  probeOllamaStatus,
+  saveStoryBlueprint,
+} from './storyDirectorService';
+
+export interface InitCoachSessionOptions {
+  episodeId?: string;
+  rawPremise: string;
+  genre?: string;
+  filmStockPrompt?: string;
+  shotCount?: number;
+  preferGeminiWeb?: boolean;
+}
+
+export interface AskCoachOptions {
+  episodeId?: string;
+  stepNumber?: number;
+  question: string;
+}
+
+export interface AdvanceCoachStepOptions {
+  episodeId?: string;
+  currentStepNumber?: number;
+  userNote?: string;
+}
+
+export interface SelectCoachStepOptions {
+  episodeId?: string;
+  stepNumber: number;
+}
+
+export interface ImportManualStepReplyOptions {
+  episodeId?: string;
+  stepNumber?: number;
+  rawMarkdown: string;
+}
+
+export interface ExecuteCoachImageActionOptions {
+  episodeId?: string;
+  stepNumber: number;
+  actionId: string;
+  promptOverride?: string;
+  referencePaths?: string[];
+}
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function asString(val: unknown, fallback = ''): string {
+  return typeof val === 'string' ? val : fallback;
+}
+
+function asOptionalString(val: unknown): string | undefined {
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readJsonSafe(filePath: string): Promise<unknown> {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function resolveInsideProjectDir(projectDir: string, relativePath: string): string {
+  const cleaned = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const baseResolved = path.resolve(projectDir);
+  const absResolved = path.resolve(baseResolved, ...cleaned.split('/'));
+  if (absResolved !== baseResolved && !absResolved.startsWith(`${baseResolved}${path.sep}`)) {
+    throw new Error(`Security violation: path escapes project directory (${relativePath})`);
+  }
+  return absResolved;
+}
+
+function getCoachFilePath(projectId: string, episodeId: string): string {
+  const safeEp = projectStore.sanitizeSlug(episodeId, 'ep01');
+  return path.join(projectStore.getSystemDir(projectId), 'episodes', safeEp, 'gemini_coach.json');
+}
+
+function getLegacyCoachFilePath(projectId: string, episodeId: string): string {
+  const safeEp = projectStore.sanitizeSlug(episodeId, 'ep01');
+  return path.join(projectStore.getProjectDir(projectId), 'episodes', safeEp, 'gemini_coach.json');
+}
+
+function resolveMastersSubdirByRoleOrFile(fileName: string, role?: CoachTargetRole): string {
+  if (role === 'character_master' || role === 'character_grid') {
+    return STUDIO_DIRS.mastersCharacters;
+  }
+  if (role === 'location_master') {
+    return STUDIO_DIRS.mastersLocations;
+  }
+  if (role === 'prop_master') {
+    return STUDIO_DIRS.mastersProps;
+  }
+  if (/^ENV_/i.test(fileName)) return STUDIO_DIRS.mastersLocations;
+  if (/^PROP_/i.test(fileName)) return STUDIO_DIRS.mastersProps;
+  if (/^CHAR_/i.test(fileName)) return STUDIO_DIRS.mastersCharacters;
+  return STUDIO_DIRS.mastersUploads;
+}
+
+/**
+ * Normalizes legacy English or flat filenames into the canonical 01~07 Chinese directory layout.
+ */
+export function normalizeTargetArchivePath(rawTarget: string, role?: CoachTargetRole): string {
+  const cleaned = rawTarget
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '')
+    .replace(/^projects\/[^/]+\//i, '');
+
+  const rawFile = path.posix.basename(cleaned) || 'asset.png';
+  const safeFile = projectStore.sanitizeFileName(rawFile);
+
+  if (cleaned.startsWith(`${STUDIO_DIRS.scripts}/`)) {
+    return path.posix.join(STUDIO_DIRS.scripts, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.mastersCharacters}/`)) {
+    return path.posix.join(STUDIO_DIRS.mastersCharacters, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.mastersLocations}/`)) {
+    return path.posix.join(STUDIO_DIRS.mastersLocations, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.mastersProps}/`)) {
+    return path.posix.join(STUDIO_DIRS.mastersProps, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.mastersUploads}/`)) {
+    return path.posix.join(STUDIO_DIRS.mastersUploads, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.masters}/`)) {
+    return path.posix.join(resolveMastersSubdirByRoleOrFile(safeFile, role), safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.blockouts}/`)) {
+    return path.posix.join(STUDIO_DIRS.blockouts, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.keyframes}/`)) {
+    return path.posix.join(STUDIO_DIRS.keyframes, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.videos}/`)) {
+    return path.posix.join(STUDIO_DIRS.videos, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.audio}/`)) {
+    return path.posix.join(STUDIO_DIRS.audio, safeFile);
+  }
+  if (cleaned.startsWith(`${STUDIO_DIRS.exports}/`)) {
+    return path.posix.join(STUDIO_DIRS.exports, safeFile);
+  }
+
+  // Legacy path prefix redirection
+  if (/^01_Ingredients_Masters\//i.test(cleaned)) {
+    return path.posix.join(resolveMastersSubdirByRoleOrFile(safeFile, role), safeFile);
+  }
+  if (/^bible\/characters\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.mastersCharacters, safeFile);
+  }
+  if (/^bible\/locations\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.mastersLocations, safeFile);
+  }
+  if (/^bible\/props\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.mastersProps, safeFile);
+  }
+  if (/^(?:bible\/uploads|uploads)\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.mastersUploads, safeFile);
+  }
+  if (/^(?:05_Blockouts_3D|(?:episodes\/[^/]+\/)?blockouts)\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.blockouts, safeFile);
+  }
+  if (/^(?:02_Keyframes_Relit|(?:episodes\/[^/]+\/)?keyframes)\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.keyframes, safeFile);
+  }
+  if (/^(?:03_Flow_Raw_Clips|(?:episodes\/[^/]+\/)?(?:videos|flow_inbox))\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.videos, safeFile);
+  }
+  if (/^(?:04_Audio_Stems|(?:episodes\/[^/]+\/)?(?:audio|stems))\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.audio, safeFile);
+  }
+  if (/^(?:06_Exports_Final|(?:episodes\/[^/]+\/)?exports)\//i.test(cleaned)) {
+    return path.posix.join(STUDIO_DIRS.exports, safeFile);
+  }
+
+  // Bare filename fallback routed by role or naming convention
+  if (
+    role === 'character_master' ||
+    role === 'character_grid' ||
+    role === 'location_master' ||
+    role === 'prop_master'
+  ) {
+    return path.posix.join(resolveMastersSubdirByRoleOrFile(safeFile, role), safeFile);
+  }
+  if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
+    return path.posix.join(STUDIO_DIRS.keyframes, safeFile);
+  }
+
+  if (/^(?:CHAR|ENV|PROP)_/i.test(safeFile)) {
+    return path.posix.join(resolveMastersSubdirByRoleOrFile(safeFile, role), safeFile);
+  }
+  if (/^BLK_/i.test(safeFile)) {
+    return path.posix.join(STUDIO_DIRS.blockouts, safeFile);
+  }
+  if (/^RAW_/i.test(safeFile) || /\.(?:mp4|mov|webm|mkv)$/i.test(safeFile)) {
+    return path.posix.join(STUDIO_DIRS.videos, safeFile);
+  }
+  if (/\.(?:wav|mp3|ogg|flac|m4a|srt)$/i.test(safeFile)) {
+    return path.posix.join(STUDIO_DIRS.audio, safeFile);
+  }
+  if (/^FINAL_/i.test(safeFile) || /\.fcpxml$/i.test(safeFile)) {
+    return path.posix.join(STUDIO_DIRS.exports, safeFile);
+  }
+  if (/\.md$/i.test(safeFile)) {
+    return path.posix.join(STUDIO_DIRS.scripts, safeFile);
+  }
+  return path.posix.join(STUDIO_DIRS.keyframes, safeFile);
+}
+
+function toAsciiCodeSlug(raw: string, fallback: string): string {
+  const stripped = raw.replace(/^(?:char|loc|prop|cast)_+/i, '');
+  const ascii = stripped
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20);
+  return ascii || fallback;
+}
+
+function isRasterImagePath(relPath?: string): boolean {
+  if (!relPath) return false;
+  return /\.(png|jpe?g|webp)$/i.test(relPath.trim());
+}
+
+function getMimeTypeForImage(relPath: string): string {
+  const lower = relPath.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/png';
+}
+
+function getExtForMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes('jpeg') || lower.includes('jpg')) return '.jpg';
+  if (lower.includes('webp')) return '.webp';
+  return '.png';
+}
+
+async function resolveExpectedColabDrivePath(
+  projectId: string,
+  projectDir = projectStore.getProjectDir(projectId),
+): Promise<string | undefined> {
+  const direct = projectStore.toColabDrivePath(projectDir);
+  if (direct) {
+    return direct;
+  }
+  return googleDriveSyncService.resolveProjectColabDrivePath(projectId);
+}
+
+export async function ensureIndustrialDirectories(projectId: string): Promise<StorySopSpecRow[]> {
+  await projectStore.ensureProjectDirectoryTree(projectId);
+
+  return [
+    {
+      folderOrKey: STUDIO_DIRS.scripts,
+      purpose: '本地极速存放分场拍摄剧本、导演总讲义 Markdown 与规格锁；一键同步到 Google Drive G: 盘生成完全一致的 01 规范目录',
+      namingExample: 'ep01_分场剧本.md 、 ep01_导演总讲义.md',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.masters,
+      purpose: '本地极速存放演员角色 / 拍摄场地 / 关键道具 / 参考素材四子目录，随时一键同步到 Google Drive G: 盘锁死骨相与方位空景',
+      namingExample: '演员角色/CHAR_LeadA_Master.png 、 拍摄场地/ENV_Set_Master.png',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.blockouts,
+      purpose: '存放 StageCut 3D 导演台导出的 180° 防跳轴起止机位构图草图（本地即时写入，一键同步到 G: 盘同名 03 目录）',
+      namingExample: 'ep01_shot_01_机位草图_A.png',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.keyframes,
+      purpose: '存放锁定人物与场地方位的同构首尾关键帧（Frame A / Frame B），同步到 G: 盘后供 Colab 重打光并支持双向拉回',
+      namingExample: 'KF_Shot01_A.png 、 KF_Shot03_B.png',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.videos,
+      purpose: '存放从 Google Flow (Veo 3.1) 自动捕获或手动导入的原始动态镜头，同步 G: 盘时支持新素材双向增量拉回',
+      namingExample: 'RAW_Shot01_Take1.mp4 、 RAW_Shot02_Take1.mp4',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.audio,
+      purpose: '存放角色对白 TTS 干声、字幕与 Demucs / FFmpeg 分离的纯净环境底噪轨（同步到 G: 盘生成完全一致的 06 目录）',
+      namingExample: 'ep01_shot_01_tts.mp3 、 ep01_shot_01_ambience.wav',
+    },
+    {
+      folderOrKey: STUDIO_DIRS.exports,
+      purpose: '存放达芬奇 FCPXML v1.9、剪映 5.9 草稿与 24fps 多轨合成样片（同步到 G: 盘生成完全一致的 07 目录）',
+      namingExample: `${projectId}_ep01_roughcut.mp4`,
+    },
+  ];
+}
+
+function buildDirectorGuideMarkdown(session: GeminiCoachSession): string {
+  const spec = ASPECT_SPECS[session.aspectRatio];
+  const statusLabels: Record<CoachStepNode['status'], string> = {
+    completed: '已完成',
+    active: '当前进行中',
+    locked: '待解锁',
+  };
+
+  const lines: string[] = [
+    `# 《${session.projectId}》 · ${session.episodeId} 导演总讲义`,
+    ``,
+    `- **锁定画幅与像素**：\`${session.aspectRatio}\` (${spec.width} × ${spec.height}) @ \`${session.fps}fps\``,
+    `- **胶片色彩母版**：\`${session.filmStockPrompt}\``,
+    `- **题材调性**：${session.genre}`,
+    `- **当前推进步数**：Step ${String(session.activeStepNumber).padStart(2, '0')} / ${session.steps.length}`,
+  ];
+
+  if (session.projectDiskPath) {
+    lines.push(`- **本地极速工程目录**：\`${session.projectDiskPath}\``);
+  }
+  if (session.colabDrivePath) {
+    lines.push(`- **Google Colab 挂载路径（同步至 G: 盘后即用）**：\`${session.colabDrivePath}\``);
+  }
+  if (session.conversationUrl) {
+    lines.push(`- **网页 Gemini 连续对话**：${session.conversationUrl}`);
+  }
+
+  lines.push(``, `## 一、全片创意与导演总览`, ``, session.overviewMarkdown || session.rawPremise, ``);
+
+  if (session.directorySpec.length > 0) {
+    lines.push(
+      `## 二、七大标准生产目录（01~07 + 99 系统档案）`,
+      ``,
+      `| 标准目录 | 用途说明 | 命名规范示例 |`,
+      `| :--- | :--- | :--- |`,
+      ...session.directorySpec.map(
+        (row) => `| \`${row.folderOrKey}\` | ${row.purpose} | \`${row.namingExample}\` |`,
+      ),
+      ``,
+    );
+  }
+
+  lines.push(`## 三、Step 01..${String(session.steps.length).padStart(2, '0')} 总导演分步讲义`, ``);
+
+  for (const step of session.steps) {
+    lines.push(
+      `### Step ${String(step.stepNumber).padStart(2, '0')} · ${step.title}（${statusLabels[step.status]}）`,
+      ``,
+    );
+    if (step.summary) {
+      lines.push(`> ${step.summary}`, ``);
+    }
+    if (step.lessonMarkdown) {
+      lines.push(step.lessonMarkdown, ``);
+    }
+    if (step.acceptanceCriteria.length > 0) {
+      lines.push(`**验收清单**`);
+      for (const crit of step.acceptanceCriteria) {
+        lines.push(`- [ ] ${crit}`);
+      }
+      lines.push(``);
+    }
+    if (step.actions.length > 0) {
+      lines.push(`**本步指令与目标归档路径**`);
+      for (const act of step.actions) {
+        const archivePath = act.resultRelativePath ?? act.targetFileName ?? '';
+        lines.push(
+          `- **${act.title}** (\`${act.kind}\`${archivePath ? ` → \`${archivePath}\`` : ''})`,
+        );
+        lines.push('```text', act.promptOrCode, '```');
+      }
+      lines.push(``);
+    }
+    if (step.turns.length > 0) {
+      lines.push(`**现场问答记录**`);
+      for (const turn of step.turns) {
+        lines.push(`- **${turn.role === 'director' ? '导演提问' : '总导演导师'}**：${turn.content}`);
+      }
+      lines.push(``);
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+async function saveCoachSession(session: GeminiCoachSession): Promise<GeminiCoachSession> {
+  const projectDir = projectStore.getProjectDir(session.projectId);
+  const colabDrivePath = await resolveExpectedColabDrivePath(session.projectId, projectDir);
+  const normalized = normalizeGeminiCoachSession(
+    {
+      ...session,
+      schemaVersion: SCHEMA_VERSION,
+      projectDiskPath: projectDir,
+      colabDrivePath,
+      updatedAt: new Date().toISOString(),
+    },
+    session.projectId,
+    session.episodeId,
+  );
+  await projectStore.writeJsonAtomic(getCoachFilePath(normalized.projectId, normalized.episodeId), normalized);
+
+  const guideMdPath = path.join(
+    projectDir,
+    STUDIO_DIRS.scripts,
+    `${normalized.episodeId}_导演总讲义.md`,
+  );
+  await projectStore.ensureDirSafe(path.dirname(guideMdPath));
+  await fs.writeFile(guideMdPath, buildDirectorGuideMarkdown(normalized), 'utf8');
+
+  return normalized;
+}
+
+export async function getCoachSession(
+  projectId: string,
+  episodeId = 'ep01',
+): Promise<GeminiCoachSession | null> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const safeEp = projectStore.sanitizeSlug(
+    episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const systemPath = getCoachFilePath(project.id, safeEp);
+  const legacyPath = getLegacyCoachFilePath(project.id, safeEp);
+  const resolvedPath = (await pathExists(systemPath))
+    ? systemPath
+    : (await pathExists(legacyPath))
+      ? legacyPath
+      : null;
+
+  if (!resolvedPath) {
+    return null;
+  }
+  const raw = await readJsonSafe(resolvedPath);
+  if (!raw) {
+    return null;
+  }
+  const projectDir = projectStore.getProjectDir(project.id);
+  const normalized = normalizeGeminiCoachSession(raw, project.id, safeEp);
+  const colabDrivePath = await resolveExpectedColabDrivePath(project.id, projectDir);
+  for (const step of normalized.steps) {
+    for (const action of step.actions) {
+      const bundledScript = action.promptOrCode.startsWith('# Optional Google Colab IC-Light / Color Match Batch Script (StageCut ') ||
+        action.promptOrCode.startsWith('# StageCut color-match notebook v1\n');
+      if (action.id === 'step9_colab_script' && action.kind === 'colab_code' && bundledScript) {
+        action.promptOrCode = buildColorMatchSnippet(project.id, safeEp, colabDrivePath);
+      }
+    }
+  }
+  return {
+    ...normalized,
+    projectDiskPath: projectDir,
+    colabDrivePath,
+  };
+}
+
+// ============================================================================
+// Dual-Tolerance Markdown + JSON Roadmap / Action Parser
+// ============================================================================
+
+function parseJsonLenient(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    try {
+      const noTrailingCommas = trimmed.replace(/,\s*([}\]])/g, '$1');
+      return JSON.parse(noTrailingCommas) as unknown;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function inferActionKindFromText(lang: string, contextText: string): CoachActionKind {
+  const combined = `${lang} ${contextText}`.toLowerCase();
+  if (
+    lang.toLowerCase() === 'python' ||
+    /\bcolab\b|\bic-light\b|\bdiffusers\b|\btorch\b|\.py\b/.test(combined)
+  ) {
+    return 'colab_code';
+  }
+  if (
+    /\braw_shot|\bgoogle\s*flow\b|\bveo\s*3\.1\b|\.mp4\b|运镜提示词|视频生成/.test(combined)
+  ) {
+    return 'flow_video';
+  }
+  if (
+    /\b(char|env|prop|kf)_[a-z0-9_]+\.(png|jpg|webp)\b/i.test(contextText) ||
+    /2[×x]2|四态|定妆|首帧|尾帧|关键帧|场景图|母版图|生图|frame\s*[ab]/i.test(combined)
+  ) {
+    return 'gemini_image';
+  }
+  return 'copy_prompt';
+}
+
+function inferTargetRoleFromContext(
+  contextText: string,
+  targetFileName?: string,
+): CoachTargetRole {
+  const text = `${targetFileName ?? ''} ${contextText}`.toLowerCase();
+  if (/2[×x]2|turnaround|四态|四宫格/.test(text)) return 'character_grid';
+  if (/^char_|character.*master|骨相母版|角色母版|定妆母版/.test(text)) {
+    return 'character_master';
+  }
+  if (/^env_|location|场景母版|空间母版|方位图/.test(text)) return 'location_master';
+  if (/^prop_|道具|信物/.test(text)) return 'prop_master';
+  if (/_b\b|frame\s*b|尾帧|落幅/.test(text)) return 'shot_keyframe_b';
+  if (/^kf_|frame\s*a|首帧|起幅|关键帧/.test(text)) return 'shot_keyframe_a';
+  return 'general';
+}
+
+function inferTargetFileName(contextText: string): string | undefined {
+  const match = contextText.match(
+    /\b((?:CHAR|ENV|PROP|KF|BLK|RAW|FINAL)_[A-Za-z0-9_-]+\.(?:png|jpg|jpeg|webp|mp4))\b/i,
+  );
+  return match?.[1];
+}
+
+function extractActionsFromMarkdown(
+  markdown: string,
+  stepNumber: number,
+): CoachStepActionCard[] {
+  const cards: CoachStepActionCard[] = [];
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g;
+  let idx = 0;
+
+  for (const match of markdown.matchAll(fenceRegex)) {
+    const lang = (match[1] ?? '').trim();
+    const body = (match[2] ?? '').trim();
+    if (!body) continue;
+    if (/^(stagecut-roadmap|stagecut-actions|json)$/i.test(lang)) {
+      continue;
+    }
+
+    idx += 1;
+    const matchIndex = match.index ?? 0;
+    const preceding = markdown.slice(Math.max(0, matchIndex - 260), matchIndex);
+    const headingLine =
+      preceding
+        .split('\n')
+        .map((l) => l.replace(/^#+\s*|\*+/g, '').trim())
+        .filter((l) => l.length > 2)
+        .pop() ?? `执行提示词 #${idx}`;
+
+    const kind = inferActionKindFromText(lang, `${preceding}\n${body}`);
+    const rawTargetFileName = inferTargetFileName(`${preceding}\n${body}`);
+    const targetRole =
+      kind === 'gemini_image'
+        ? inferTargetRoleFromContext(`${preceding}\n${body}`, rawTargetFileName)
+        : undefined;
+    const targetFileName = rawTargetFileName
+      ? normalizeTargetArchivePath(rawTargetFileName, targetRole)
+      : undefined;
+
+    cards.push({
+      id: `step${stepNumber}_md_act_${idx}`,
+      kind,
+      title: headingLine.slice(0, 64),
+      targetFileName,
+      targetRole,
+      promptOrCode: body,
+      status: 'idle',
+    });
+  }
+
+  return cards;
+}
+
+function parseRawActionList(rawList: unknown, stepNumber: number): CoachStepActionCard[] {
+  if (!Array.isArray(rawList)) return [];
+  const result: CoachStepActionCard[] = [];
+  for (let idx = 0; idx < rawList.length; idx += 1) {
+    const item = rawList[idx];
+    if (!isRecord(item)) continue;
+    const promptOrCode =
+      asOptionalString(item.promptOrCode) ??
+      asOptionalString(item.prompt) ??
+      asOptionalString(item.code) ??
+      '';
+    if (!promptOrCode) continue;
+
+    const rawKind = item.kind;
+    const kind: CoachActionKind = isCoachActionKind(rawKind)
+      ? rawKind
+      : inferActionKindFromText('', `${asString(item.title)} ${asString(item.targetFileName)} ${promptOrCode}`);
+
+    const rawTargetFileName = asOptionalString(item.targetFileName);
+    const targetRole: CoachTargetRole | undefined = isCoachTargetRole(item.targetRole)
+      ? item.targetRole
+      : kind === 'gemini_image'
+        ? inferTargetRoleFromContext(
+            `${asString(item.title)} ${promptOrCode}`,
+            rawTargetFileName,
+          )
+        : undefined;
+    const targetFileName = rawTargetFileName
+      ? normalizeTargetArchivePath(rawTargetFileName, targetRole)
+      : undefined;
+
+    result.push({
+      id: asOptionalString(item.id) ?? `step${stepNumber}_act_${idx + 1}`,
+      kind,
+      title: asOptionalString(item.title) ?? `行动指令 ${idx + 1}`,
+      targetFileName,
+      targetRole,
+      targetEntityId: asOptionalString(item.targetEntityId),
+      promptOrCode,
+      referencePaths: Array.isArray(item.referencePaths)
+        ? item.referencePaths.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : undefined,
+      status: 'idle',
+    });
+  }
+  return result;
+}
+
+function stripTechnicalBlocks(markdown: string): string {
+  return markdown
+    .replace(/```stagecut-roadmap[\s\S]*?```/gi, '')
+    .replace(/```stagecut-actions[\s\S]*?```/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function splitOverviewAndStepOne(cleanMarkdown: string): {
+  overviewMarkdown: string;
+  step1Markdown: string;
+} {
+  const stepOneMatch = cleanMarkdown.match(
+    /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Step\s*1\b|第\s*1\s*步|第一步)/i,
+  );
+  if (!stepOneMatch || stepOneMatch.index === undefined) {
+    return {
+      overviewMarkdown: cleanMarkdown,
+      step1Markdown: cleanMarkdown,
+    };
+  }
+
+  const splitIdx = stepOneMatch.index;
+  const overviewPart = cleanMarkdown.slice(0, splitIdx).trim();
+  const restPart = cleanMarkdown.slice(splitIdx).trim();
+  return {
+    overviewMarkdown: overviewPart || cleanMarkdown.slice(0, 600),
+    step1Markdown: restPart || cleanMarkdown,
+  };
+}
+
+function parseStepsFromMarkdownHeadings(markdown: string): CoachStepNode[] {
+  const nodes: CoachStepNode[] = [];
+  const stepRegex =
+    /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Step\s*(\d+)|第\s*(\d+)\s*步)\s*[：:.\-—]?\s*([^\n*]+)(?:\*\*)?\n([\s\S]*?)(?=(?:\n\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Step\s*\d+|第\s*\d+\s*步)\b)|$)/gi;
+
+  for (const match of markdown.matchAll(stepRegex)) {
+    const num = Number.parseInt(match[1] || match[2] || '0', 10) || nodes.length + 1;
+    const rawTitle = (match[3] ?? '').replace(/\*+/g, '').trim();
+    const cleanTitle =
+      rawTitle.replace(/^(?:Step\s*\d+|第\s*\d+\s*步)\s*[：:.\-—]?\s*/i, '').trim() ||
+      `执行步骤 ${num}`;
+    const body = (match[4] ?? '').trim();
+    const firstSentence =
+      body
+        .split('\n')
+        .map((l) => l.replace(/[#*`>-]/g, '').trim())
+        .find((l) => l.length >= 10) ?? cleanTitle;
+
+    const actions = extractActionsFromMarkdown(body, num);
+
+    nodes.push({
+      stepNumber: num,
+      title: cleanTitle,
+      summary: firstSentence.slice(0, 120),
+      status: num === 1 ? 'active' : 'locked',
+      stageGroup:
+        num <= 3
+          ? '一、筹备与规格锁死'
+          : num <= 6
+            ? '二、角色与方位母版库'
+            : num <= 9
+              ? '三、3D 舞台与分镜关键帧'
+              : '四、Flow 实拍与音画交付',
+      lessonMarkdown: body,
+      acceptanceCriteria: [
+        `核对 Step ${num} 输出产物命名与规范目录一致`,
+        '确认画幅与胶片色彩质感与全片锁死标准统一',
+      ],
+      actions,
+      turns: [],
+    });
+  }
+
+  return nodes;
+}
+
+function parseStepReplyMarkdown(
+  rawMarkdown: string,
+  stepNumber: number,
+): { cleanMarkdown: string; parsedActions: CoachStepActionCard[] } {
+  let parsedActions: CoachStepActionCard[] = [];
+
+  const actionFence = rawMarkdown.match(/```stagecut-actions\s*([\s\S]*?)```/i);
+  if (actionFence?.[1]) {
+    const parsed = parseJsonLenient(actionFence[1]);
+    if (Array.isArray(parsed)) {
+      parsedActions = parseRawActionList(parsed, stepNumber);
+    } else if (isRecord(parsed) && Array.isArray(parsed.actions)) {
+      parsedActions = parseRawActionList(parsed.actions, stepNumber);
+    }
+  }
+
+  const cleanMarkdown = stripTechnicalBlocks(rawMarkdown);
+  if (parsedActions.length === 0) {
+    parsedActions = extractActionsFromMarkdown(cleanMarkdown, stepNumber);
+  }
+
+  return {
+    cleanMarkdown,
+    parsedActions,
+  };
+}
+
+// ============================================================================
+// Tailored 12-Step Industrial Curriculum & Action Card Scaffold
+// ============================================================================
+
+function buildTailoredStepsFromProductionAssets(params: {
+  projectId: string;
+  episodeId: string;
+  aspectRatio: AspectRatio;
+  fps: number;
+  filmStockPrompt: string;
+  blueprint: StoryBlueprint;
+  bible: SeriesBible;
+  storyboard: Storyboard;
+  directorySpec: StorySopSpecRow[];
+  colabDrivePath?: string;
+}): CoachStepNode[] {
+  const {
+    projectId,
+    episodeId,
+    aspectRatio,
+    fps,
+    filmStockPrompt,
+    blueprint,
+    bible,
+    storyboard,
+    directorySpec,
+    colabDrivePath,
+  } = params;
+  const spec = ASPECT_SPECS[aspectRatio];
+  const charA = bible.characters[0];
+  const charB = bible.characters[1];
+  const locMain = bible.locations[0];
+  const propMain = bible.props[0];
+
+  const charMasterActions: CoachStepActionCard[] = bible.characters.map((ch, idx) => {
+    const slug = toAsciiCodeSlug(ch.id, `Char${idx + 1}`);
+    return {
+      id: `act_char_master_${ch.id}`,
+      kind: 'gemini_image',
+      title: `生成「${ch.name}」骨相定妆母版图`,
+      targetFileName: `${STUDIO_DIRS.mastersCharacters}/CHAR_${slug}_Master.png`,
+      targetRole: 'character_master',
+      targetEntityId: ch.id,
+      promptOrCode: [
+        `Ultra-detailed cinema character master portrait of ${ch.name} (${ch.boneStructurePrompt}),`,
+        `neutral dark slate studio background, sharp key light highlighting facial bone structure and natural skin pores,`,
+        `wearing ${ch.variants[0]?.wardrobePrompt ?? 'signature contemporary outfit'},`,
+        `shot on 85mm prime lens, ${filmStockPrompt}, photorealistic film still, zero text or watermarks.`,
+      ].join(' '),
+      status: isRasterImagePath(ch.masterImage) ? 'done' : 'idle',
+      resultRelativePath: isRasterImagePath(ch.masterImage) ? ch.masterImage : undefined,
+    };
+  });
+
+  const charGridActions: CoachStepActionCard[] = bible.characters.map((ch, idx) => {
+    const slug = toAsciiCodeSlug(ch.id, `Char${idx + 1}`);
+    const v0 = ch.variants[0];
+    return {
+      id: `act_char_grid_${ch.id}`,
+      kind: 'gemini_image',
+      title: `生成「${ch.name}」2×2 四态同构定妆表`,
+      targetFileName: `${STUDIO_DIRS.mastersCharacters}/CHAR_${slug}_2x2.png`,
+      targetRole: 'character_grid',
+      targetEntityId: ch.id,
+      referencePaths: isRasterImagePath(ch.masterImage) ? [ch.masterImage!] : undefined,
+      promptOrCode: [
+        `Strict 2x2 orthogonal character turnaround reference sheet of ${ch.name} (${ch.boneStructurePrompt}),`,
+        `preserving exact identical face, hairline, and proportions across all 4 quadrants on neutral dark studio backdrop:`,
+        `Top-Left: Front 0-degree full-body view; Top-Right: 45-degree 3/4 medium view;`,
+        `Bottom-Left: 90-degree side profile; Bottom-Right: 180-degree back structure view.`,
+        `Wardrobe: ${v0?.wardrobePrompt ?? 'tailored cinema wardrobe'}. ${filmStockPrompt}, crisp detail, no text labels.`,
+      ].join(' '),
+      status: isRasterImagePath(v0?.gridImage2x2) ? 'done' : 'idle',
+      resultRelativePath: isRasterImagePath(v0?.gridImage2x2) ? v0?.gridImage2x2 : undefined,
+    };
+  });
+
+  const locationActions: CoachStepActionCard[] = bible.locations.map((loc, idx) => {
+    const slug = toAsciiCodeSlug(loc.roomPreset || loc.id, `Set${idx + 1}`);
+    const presetSpec = ROOM_PRESETS[loc.roomPreset];
+    return {
+      id: `act_loc_master_${loc.id}`,
+      kind: 'gemini_image',
+      title: `生成「${loc.name}」方位锁定场景母版`,
+      targetFileName: `${STUDIO_DIRS.mastersLocations}/ENV_${slug}_Master.png`,
+      targetRole: 'location_master',
+      targetEntityId: loc.id,
+      promptOrCode: [
+        `Empty architectural cinema master set establishing shot of ${loc.name} (${presetSpec.nameEn}),`,
+        `compass-locked spatial geometry: ${presetSpec.compassSummaryEn},`,
+        `lighting design: ${presetSpec.lightingDefaultEn} (${loc.lightingMood}),`,
+        `aspect ratio ${aspectRatio}, shot on 24mm anamorphic wide lens, ${filmStockPrompt}, no characters in frame, zero text.`,
+      ].join(' '),
+      status: isRasterImagePath(loc.conceptImage) ? 'done' : 'idle',
+      resultRelativePath: isRasterImagePath(loc.conceptImage) ? loc.conceptImage : undefined,
+    };
+  });
+
+  const propActions: CoachStepActionCard[] =
+    bible.props.length > 0
+      ? bible.props.map((pr, idx) => {
+          const slug = toAsciiCodeSlug(pr.id, `Prop${idx + 1}`);
+          return {
+            id: `act_prop_master_${pr.id}`,
+            kind: 'gemini_image',
+            title: `生成「${pr.name}」关键道具微距母版`,
+            targetFileName: `${STUDIO_DIRS.mastersProps}/PROP_${slug}_Ref.png`,
+            targetRole: 'prop_master',
+            targetEntityId: pr.id,
+            promptOrCode: [
+              `Isolated hero cinema prop macro studio reference of ${pr.name} (${pr.anchorPrompt}),`,
+              `resting on dark matte charcoal velvet surface, crisp rim lighting showing tactile surface scratches and material grain,`,
+              `85mm macro prime lens, ${filmStockPrompt}, zero text or scale rulers.`,
+            ].join(' '),
+            status: isRasterImagePath(pr.referenceImage) ? 'done' : 'idle',
+            resultRelativePath: isRasterImagePath(pr.referenceImage) ? pr.referenceImage : undefined,
+          };
+        })
+      : [
+          {
+            id: 'act_prop_note_empty',
+            kind: 'copy_prompt',
+            title: '本集关键视觉线索确认',
+            targetRole: 'general',
+            promptOrCode: `本集聚焦人物心理交锋，如剧情涉及特定证物/信物，可在「设定集」随时追加道具并锁定微距材质。`,
+            status: 'idle',
+          },
+        ];
+
+  const keyframeActions: CoachStepActionCard[] = [];
+  const flowActions: CoachStepActionCard[] = [];
+
+  for (const shot of storyboard.shots) {
+    const shotCode = `Shot${String(shot.index).padStart(2, '0')}`;
+    const kfAReady = shot.keyframeACandidates.find((c) => isRasterImagePath(c.path));
+    keyframeActions.push({
+      id: `act_kf_a_${shot.id}`,
+      kind: 'gemini_image',
+      title: `生成 ${shotCode} 起幅首帧 (Frame A · ${shot.shotSize})`,
+      targetFileName: `${STUDIO_DIRS.keyframes}/KF_${shotCode}_A.png`,
+      targetRole: 'shot_keyframe_a',
+      targetEntityId: shot.id,
+      promptOrCode: [
+        `Cinematic film frame A for ${shotCode} (${shot.title ?? shot.id}),`,
+        `strictly preserving exact facial identity and wardrobe from attached character reference sheets and exact spatial layout from attached environment master and 3D blockout:`,
+        shot.veoPrompt,
+        `Aspect ratio ${aspectRatio}, ${filmStockPrompt}, single pristine movie frame, zero subtitles.`,
+      ].join(' '),
+      status: kfAReady ? 'done' : 'idle',
+      resultRelativePath: kfAReady?.path,
+    });
+
+    if (shot.interpolationMode === 'start_end') {
+      const kfBReady = shot.keyframeBCandidates.find((c) => isRasterImagePath(c.path));
+      keyframeActions.push({
+        id: `act_kf_b_${shot.id}`,
+        kind: 'gemini_image',
+        title: `生成 ${shotCode} 落幅尾帧 (Frame B · ${shot.shotSize})`,
+        targetFileName: `${STUDIO_DIRS.keyframes}/KF_${shotCode}_B.png`,
+        targetRole: 'shot_keyframe_b',
+        targetEntityId: shot.id,
+        promptOrCode: [
+          `Cinematic film end frame B for ${shotCode}, continuous physical culmination following Frame A (${shot.motionDescription}):`,
+          `identical lighting temperature, identical actor wardrobe and location geometry with zero 180-degree axis flip,`,
+          `${shot.veoPrompt}. Aspect ratio ${aspectRatio}, ${filmStockPrompt}, zero subtitles.`,
+        ].join(' '),
+        status: kfBReady ? 'done' : 'idle',
+        resultRelativePath: kfBReady?.path,
+      });
+    }
+
+    flowActions.push({
+      id: `act_flow_${shot.id}`,
+      kind: 'flow_video',
+      title: `发送 ${shotCode} 运镜词至 Google Flow (Veo 3.1)`,
+      targetFileName: `${STUDIO_DIRS.videos}/RAW_${shotCode}_Take1.mp4`,
+      targetRole: 'general',
+      targetEntityId: shot.id,
+      promptOrCode: shot.veoPrompt,
+      status: 'idle',
+    });
+  }
+
+  const projectDir = projectStore.getProjectDir(projectId);
+  const colabDriveDir = colabDrivePath ?? projectStore.toColabDrivePath(projectDir);
+  const colabRelightSnippet = buildColorMatchSnippet(projectId, episodeId, colabDriveDir);
+
+  const dirSpecTable = [
+    '| 标准目录路径 | 用途说明 | 推荐命名规范 |',
+    '| :--- | :--- | :--- |',
+    ...directorySpec.map((r) => `| \`${r.folderOrKey}\` | ${r.purpose} | \`${r.namingExample}\` |`),
+  ].join('\n');
+
+  return [
+    {
+      stepNumber: 1,
+      title: '建立本地极速工程目录与全片技术规格锁',
+      summary: `锁死 ${aspectRatio} (${spec.width}×${spec.height}) · ${fps}fps · ${filmStockPrompt}`,
+      status: 'active',
+      stageGroup: '一、筹备与规格锁死',
+      lessonMarkdown: [
+        `### Step 1：建立本地极速工程目录与全片规格锁`,
+        `已为项目 **${projectId}** 在本地工作区自动创建 7 大全中文生产目录与 \`${STUDIO_DIRS.system}/\` 系统档案库，全部媒体资产按 01~07 编号本地极速归档；随时可在界面点击「同步到 G 盘」，于 Google Drive 生成完全一致的 \`01~07\` 中文规范文件夹。`,
+        ``,
+        `- **画幅与像素锁**：\`${aspectRatio}\` → \`${spec.width} × ${spec.height}\`（4 像素整除对齐，确保硬件编码零色彩偏移）`,
+        `- **帧率与时间基**：\`${fps}fps\` 电影标准帧率`,
+        `- **全片胶片母版**：\`${filmStockPrompt}\``,
+        ``,
+        dirSpecTable,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '确认 01~07 中文标准文件夹与 99_系统工程档案 已自动创建完毕',
+        `确认画幅 ${aspectRatio} 与胶片质感「${filmStockPrompt.slice(0, 32)}」无误`,
+      ],
+      actions: [
+        {
+          id: 'step1_spec_copy',
+          kind: 'copy_prompt',
+          title: '复制全片摄影规格锚点词（随手粘贴校验）',
+          targetRole: 'general',
+          promptOrCode: `Aspect Ratio: ${aspectRatio} (${spec.width}x${spec.height}), ${fps}fps, Color Anchor: ${filmStockPrompt}`,
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+    {
+      stepNumber: 2,
+      title: '拍板全片故事核与黄金 3 秒戏剧脊椎',
+      summary: blueprint.logline || blueprint.rawPremise.slice(0, 90),
+      status: 'locked',
+      stageGroup: '一、筹备与规格锁死',
+      lessonMarkdown: [
+        `### Step 2：戏剧脊椎与情绪节拍拍板`,
+        `- **一句话故事核 (Logline)**：${blueprint.logline}`,
+        `- **黄金前 3 秒钩子**：${blueprint.openingHook3s}`,
+        `- **中段核心冲突与反转**：${blueprint.coreConflict} ➔ ${blueprint.midpointReversal}`,
+        `- **集尾悬念卡点**：${blueprint.endingCliffhanger}`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '开场前 3 秒具有强视觉反差或情绪悬念',
+        '中段物理反转可被摄影机直观拍到（非纯心理旁白）',
+      ],
+      actions: [
+        {
+          id: 'step2_logline_copy',
+          kind: 'copy_prompt',
+          title: '复制本集故事核与导演阐述',
+          targetRole: 'general',
+          promptOrCode: `${blueprint.logline}\n反转：${blueprint.midpointReversal}\n悬念：${blueprint.endingCliffhanger}`,
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+    {
+      stepNumber: 3,
+      title: '生成主演面部骨相母版图（防切镜换脸第一步）',
+      summary: `为 ${bible.characters.map((c) => c.name).join('、')} 锁定中性光骨相母版`,
+      status: 'locked',
+      stageGroup: '二、角色与方位母版库',
+      lessonMarkdown: [
+        `### Step 3：锁定角色骨相母版（Character Master Portraits）`,
+        `切镜换脸的根源在于没有统一的“人脸上帝档案”。请点击下方行动卡，让网页 Gemini 在中性影棚光下生成每位主演的正面骨相母版，结果将自动保存至 \`${STUDIO_DIRS.mastersCharacters}/\` 并回填至「设定集」。`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        `每位主演（${charA?.name ?? '主角A'}${charB ? `、${charB.name}` : ''}）均已生成清晰骨相母版 PNG`,
+        '五官特征、发型轮廓与肤质符合剧集时代设定',
+      ],
+      actions: charMasterActions,
+      turns: [],
+    },
+    {
+      stepNumber: 4,
+      title: '生成 2×2 四态同构角色定妆表（正面/斜侧/正侧/背面）',
+      summary: '基于骨相母版一键派生正侧背四视角同构资产',
+      status: 'locked',
+      stageGroup: '二、角色与方位母版库',
+      lessonMarkdown: [
+        `### Step 4：生成 2×2 四态同构定妆表`,
+        `服务端会自动把 Step 3 生成的角色母版图作为参考附件粘贴喂给网页 Gemini，强制生成「左上正面 0° / 右上 45° / 左下 90° 正侧 / 右下 180° 背面」四格同构参考表。`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '四格内服装领口、配饰、发型高度一致',
+        '已自动回填至「设定集」角色变体 `gridImage2x2`',
+      ],
+      actions: charGridActions,
+      turns: [],
+    },
+    {
+      stepNumber: 5,
+      title: '生成东南西北方位锁定的空景场景母版',
+      summary: `锁定「${locMain?.name ?? '主场景'}」空间坐标与光源色温`,
+      status: 'locked',
+      stageGroup: '二、角色与方位母版库',
+      lessonMarkdown: [
+        `### Step 5：空间方位与空景环境母版（Location Master）`,
+        `先生成一张**无人空镜建筑空间图**，锁定门窗、桌椅和光源的绝对方位（${locMain?.compassNotes ?? '北侧主景，南侧摄影区'}），避免后续正反打切镜时背景窗户左右瞬移。`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '空景图中无多余路人穿帮',
+        '光源方向与冷暖色温已作为全片空间基准锁定',
+      ],
+      actions: locationActions,
+      turns: [],
+    },
+    {
+      stepNumber: 6,
+      title: '生成关键叙事道具微距参考母版',
+      summary: propMain ? `锁定「${propMain.name}」材质纹理与尺度` : '确认场景关键细节物料',
+      status: 'locked',
+      stageGroup: '二、角色与方位母版库',
+      lessonMarkdown: [
+        `### Step 6：关键道具微距母版（Prop Macro Anchor）`,
+        `当 85mm 特写镜头切向关键信物、文件或杯盏时，预先锁定道具材质与破损细节，能彻底消除 AI 随机涂改纹理的问题。`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '核心道具外观材质已清晰独立定稿并回填设定集',
+      ],
+      actions: propActions,
+      turns: [],
+    },
+    {
+      stepNumber: 7,
+      title: '核对 3D 导演台站位与 180° 防跳轴三机位草图',
+      summary: `已自动部署 ${storyboard.shots.length} 拍防跳轴机位，可导出至 ${STUDIO_DIRS.blockouts}`,
+      status: 'locked',
+      stageGroup: '三、3D 舞台与分镜关键帧',
+      lessonMarkdown: [
+        `### Step 7：3D 舞台站位调度与 180° 轴线锁定`,
+        `系统已同步在 **3D 导演台** 与 **分镜台** 铺开 \`${storyboard.shots.length}\` 拍调度。所有机位严格锁定在两人连线的同一安全半区（Master / OTS-A / OTS-B）。`,
+        ``,
+        `> **提示**：如希望网页 Gemini 严格按照 3D 透视构图绘制首尾帧，请先去「3D 导演台」点击导出 Frame A / Frame B 草图（自动保存至 \`${STUDIO_DIRS.blockouts}/\`），在下一步生图卡片中勾选带上该草图！`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '3D 导演台中双人视线方向（Eyeline）不撞车',
+        '需要高精度构图的镜头已导出 3D 构图草图',
+      ],
+      actions: [
+        {
+          id: 'step7_blocking_summary',
+          kind: 'copy_prompt',
+          title: '复制本集机位调度与焦段总表',
+          targetRole: 'general',
+          promptOrCode: storyboard.shots
+            .map((s) => `Shot ${s.index} [${s.shotSize} ${s.focalLengthMm}mm ${s.cameraPreset}]: ${s.actionSummary}`)
+            .join('\n'),
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+    {
+      stepNumber: 8,
+      title: '参考母版与 3D 草图生成同构首尾关键帧 (Frame A / B)',
+      summary: `自动挂载角色 2×2、场景母版与可选 3D 草图喂给 Gemini 生图`,
+      status: 'locked',
+      stageGroup: '三、3D 舞台与分镜关键帧',
+      lessonMarkdown: [
+        `### Step 8：多图参考生成同构首尾关键帧`,
+        `点击下方任意镜头的生图卡片，StageCut 会自动打包 \`${STUDIO_DIRS.masters}/\` 里的角色 2×2 表、场地空景图（以及您勾选的 \`${STUDIO_DIRS.blockouts}/*.png\` 3D 构图草图）一同粘贴进网页 Gemini 生成高清首尾帧，自动归档至 \`${STUDIO_DIRS.keyframes}/\` 并回填分镜台！`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '核心拍次均已生成面部、衣着、环境光影高度统一的首尾关键帧',
+        '分镜台对应镜头状态已更新为 keyframe_ready',
+      ],
+      actions: keyframeActions,
+      turns: [],
+    },
+    {
+      stepNumber: 9,
+      title: '可选：用 Colab 统一相邻镜头的色调',
+      summary: '针对反差不一致的帧提供轻量级色彩/阴影统一脚本',
+      status: 'locked',
+      stageGroup: '三、3D 舞台与分镜关键帧',
+      lessonMarkdown: [
+        `### Step 9：可选光影统一与影调微调`,
+        '选用要校色的关键帧并同步到 G 盘。在「更多工具」下载 Colab 校色笔记本，用 Colab 打开并运行。也可以直接复制下方脚本到 Colab。处理完成后再同步一次，校色图会登记为各自镜头的候选版本。',
+      ].join('\n'),
+      acceptanceCriteria: [
+        '相邻镜头人物肤色明暗与背景色温视觉连贯',
+      ],
+      actions: [
+        {
+          id: 'step9_colab_script',
+          kind: 'colab_code',
+          title: '按参考镜头校色并回填候选图',
+          targetRole: 'general',
+          promptOrCode: colabRelightSnippet,
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+    {
+      stepNumber: 10,
+      title: '一键发送五层 Veo 3.1 运镜词至 Google Flow 实拍',
+      summary: '在 Google Flow 投入首尾帧 + 5 层结构化运镜词，下载自动入库',
+      status: 'locked',
+      stageGroup: '四、Flow 实拍与音画交付',
+      lessonMarkdown: [
+        `### Step 10：Google Flow (Veo 3.1) 动态表演与运镜实拍`,
+        `点击下方卡片即可直接唤醒浏览器打开 \`labs.google/fx/tools/flow\` 并自动填入 5 层结构化英文运镜 Prompt。在 Flow 生成并点击下载后，StageCut 的下载焦点自动入库会把 MP4 直接挂载到对应镜头！`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '所有镜头均在 Google Flow 完成 Veo 3.1 动态生成',
+        'MP4 素材已自动归档至对应镜头的 videoCandidates',
+      ],
+      actions: flowActions,
+      turns: [],
+    },
+    {
+      stepNumber: 11,
+      title: '逐拍合成对白 TTS 与 Demucs/FFmpeg 环境声干声分离',
+      summary: '在底部四轨时间线对齐 A1 对白与 A2 纯净环境音',
+      status: 'locked',
+      stageGroup: '四、Flow 实拍与音画交付',
+      lessonMarkdown: [
+        `### Step 11：角色配音与双轨音频分离`,
+        `前往「分镜台 / 时间线」为有台词的拍次一键生成 \`edge-tts\`（或本地语音克隆）对白，并对 Flow 导出的视频执行干声分离，避免原声杂音掩盖人声对白。`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '所有对白镜头已完成 TTS 对白与环境声底噪分离',
+        'A1 人声与 A2 环境音比例平衡无破音',
+      ],
+      actions: [
+        {
+          id: 'step11_dialogue_sheet',
+          kind: 'copy_prompt',
+          title: '复制全集对白与拟音 (Foley) 清单',
+          targetRole: 'general',
+          promptOrCode: storyboard.shots
+            .map((s) => `Shot ${s.index}: ${s.dialogue ? `“${s.dialogue}”` : '(纯动作反应拍)'} | 拟音: ${s.motionDescription}`)
+            .join('\n'),
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+    {
+      stepNumber: 12,
+      title: '导出达芬奇 FCPXML / 剪映 5.9 草稿或 24fps 多轨样片',
+      summary: `完成粗剪交付至 ${STUDIO_DIRS.exports}`,
+      status: 'locked',
+      stageGroup: '四、Flow 实拍与音画交付',
+      lessonMarkdown: [
+        `### Step 12：全流程成片合成与 NLE 工业交接`,
+        `在右上角或底部时间线导出面板中，一键生成 **${aspectRatio} ${fps}fps 粗剪样片 MP4**、**剪映 5.9 纯文本草稿** 或 **DaVinci Resolve FCPXML v1.9**（附 UTF-8 字幕文件），完成全片交付闭环！`,
+      ].join('\n'),
+      acceptanceCriteria: [
+        '已完成至少一种成片或 NLE 工程导出（MP4 / 剪映 / FCPXML）',
+        '画面、字幕、音轨全程音画同步且无黑场/奇数分辨率报错',
+      ],
+      actions: [
+        {
+          id: 'step12_export_checklist',
+          kind: 'copy_prompt',
+          title: '复制最终母版交付参数校验表',
+          targetRole: 'general',
+          promptOrCode: `Project: ${projectId} (${episodeId}) | Resolution: ${spec.width}x${spec.height} (${aspectRatio}) | Frame Rate: ${fps}fps | Stock: ${filmStockPrompt}`,
+          status: 'idle',
+        },
+      ],
+      turns: [],
+    },
+  ];
+}
+
+// ============================================================================
+// Entity Reconciliation Between Coach Action Cards & Bible / Storyboard
+// ============================================================================
+
+function reconcileActionsWithMaterializedAssets(
+  steps: CoachStepNode[],
+  bible: SeriesBible,
+  storyboard: Storyboard,
+): CoachStepNode[] {
+  return steps.map((step) => {
+    const updatedActions = step.actions.map((action, aIdx) => {
+      if (action.kind !== 'gemini_image') {
+        return action;
+      }
+
+      let targetEntityId = action.targetEntityId;
+      const role = action.targetRole ?? inferTargetRoleFromContext(
+        `${action.title} ${action.promptOrCode}`,
+        action.targetFileName,
+      );
+
+      if (role === 'character_master' || role === 'character_grid') {
+        const matched = bible.characters.find((c) => {
+          const shortName = (c.name.split(/[（(]/)[0] ?? c.name).trim();
+          const slug = toAsciiCodeSlug(c.id, '');
+          return (
+            Boolean(targetEntityId && c.id === targetEntityId) ||
+            Boolean(shortName && action.title.includes(shortName)) ||
+            Boolean(
+              slug &&
+                action.targetFileName &&
+                action.targetFileName.toLowerCase().includes(slug.toLowerCase()),
+            )
+          );
+        });
+        if (matched) {
+          targetEntityId = matched.id;
+        } else if (bible.characters.length > 0 && !targetEntityId) {
+          targetEntityId = bible.characters[aIdx % bible.characters.length]!.id;
+        }
+      } else if (role === 'location_master') {
+        const matched = bible.locations.find(
+          (l) =>
+            (targetEntityId && l.id === targetEntityId) ||
+            action.title.includes(l.name),
+        );
+        targetEntityId = matched?.id ?? targetEntityId ?? bible.locations[0]?.id;
+      } else if (role === 'prop_master') {
+        const matched = bible.props.find(
+          (p) =>
+            (targetEntityId && p.id === targetEntityId) ||
+            action.title.includes(p.name),
+        );
+        targetEntityId = matched?.id ?? targetEntityId ?? bible.props[0]?.id;
+      } else if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
+        const shotNumMatch = `${targetEntityId ?? ''} ${action.targetFileName ?? ''} ${action.title}`.match(
+          /(?:shot|kf)[_\s-]*0?(\d+)/i,
+        );
+        const shotIndex = shotNumMatch?.[1] ? Number.parseInt(shotNumMatch[1], 10) : undefined;
+        const matched =
+          storyboard.shots.find((s) => targetEntityId && s.id === targetEntityId) ??
+          (shotIndex ? storyboard.shots.find((s) => s.index === shotIndex) : undefined) ??
+          storyboard.shots[aIdx % Math.max(1, storyboard.shots.length)];
+        if (matched) {
+          targetEntityId = matched.id;
+        }
+      }
+
+      return {
+        ...action,
+        targetRole: role,
+        targetEntityId,
+      };
+    });
+
+    return {
+      ...step,
+      actions: updatedActions,
+    };
+  });
+}
+
+// ============================================================================
+// Web Gemini Master Producer Prompt Builders
+// ============================================================================
+
+function buildGeminiInitMasterPrompt(params: {
+  projectTitle: string;
+  projectId: string;
+  episodeId: string;
+  rawPremise: string;
+  genre: string;
+  hasExplicitGenre?: boolean;
+  aspectRatio: AspectRatio;
+  fps: number;
+  filmStockPrompt: string;
+  hasExplicitFilmStock?: boolean;
+  shotCount: number;
+  directorySpec: StorySopSpecRow[];
+}): string {
+  const spec = ASPECT_SPECS[params.aspectRatio];
+  const dirList = params.directorySpec
+    .map((d) => `- \`${d.folderOrKey}\`：${d.purpose}（示例：\`${d.namingExample}\`）`)
+    .join('\n');
+  const genreLine = params.hasExplicitGenre
+    ? `- 题材定位：${params.genre}`
+    : `- 题材定位：未预设，请根据上面剧情内容自动精准判断最贴合的题材与戏剧基调（暂定参考：${params.genre}）`;
+  const styleLine = params.hasExplicitFilmStock
+    ? `- 色彩与视觉质感母版：\`${params.filmStockPrompt}\``
+    : `- 色彩与视觉质感母版：未指定，请根据剧情氛围自选最匹配的摄影色彩质感与打光风格，并写入 \`filmStockPrompt\``;
+
+  return [
+    `你是好莱坞工业级 AI 电影制片总监兼「StageCut」实时总导演导师。我现在启动新片制作，请作为我的 1 对 1 工业制片总导演全程带我按步骤实操，绝不跳步、绝不废话。`,
+    ``,
+    `【本片原始剧情与创意】`,
+    params.rawPremise,
+    ``,
+    `【全片强制锁定技术规格】`,
+    `- 片名 / 工程：${params.projectTitle} (\`${params.projectId}\` / \`${params.episodeId}\`)`,
+    genreLine,
+    `- 锁定画幅与像素：\`${params.aspectRatio}\` (${spec.width} × ${spec.height})，帧率 \`${params.fps}fps\``,
+    styleLine,
+    `- 预期核心分镜拍数：约 ${params.shotCount} 拍（可根据戏剧张力微调）`,
+    ``,
+    `【StageCut 标准 7 大全中文生产目录】`,
+    dirList,
+    ``,
+    `【本轮回复严格纪律】`,
+    `1. 先用精炼有力的制片总监口吻输出：**全片规格锁死说明 + 本地 7 大全中文生产目录映射表**（Markdown 表格）。`,
+    `2. 随后 **本轮只详细教 \`Step 1\`（含原理解析、目录命名校验与 Step 1 验收清单），并在 Step 1 停住等我拍板或追问**！严禁把 Step 2~12 的长篇大论与生图提示词全堆在第一次回复里。`,
+    `3. 在整篇回复最末尾，附上一个 \`\`\`stagecut-roadmap\`\`\` JSON 代码块（供 StageCut 自动建立左侧步骤导航、设定集角色/场景/道具草案与分镜表底座），严格包含以下字段：`,
+    '```json',
+    `{`,
+    `  "genre": "由你为本片定调的题材定位",`,
+    `  "filmStockPrompt": "English unified color & cinematography texture lock for this story",`,
+    `  "logline": "一句话故事核",`,
+    `  "openingHook3s": "黄金前3秒视觉钩子",`,
+    `  "coreConflict": "核心冲突",`,
+    `  "midpointReversal": "中段物理反转",`,
+    `  "endingCliffhanger": "集尾悬念卡点",`,
+    `  "directorNotes": "总导演视听定调",`,
+    `  "castDrafts": [`,
+    `    {`,
+    `      "id": "char_lead_a",`,
+    `      "name": "角色中文名",`,
+    `      "role": "角色定位",`,
+    `      "personalityAndArc": "性格与弧光",`,
+    `      "boneStructurePrompt": "detailed English facial bone structure and hair prompt",`,
+    `      "wardrobeVariants": [{ "id": "var_a_1", "name": "主造型", "wardrobePrompt": "English wardrobe prompt" }],`,
+    `      "heightCm": 175,`,
+    `      "defaultVoice": "zh-CN-YunxiNeural"`,
+    `    }`,
+    `  ],`,
+    `  "locationDrafts": [`,
+    `    {`,
+    `      "id": "loc_main",`,
+    `      "name": "场景中文名",`,
+    `      "roomPreset": "neon_cafe_booth | interrogation_room | executive_office | rainy_bedroom | alleyway_corner",`,
+    `      "lightingMood": "光影情绪说明",`,
+    `      "compassNotes": "东南西北方位布局",`,
+    `      "dramaticFunction": "空间戏剧功能"`,
+    `    }`,
+    `  ],`,
+    `  "propDrafts": [`,
+    `    {`,
+    `      "id": "prop_1",`,
+    `      "name": "关键道具名",`,
+    `      "category": "token | document | device | weapon | vehicle | other",`,
+    `      "anchorPrompt": "English macro prop prompt",`,
+    `      "storySignificance": "叙事意义"`,
+    `    }`,
+    `  ],`,
+    `  "beats": [`,
+    `    {`,
+    `      "index": 1,`,
+    `      "beatType": "opening_hook | escalation | turn | climax | cliffhanger",`,
+    `      "sceneTitle": "场次标题",`,
+    `      "locationDraftId": "loc_main",`,
+    `      "characterDraftIds": ["char_lead_a"],`,
+    `      "speakerName": "说话角色名",`,
+    `      "narrativeText": "本拍动作描述",`,
+    `      "dialogue": "台词",`,
+    `      "subtextAndEmotion": "潜台词",`,
+    `      "shotSize": "WS | MS | MCU | CU | ECU",`,
+    `      "focalLengthMm": 35,`,
+    `      "cameraPreset": "master | ots_a | ots_b | closeup_a | closeup_b",`,
+    `      "interpolationMode": "single | start_end",`,
+    `      "durationSec": 4,`,
+    `      "blockingSuggestion": "180度安全轴线调度建议",`,
+    `      "soundAndFoley": "环境音效"`,
+    `    }`,
+    `  ],`,
+    `  "steps": [`,
+    `    {`,
+    `      "stepNumber": 1,`,
+    `      "stageGroup": "一、筹备与规格锁死",`,
+    `      "title": "步骤标题",`,
+    `      "summary": "一句话概要",`,
+    `      "acceptanceCriteria": ["验收点1", "验收点2"],`,
+    `      "actions": [`,
+    `        {`,
+    `          "id": "step1_act1",`,
+    `          "kind": "copy_prompt | gemini_image | flow_video | colab_code",`,
+    `          "title": "按钮标题",`,
+    `          "targetFileName": "${STUDIO_DIRS.mastersCharacters}/CHAR_LeadA_Master.png",`,
+    `          "targetRole": "character_master | character_grid | location_master | prop_master | shot_keyframe_a | shot_keyframe_b | general",`,
+    `          "targetEntityId": "char_lead_a",`,
+    `          "promptOrCode": "英文可直接执行Prompt或代码"`,
+    `        }`,
+    `      ]`,
+    `    }`,
+    `  ]`,
+    `}`,
+    '```',
+    `请根据本片剧情复杂度在 \`steps\` 中动态规划 **8~15 步** 完整管线，且所有 \`gemini_image\` 卡片都提前写好精准的英文 Prompt 与目标归档路径（\`${STUDIO_DIRS.mastersCharacters}/CHAR_*.png\` / \`${STUDIO_DIRS.mastersLocations}/ENV_*.png\` / \`${STUDIO_DIRS.mastersProps}/PROP_*.png\` / \`${STUDIO_DIRS.keyframes}/KF_Shot*_A.png\`）。现在请开始输出规格锁死表、\`Step 1\` 详细教学以及末尾的 \`\`\`stagecut-roadmap\`\`\`！`,
+  ].join('\n');
+}
+
+function buildGeminiNextStepPrompt(params: {
+  session: GeminiCoachSession;
+  completedStep: CoachStepNode;
+  nextStep: CoachStepNode;
+  userNote?: string;
+}): string {
+  const { session, completedStep, nextStep, userNote } = params;
+  const spec = ASPECT_SPECS[session.aspectRatio];
+  const noteLine = userNote?.trim()
+    ? `导演补充拍板意见：${userNote.trim()}`
+    : `我已验收确认完成 Step ${completedStep.stepNumber}（${completedStep.title}）。`;
+
+  return [
+    noteLine,
+    ``,
+    `现在请作为 StageCut 总导演导师，**只详细讲解下一步：\`Step ${nextStep.stepNumber}：${nextStep.title}\`**（目标概要：${nextStep.summary}）。`,
+    `全片锚定规格保持不变：画幅 \`${session.aspectRatio}\` (${spec.width}×${spec.height}) · \`${session.fps}fps\` · 胶片质感 \`${session.filmStockPrompt}\`。`,
+    ``,
+    `请在本轮回答中精准给出：`,
+    `1. **防换脸 / 防跳轴 / 色彩一致性核心原理解析**（为什么这一步要这么做）。`,
+    `2. **本步标准文件命名与本地归档目录**。`,
+    `3. **可直接执行的工业级行动卡指令**（若本步需生成人物/场地/关键帧图像，请给出高精英文生图 Prompt；若为重打光步骤可给 Colab 脚本；若为动态镜头可给 Google Flow Veo 3.1 运镜词）。`,
+    `4. **本步验收清单**，讲完即停在 Step ${nextStep.stepNumber} 等待我执行与汇报！`,
+    ``,
+    `并在末尾附一个 \`\`\`stagecut-actions\`\`\` JSON 数组，列出本步每一张可一键执行的行动卡（每项含 \`id\`, \`kind\` [\`gemini_image\`|\`flow_video\`|\`colab_code\`|\`copy_prompt\`], \`title\`, \`targetFileName\`, \`targetRole\` [\`character_master\`|\`character_grid\`|\`location_master\`|\`prop_master\`|\`shot_keyframe_a\`|\`shot_keyframe_b\`|\`general\`], \`targetEntityId\`, \`promptOrCode\`）。`,
+  ].join('\n');
+}
+
+function buildGeminiAskPrompt(params: {
+  session: GeminiCoachSession;
+  step: CoachStepNode;
+  question: string;
+}): string {
+  const { session, step, question } = params;
+  const spec = ASPECT_SPECS[session.aspectRatio];
+  return [
+    `【当前阶段上下文】我们正在进行 \`Step ${step.stepNumber}：${step.title}\`（画幅 \`${session.aspectRatio}\` ${spec.width}×${spec.height} · ${session.fps}fps · \`${session.filmStockPrompt}\`）。`,
+    ``,
+    `【导演现场追问 / 修改指令】`,
+    question,
+    ``,
+    `请直接针对当前 Step ${step.stepNumber} 做出专业、可落地的总导演解答或指令修正。如果有新增或修改后的生图 Prompt / Flow 运镜词 / Colab 脚本，请在末尾附上 \`\`\`stagecut-actions\`\`\` JSON 数组以便 StageCut 自动更新本步行动卡；没有改动则无需附 JSON。`,
+  ].join('\n');
+}
+
+// ============================================================================
+// Core Session Lifecycle Methods
+// ============================================================================
+
+export async function initCoachSession(
+  projectId: string,
+  opts: InitCoachSessionOptions,
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+
+  const rawPremise = opts.rawPremise.trim();
+  if (!rawPremise) {
+    throw new Error('Story premise is required / 请输入故事创意或剧情梗概');
+  }
+
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const explicitFilmStock = opts.filmStockPrompt?.trim() || '';
+  const filmStockPrompt = explicitFilmStock || project.stylePrompt || DEFAULT_FILM_STOCK;
+  const explicitGenre = opts.genre?.trim() || '';
+  const shotCount = Math.max(3, Math.min(16, Math.round(opts.shotCount ?? 5)));
+
+  const directorySpec = await ensureIndustrialDirectories(project.id);
+  const useGeminiWeb = opts.preferGeminiWeb !== false && geminiBridgeHub.isBridgeConnected();
+
+  if (useGeminiWeb) {
+    // Prepare deterministic structural base in case Gemini response omits optional drafts
+    const baseBlueprint = await generateStoryBlueprint(project.id, {
+      episodeId,
+      rawPremise,
+      genre: explicitGenre || undefined,
+      filmStockPrompt,
+      shotCount,
+      preferOllama: false,
+    });
+    const effectiveGenre = explicitGenre || baseBlueprint.genre;
+
+    const masterPrompt = buildGeminiInitMasterPrompt({
+      projectTitle: project.title,
+      projectId: project.id,
+      episodeId,
+      rawPremise,
+      genre: effectiveGenre,
+      hasExplicitGenre: Boolean(explicitGenre),
+      aspectRatio: project.aspectRatio,
+      fps: project.fps || 24,
+      filmStockPrompt,
+      hasExplicitFilmStock: Boolean(explicitFilmStock),
+      shotCount,
+      directorySpec,
+    });
+
+    let webResult: geminiBridgeHub.GeminiWebTurnResult;
+    try {
+      webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+        projectId: project.id,
+        episodeId,
+        stepNumber: 1,
+        prompt: masterPrompt,
+        expectImage: false,
+        timeoutMs: 140_000,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      geminiBridgeHub.broadcastServerWs({
+        type: 'gemini:turn_error',
+        projectId: project.id,
+        episodeId,
+        message,
+        payload: { stepNumber: 1, error: message },
+      });
+      throw err;
+    }
+
+    const rawMarkdown = webResult.markdown || '';
+    const roadmapFence =
+      rawMarkdown.match(/```stagecut-roadmap\s*([\s\S]*?)```/i) ??
+      rawMarkdown.match(/```json\s*(\{[\s\S]*?"(?:steps|castDrafts|beats)"[\s\S]*?\})\s*```/i);
+
+    let roadmapObj: Record<string, unknown> | null = null;
+    if (roadmapFence?.[1]) {
+      const parsed = parseJsonLenient(roadmapFence[1]);
+      if (isRecord(parsed)) {
+        roadmapObj = parsed;
+      }
+    }
+
+    const cleanMarkdown = stripTechnicalBlocks(rawMarkdown);
+    const { overviewMarkdown, step1Markdown } = splitOverviewAndStepOne(cleanMarkdown);
+
+    // Merge Gemini roadmap dramaturgy & drafts into StoryBlueprint & materialize Bible/Stage/Storyboard
+    const mergedCastDrafts: StoryCastDraft[] =
+      roadmapObj && Array.isArray(roadmapObj.castDrafts) && roadmapObj.castDrafts.length > 0
+        ? normalizeStoryBlueprint({ castDrafts: roadmapObj.castDrafts }, project.id, episodeId).castDrafts
+        : baseBlueprint.castDrafts;
+
+    const mergedLocationDrafts: StoryLocationDraft[] =
+      roadmapObj && Array.isArray(roadmapObj.locationDrafts) && roadmapObj.locationDrafts.length > 0
+        ? normalizeStoryBlueprint({ locationDrafts: roadmapObj.locationDrafts }, project.id, episodeId).locationDrafts
+        : baseBlueprint.locationDrafts;
+
+    const mergedPropDrafts: StoryPropDraft[] =
+      roadmapObj && Array.isArray(roadmapObj.propDrafts) && roadmapObj.propDrafts.length > 0
+        ? normalizeStoryBlueprint({ propDrafts: roadmapObj.propDrafts }, project.id, episodeId).propDrafts
+        : baseBlueprint.propDrafts;
+
+    const mergedBeats: StoryBeatItem[] =
+      roadmapObj && Array.isArray(roadmapObj.beats) && roadmapObj.beats.length > 0
+        ? normalizeStoryBlueprint(
+            {
+              castDrafts: mergedCastDrafts,
+              locationDrafts: mergedLocationDrafts,
+              beats: roadmapObj.beats,
+            },
+            project.id,
+            episodeId,
+          ).beats
+        : baseBlueprint.beats;
+
+    const resolvedGenre = explicitGenre || asOptionalString(roadmapObj?.genre) || effectiveGenre;
+    const resolvedFilmStockPrompt =
+      explicitFilmStock || asOptionalString(roadmapObj?.filmStockPrompt) || filmStockPrompt;
+
+    const mergedBlueprint = normalizeStoryBlueprint(
+      {
+        ...baseBlueprint,
+        genre: resolvedGenre,
+        logline: asOptionalString(roadmapObj?.logline) ?? baseBlueprint.logline,
+        openingHook3s: asOptionalString(roadmapObj?.openingHook3s) ?? baseBlueprint.openingHook3s,
+        coreConflict: asOptionalString(roadmapObj?.coreConflict) ?? baseBlueprint.coreConflict,
+        midpointReversal:
+          asOptionalString(roadmapObj?.midpointReversal) ?? baseBlueprint.midpointReversal,
+        endingCliffhanger:
+          asOptionalString(roadmapObj?.endingCliffhanger) ?? baseBlueprint.endingCliffhanger,
+        directorNotes: asOptionalString(roadmapObj?.directorNotes) ?? baseBlueprint.directorNotes,
+        filmStockPrompt: resolvedFilmStockPrompt,
+        generatedBy: 'agent_co_director',
+        castDrafts: mergedCastDrafts,
+        locationDrafts: mergedLocationDrafts,
+        propDrafts: mergedPropDrafts,
+        beats: mergedBeats,
+      },
+      project.id,
+      episodeId,
+    );
+
+    await saveStoryBlueprint(project.id, mergedBlueprint, episodeId);
+    const materialized = await advanceStoryPhase(project.id, {
+      episodeId,
+      approvePhase: 'beats_blocking',
+      blueprint: mergedBlueprint,
+    });
+
+    const expectedColabDrivePath = await resolveExpectedColabDrivePath(project.id);
+    const scaffoldSteps = buildTailoredStepsFromProductionAssets({
+      projectId: project.id,
+      episodeId,
+      aspectRatio: project.aspectRatio,
+      fps: project.fps || 24,
+      filmStockPrompt: resolvedFilmStockPrompt,
+      blueprint: materialized.blueprint,
+      bible: materialized.bible,
+      storyboard: materialized.storyboard,
+      directorySpec,
+      colabDrivePath: expectedColabDrivePath,
+    });
+
+    // Build dynamic steps from Gemini roadmap JSON or Markdown headings, falling back/supplementing with scaffoldSteps
+    let dynamicSteps: CoachStepNode[] = [];
+    if (roadmapObj && Array.isArray(roadmapObj.steps) && roadmapObj.steps.length > 0) {
+      dynamicSteps = roadmapObj.steps
+        .filter((s): s is Record<string, unknown> => isRecord(s))
+        .slice(0, 15)
+        .map((s, idx) => {
+          const stepNumber =
+            typeof s.stepNumber === 'number' && Number.isFinite(s.stepNumber)
+              ? Math.max(1, Math.round(s.stepNumber))
+              : idx + 1;
+          const parsedActions = parseRawActionList(s.actions, stepNumber);
+          const criteria = Array.isArray(s.acceptanceCriteria)
+            ? s.acceptanceCriteria.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
+          const matchingScaffold = scaffoldSteps.find((sc) => sc.stepNumber === stepNumber);
+          return {
+            stepNumber,
+            title: asOptionalString(s.title) ?? matchingScaffold?.title ?? `Step ${stepNumber}`,
+            summary: asOptionalString(s.summary) ?? matchingScaffold?.summary ?? '',
+            status: stepNumber === 1 ? 'active' : 'locked',
+            stageGroup: asOptionalString(s.stageGroup) ?? matchingScaffold?.stageGroup,
+            lessonMarkdown:
+              stepNumber === 1
+                ? step1Markdown
+                : matchingScaffold?.lessonMarkdown ?? `### Step ${stepNumber}：${asOptionalString(s.title) ?? ''}\n\n${asOptionalString(s.summary) ?? ''}`,
+            acceptanceCriteria:
+              criteria.length > 0 ? criteria : matchingScaffold?.acceptanceCriteria ?? [],
+            actions: parsedActions.length > 0 ? parsedActions : matchingScaffold?.actions ?? [],
+            turns: [],
+          };
+        });
+    } else {
+      const mdParsedSteps = parseStepsFromMarkdownHeadings(cleanMarkdown);
+      if (mdParsedSteps.length >= 4) {
+        dynamicSteps = mdParsedSteps.slice(0, 15);
+      } else {
+        dynamicSteps = scaffoldSteps;
+      }
+    }
+
+    if (dynamicSteps.length === 0) {
+      dynamicSteps = scaffoldSteps;
+    }
+
+    // Ensure Step 1 holds Gemini's actual Step 1 lecture & turn history
+    const firstStep = dynamicSteps[0]!;
+    firstStep.status = 'active';
+    firstStep.lessonMarkdown = step1Markdown;
+    if (firstStep.actions.length === 0) {
+      const mdActions = extractActionsFromMarkdown(step1Markdown, firstStep.stepNumber);
+      firstStep.actions = mdActions.length > 0 ? mdActions : scaffoldSteps[0]?.actions ?? [];
+    }
+    firstStep.turns = [
+      {
+        id: `turn_${randomUUID().slice(0, 8)}`,
+        role: 'gemini',
+        content: step1Markdown,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    for (let i = 1; i < dynamicSteps.length; i += 1) {
+      dynamicSteps[i]!.status = 'locked';
+    }
+
+    const reconciledSteps = reconcileActionsWithMaterializedAssets(
+      dynamicSteps,
+      materialized.bible,
+      materialized.storyboard,
+    );
+
+    const session = await saveCoachSession({
+      schemaVersion: SCHEMA_VERSION,
+      projectId: project.id,
+      episodeId,
+      conversationUrl: webResult.conversationUrl ?? geminiBridgeHub.getBridgeStatus().activeConversationUrl,
+      sourceMode: 'gemini_web',
+      aspectRatio: project.aspectRatio,
+      fps: project.fps || 24,
+      filmStockPrompt: resolvedFilmStockPrompt,
+      rawPremise,
+      genre: materialized.blueprint.genre || resolvedGenre,
+      overviewMarkdown: overviewMarkdown || cleanMarkdown,
+      directorySpec,
+      activeStepNumber: firstStep.stepNumber,
+      steps: reconciledSteps,
+      updatedAt: new Date().toISOString(),
+    });
+
+    geminiBridgeHub.broadcastServerWs({
+      type: 'blueprint:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'bible:updated',
+      projectId: project.id,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'storyboard:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'stage_layout:updated',
+      projectId: project.id,
+      episodeId,
+      sceneId: materialized.stageLayout.sceneId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'gemini:turn_done',
+      projectId: project.id,
+      episodeId,
+      payload: {
+        stepNumber: firstStep.stepNumber,
+        conversationUrl: session.conversationUrl,
+      },
+    });
+
+    return session;
+  }
+
+  // Fallback path: local Ollama (if available) or deterministic industrial guide
+  const blueprint = await generateStoryBlueprint(project.id, {
+    episodeId,
+    rawPremise,
+    genre: explicitGenre || undefined,
+    filmStockPrompt,
+    shotCount,
+    preferOllama: true,
+  });
+
+  const materialized = await advanceStoryPhase(project.id, {
+    episodeId,
+    approvePhase: 'beats_blocking',
+    blueprint,
+  });
+
+  const expectedColabDrivePath = await resolveExpectedColabDrivePath(project.id);
+  const scaffoldSteps = buildTailoredStepsFromProductionAssets({
+    projectId: project.id,
+    episodeId,
+    aspectRatio: project.aspectRatio,
+    fps: project.fps || 24,
+    filmStockPrompt,
+    blueprint: materialized.blueprint,
+    bible: materialized.bible,
+    storyboard: materialized.storyboard,
+    directorySpec,
+    colabDrivePath: expectedColabDrivePath,
+  });
+
+  const spec = ASPECT_SPECS[project.aspectRatio];
+  const sourceMode: GeminiCoachSession['sourceMode'] =
+    blueprint.generatedBy === 'local_ollama' ? 'local_ollama' : 'offline_guide';
+
+  const overviewMarkdown = [
+    `## 《${project.title}》 · StageCut 工业总导演制片总览（${sourceMode === 'local_ollama' ? '本地 Ollama 辅助规划' : '离线工业导师模板'}）`,
+    ``,
+    `> **全片规格锁死**：画幅 \`${project.aspectRatio}\` (${spec.width}×${spec.height}) · 帧率 \`${project.fps || 24}fps\` · 胶片色彩母版 \`${filmStockPrompt}\``,
+    ``,
+    `- **故事核 (Logline)**：${materialized.blueprint.logline}`,
+    `- **黄金 3 秒钩子**：${materialized.blueprint.openingHook3s}`,
+    `- **核心人物**：${materialized.bible.characters.map((c) => `${c.name}（${c.role ?? '主演'}）`).join('、')}`,
+    `- **主拍摄空间**：${materialized.bible.locations.map((l) => l.name).join('、')}`,
+    ``,
+    `当前已为您铺开 **Step 1..${scaffoldSteps.length}** 完整工业导学路线并同步写入「设定集」「3D 导演台」与「分镜台」。安装并连接 Chrome/Edge \`stagecut-gemini-bridge\` 扩展后，即可在任意步骤直接与网页 Gemini 实时对话并一键生图归档。`,
+  ].join('\n');
+
+  if (scaffoldSteps[0]) {
+    scaffoldSteps[0].turns = [
+      {
+        id: `turn_${randomUUID().slice(0, 8)}`,
+        role: 'gemini',
+        content: scaffoldSteps[0].lessonMarkdown,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+  }
+
+  const session = await saveCoachSession({
+    schemaVersion: SCHEMA_VERSION,
+    projectId: project.id,
+    episodeId,
+    sourceMode,
+    aspectRatio: project.aspectRatio,
+    fps: project.fps || 24,
+    filmStockPrompt,
+    rawPremise,
+    genre: materialized.blueprint.genre || explicitGenre || '原创短片',
+    overviewMarkdown,
+    directorySpec,
+    activeStepNumber: 1,
+    steps: scaffoldSteps,
+    updatedAt: new Date().toISOString(),
+  });
+
+  geminiBridgeHub.broadcastServerWs({
+    type: 'blueprint:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'bible:updated',
+    projectId: project.id,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'storyboard:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'stage_layout:updated',
+    projectId: project.id,
+    episodeId,
+    sceneId: materialized.stageLayout.sceneId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    payload: { stepNumber: 1 },
+  });
+
+  return session;
+}
+
+async function tryOllamaCoachReply(prompt: string): Promise<string | null> {
+  const ollama = await probeOllamaStatus();
+  if (!ollama.available || !ollama.preferredModel) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14_000);
+  try {
+    const res = await fetch(`${ollama.url}/api/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: ollama.preferredModel,
+        prompt,
+        stream: false,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    if (isRecord(data) && typeof data.response === 'string' && data.response.trim()) {
+      return data.response.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function askCoachInCurrentStep(
+  projectId: string,
+  opts: AskCoachOptions,
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const question = opts.question.trim();
+  if (!question) {
+    throw new Error('Question is required / 请输入追问或修改意见');
+  }
+
+  const session = await getCoachSession(project.id, episodeId);
+  if (!session) {
+    throw new Error('Coach session not initialized / 请先创建或启动总导演导学任务');
+  }
+
+  const targetStepNumber = opts.stepNumber ?? session.activeStepNumber;
+  const stepIdx = session.steps.findIndex((s) => s.stepNumber === targetStepNumber);
+  if (stepIdx < 0) {
+    throw new Error(`Step ${targetStepNumber} not found in coach session`);
+  }
+
+  const step = session.steps[stepIdx]!;
+  if (step.status === 'locked') {
+    step.status = 'active';
+  }
+  session.activeStepNumber = step.stepNumber;
+  step.turns.push({
+    id: `turn_${randomUUID().slice(0, 8)}`,
+    role: 'director',
+    content: question,
+    createdAt: new Date().toISOString(),
+  });
+
+  if (geminiBridgeHub.isBridgeConnected()) {
+    session.streamingStepNumber = step.stepNumber;
+    session.streamingMarkdown = '';
+    const savedBeforeStream = await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+
+    const prompt = buildGeminiAskPrompt({
+      session: savedBeforeStream,
+      step,
+      question,
+    });
+
+    let webResult: geminiBridgeHub.GeminiWebTurnResult;
+    try {
+      webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+        projectId: project.id,
+        episodeId,
+        stepNumber: step.stepNumber,
+        conversationUrl: savedBeforeStream.conversationUrl,
+        prompt,
+        expectImage: false,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      savedBeforeStream.streamingStepNumber = undefined;
+      savedBeforeStream.streamingMarkdown = undefined;
+      await saveCoachSession(savedBeforeStream);
+      geminiBridgeHub.broadcastServerWs({
+        type: 'gemini:turn_error',
+        projectId: project.id,
+        episodeId,
+        message,
+        payload: { stepNumber: step.stepNumber, error: message },
+      });
+      geminiBridgeHub.broadcastServerWs({
+        type: 'coach:updated',
+        projectId: project.id,
+        episodeId,
+      });
+      throw err;
+    }
+
+    const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
+      webResult.markdown || '网页 Gemini 已完成本轮回复。',
+      step.stepNumber,
+    );
+
+    step.turns.push({
+      id: `turn_${randomUUID().slice(0, 8)}`,
+      role: 'gemini',
+      content: cleanMarkdown,
+      createdAt: new Date().toISOString(),
+    });
+
+    if (/^(?:#{1,4}\s*)?(?:Step|第)/i.test(cleanMarkdown)) {
+      step.lessonMarkdown = cleanMarkdown;
+    } else if (cleanMarkdown.length > 40) {
+      step.lessonMarkdown = `${step.lessonMarkdown}\n\n---\n### 导演追问修订与补充\n${cleanMarkdown}`;
+    }
+
+    if (parsedActions.length > 0) {
+      const [bible, storyboard] = await Promise.all([
+        projectStore.getBible(project.id),
+        projectStore.getStoryboard(project.id, episodeId),
+      ]);
+      const completedById = new Map(
+        step.actions
+          .filter((a) => a.status === 'done' && a.resultRelativePath)
+          .map((a) => [a.id, a.resultRelativePath]),
+      );
+      const mergedActions = parsedActions.map((act) => {
+        const donePath = completedById.get(act.id);
+        return donePath ? { ...act, status: 'done' as const, resultRelativePath: donePath } : act;
+      });
+      // Keep previously completed actions not replaced, plus newly returned actions
+      const keptPrevious = step.actions.filter(
+        (prev) => !mergedActions.some((na) => na.id === prev.id || na.title === prev.title),
+      );
+      step.actions = reconcileActionsWithMaterializedAssets(
+        [{ ...step, actions: [...keptPrevious, ...mergedActions] }],
+        bible,
+        storyboard,
+      )[0]!.actions;
+    }
+
+    session.conversationUrl = webResult.conversationUrl ?? session.conversationUrl;
+    session.sourceMode = 'gemini_web';
+    session.streamingStepNumber = undefined;
+    session.streamingMarkdown = undefined;
+    session.steps[stepIdx] = step;
+
+    const updated = await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'gemini:turn_done',
+      projectId: project.id,
+      episodeId,
+      payload: {
+        stepNumber: step.stepNumber,
+        conversationUrl: updated.conversationUrl,
+      },
+    });
+    return updated;
+  }
+
+  // Offline / Local Ollama Fallback
+  const ollamaPrompt = buildGeminiAskPrompt({ session, step, question });
+  const ollamaAnswer = await tryOllamaCoachReply(ollamaPrompt);
+  const offlineReply =
+    ollamaAnswer ??
+    [
+      `已记录您对 **Step ${step.stepNumber}（${step.title}）** 的修改意见：「${question}」。`,
+      ``,
+      `当前浏览器扩展尚未连线网页 Gemini（${geminiBridgeHub.getBridgeStatus().extensionDirPath}），您可参考本步现有标准行动卡继续执行，或加载 Chrome/Edge 桥接扩展后再次发送以获得网页 Gemini 的实时深度推演与一键生图。`,
+    ].join('\n');
+
+  step.turns.push({
+    id: `turn_${randomUUID().slice(0, 8)}`,
+    role: 'gemini',
+    content: offlineReply,
+    createdAt: new Date().toISOString(),
+  });
+  if (ollamaAnswer) {
+    step.lessonMarkdown = `${step.lessonMarkdown}\n\n---\n### 本地 Ollama 补充解答\n${ollamaAnswer}`;
+  }
+  session.streamingStepNumber = undefined;
+  session.streamingMarkdown = undefined;
+  session.steps[stepIdx] = step;
+
+  const updated = await saveCoachSession(session);
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    payload: { stepNumber: step.stepNumber },
+  });
+  return updated;
+}
+
+export async function advanceToNextCoachStep(
+  projectId: string,
+  opts: AdvanceCoachStepOptions,
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+
+  const session = await getCoachSession(project.id, episodeId);
+  if (!session) {
+    throw new Error('Coach session not initialized / 请先创建或启动总导演导学任务');
+  }
+
+  const currentStepNumber = opts.currentStepNumber ?? session.activeStepNumber;
+  const currentIdx = session.steps.findIndex((s) => s.stepNumber === currentStepNumber);
+  if (currentIdx < 0) {
+    throw new Error(`Step ${currentStepNumber} not found in coach session`);
+  }
+
+  const currentStep = session.steps[currentIdx]!;
+  currentStep.status = 'completed';
+
+  const nextIdx = session.steps.findIndex((s) => s.stepNumber > currentStepNumber);
+  if (nextIdx < 0) {
+    session.streamingStepNumber = undefined;
+    session.streamingMarkdown = undefined;
+    const finished = await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    return finished;
+  }
+
+  const nextStep = session.steps[nextIdx]!;
+  nextStep.status = 'active';
+  session.activeStepNumber = nextStep.stepNumber;
+
+  if (geminiBridgeHub.isBridgeConnected()) {
+    session.streamingStepNumber = nextStep.stepNumber;
+    session.streamingMarkdown = '';
+    const unlockedSnapshot = await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+
+    const prompt = buildGeminiNextStepPrompt({
+      session: unlockedSnapshot,
+      completedStep: currentStep,
+      nextStep,
+      userNote: opts.userNote,
+    });
+
+    let webResult: geminiBridgeHub.GeminiWebTurnResult;
+    try {
+      webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+        projectId: project.id,
+        episodeId,
+        stepNumber: nextStep.stepNumber,
+        conversationUrl: unlockedSnapshot.conversationUrl,
+        prompt,
+        expectImage: false,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      unlockedSnapshot.streamingStepNumber = undefined;
+      unlockedSnapshot.streamingMarkdown = undefined;
+      await saveCoachSession(unlockedSnapshot);
+      geminiBridgeHub.broadcastServerWs({
+        type: 'gemini:turn_error',
+        projectId: project.id,
+        episodeId,
+        message,
+        payload: { stepNumber: nextStep.stepNumber, error: message },
+      });
+      geminiBridgeHub.broadcastServerWs({
+        type: 'coach:updated',
+        projectId: project.id,
+        episodeId,
+      });
+      throw err;
+    }
+
+    const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
+      webResult.markdown || nextStep.lessonMarkdown,
+      nextStep.stepNumber,
+    );
+
+    nextStep.lessonMarkdown = cleanMarkdown || nextStep.lessonMarkdown;
+    nextStep.turns.push({
+      id: `turn_${randomUUID().slice(0, 8)}`,
+      role: 'gemini',
+      content: cleanMarkdown || nextStep.lessonMarkdown,
+      createdAt: new Date().toISOString(),
+    });
+
+    if (parsedActions.length > 0) {
+      const [bible, storyboard] = await Promise.all([
+        projectStore.getBible(project.id),
+        projectStore.getStoryboard(project.id, episodeId),
+      ]);
+      const reconciled = reconcileActionsWithMaterializedAssets(
+        [{ ...nextStep, actions: parsedActions }],
+        bible,
+        storyboard,
+      );
+      nextStep.actions = reconciled[0]!.actions;
+    }
+
+    session.conversationUrl = webResult.conversationUrl ?? session.conversationUrl;
+    session.sourceMode = 'gemini_web';
+    session.streamingStepNumber = undefined;
+    session.streamingMarkdown = undefined;
+    session.steps[nextIdx] = nextStep;
+
+    const updated = await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'gemini:turn_done',
+      projectId: project.id,
+      episodeId,
+      payload: {
+        stepNumber: nextStep.stepNumber,
+        conversationUrl: updated.conversationUrl,
+      },
+    });
+    return updated;
+  }
+
+  // Offline / Local guide mode: nextStep already contains rich tailored lessonMarkdown & actions
+  if (nextStep.turns.length === 0 && nextStep.lessonMarkdown) {
+    nextStep.turns.push({
+      id: `turn_${randomUUID().slice(0, 8)}`,
+      role: 'gemini',
+      content: nextStep.lessonMarkdown,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  session.streamingStepNumber = undefined;
+  session.streamingMarkdown = undefined;
+  session.steps[nextIdx] = nextStep;
+
+  const updated = await saveCoachSession(session);
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    payload: { stepNumber: nextStep.stepNumber },
+  });
+  return updated;
+}
+
+export async function selectCoachStep(
+  projectId: string,
+  opts: SelectCoachStepOptions,
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+
+  const session = await getCoachSession(project.id, episodeId);
+  if (!session) {
+    throw new Error('Coach session not initialized / 请先创建或启动总导演导学任务');
+  }
+
+  const target = session.steps.find((s) => s.stepNumber === opts.stepNumber);
+  if (!target) {
+    throw new Error(`Step ${opts.stepNumber} not found`);
+  }
+  if (target.status === 'locked') {
+    throw new Error(`Step ${opts.stepNumber} 尚未解锁，请先完成前序步骤`);
+  }
+
+  session.activeStepNumber = target.stepNumber;
+  const saved = await saveCoachSession(session);
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  return saved;
+}
+
+export async function importManualStepReply(
+  projectId: string,
+  opts: ImportManualStepReplyOptions,
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const rawMarkdown = opts.rawMarkdown.trim();
+  if (!rawMarkdown) {
+    throw new Error('Pasted Gemini reply is empty / 请粘贴 Gemini 单步回复内容');
+  }
+
+  const session = await getCoachSession(project.id, episodeId);
+  if (!session) {
+    throw new Error('Coach session not initialized / 请先初始化总导演会话');
+  }
+
+  const targetStepNumber = opts.stepNumber ?? session.activeStepNumber;
+  const stepIdx = session.steps.findIndex((s) => s.stepNumber === targetStepNumber);
+  if (stepIdx < 0) {
+    throw new Error(`Step ${targetStepNumber} not found`);
+  }
+
+  const step = session.steps[stepIdx]!;
+  if (step.status === 'locked') {
+    step.status = 'active';
+  }
+  session.activeStepNumber = step.stepNumber;
+
+  const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(rawMarkdown, step.stepNumber);
+  step.lessonMarkdown = cleanMarkdown || step.lessonMarkdown;
+  step.turns.push({
+    id: `turn_${randomUUID().slice(0, 8)}`,
+    role: 'gemini',
+    content: cleanMarkdown || rawMarkdown,
+    createdAt: new Date().toISOString(),
+  });
+
+  if (parsedActions.length > 0) {
+    const [bible, storyboard] = await Promise.all([
+      projectStore.getBible(project.id),
+      projectStore.getStoryboard(project.id, episodeId),
+    ]);
+    step.actions = reconcileActionsWithMaterializedAssets(
+      [{ ...step, actions: parsedActions }],
+      bible,
+      storyboard,
+    )[0]!.actions;
+  }
+
+  session.steps[stepIdx] = step;
+  const saved = await saveCoachSession(session);
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    payload: { stepNumber: step.stepNumber },
+  });
+  return saved;
+}
+
+// ============================================================================
+// Reference Auto-Gathering & Automatic Image Generation + Bible/Storyboard Backfill
+// ============================================================================
+
+async function collectAutoReferencePaths(params: {
+  projectDir: string;
+  bible: SeriesBible;
+  storyboard: Storyboard;
+  action: CoachStepActionCard;
+}): Promise<string[]> {
+  const { projectDir, bible, storyboard, action } = params;
+  const refs = new Set<string>();
+
+  for (const p of action.referencePaths ?? []) {
+    if (isRasterImagePath(p)) {
+      refs.add(p.replace(/\\/g, '/'));
+    }
+  }
+
+  const role = action.targetRole ?? 'general';
+  if (role === 'character_grid' && action.targetEntityId) {
+    const ch = bible.characters.find((c) => c.id === action.targetEntityId);
+    if (ch && isRasterImagePath(ch.masterImage)) {
+      refs.add(ch.masterImage!);
+    }
+  }
+
+  if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
+    for (const ch of bible.characters) {
+      if (isRasterImagePath(ch.masterImage)) refs.add(ch.masterImage!);
+      for (const v of ch.variants) {
+        if (isRasterImagePath(v.gridImage2x2)) refs.add(v.gridImage2x2!);
+      }
+    }
+    for (const loc of bible.locations) {
+      if (isRasterImagePath(loc.conceptImage)) refs.add(loc.conceptImage!);
+    }
+    for (const prop of bible.props) {
+      if (isRasterImagePath(prop.referenceImage)) refs.add(prop.referenceImage!);
+    }
+
+    // Also include raster master images stored in `02_角色与场景母版/**` (with legacy fallback)
+    const masterRelDirs = [
+      STUDIO_DIRS.mastersCharacters,
+      STUDIO_DIRS.mastersLocations,
+      STUDIO_DIRS.mastersProps,
+      STUDIO_DIRS.mastersUploads,
+      '01_Ingredients_Masters',
+    ];
+    for (const relDir of masterRelDirs) {
+      const absDir = path.join(projectDir, ...relDir.split('/'));
+      try {
+        const files = await fs.readdir(absDir, { withFileTypes: true });
+        for (const f of files) {
+          if (f.isFile() && isRasterImagePath(f.name)) {
+            refs.add(path.posix.join(relDir, f.name));
+          }
+        }
+      } catch {
+        // ignore if directory missing
+      }
+    }
+
+    // For Frame B, also include the matching shot's active Frame A image for strict continuity
+    if (role === 'shot_keyframe_b') {
+      const matchedShot = findMatchingShotForAction(storyboard, action);
+      if (matchedShot) {
+        const activeA =
+          matchedShot.keyframeACandidates.find((c) => c.id === matchedShot.activeKeyframeAId) ??
+          matchedShot.keyframeACandidates[0];
+        if (activeA && isRasterImagePath(activeA.path)) {
+          refs.add(activeA.path);
+        }
+      }
+    }
+  }
+
+  return Array.from(refs).slice(0, 6);
+}
+
+function findMatchingShotForAction(
+  storyboard: Storyboard,
+  action: CoachStepActionCard,
+): ShotItem | undefined {
+  if (action.targetEntityId) {
+    const byId = storyboard.shots.find((s) => s.id === action.targetEntityId);
+    if (byId) return byId;
+  }
+  const numMatch = `${action.targetEntityId ?? ''} ${action.targetFileName ?? ''} ${action.title}`.match(
+    /(?:shot|kf)[_\s-]*0?(\d+)/i,
+  );
+  if (numMatch?.[1]) {
+    const idx = Number.parseInt(numMatch[1], 10);
+    const byIndex = storyboard.shots.find((s) => s.index === idx);
+    if (byIndex) return byIndex;
+  }
+  return storyboard.shots[0];
+}
+
+async function readAttachmentsFromRelativePaths(
+  projectDir: string,
+  relPaths: readonly string[],
+): Promise<GeminiAttachmentPayload[]> {
+  const attachments: GeminiAttachmentPayload[] = [];
+  for (const rel of relPaths.slice(0, 6)) {
+    if (!isRasterImagePath(rel)) continue;
+    try {
+      const absPath = resolveInsideProjectDir(projectDir, rel);
+      const buf = await fs.readFile(absPath);
+      if (buf.length === 0) continue;
+      attachments.push({
+        fileName: path.basename(absPath),
+        mimeType: getMimeTypeForImage(absPath),
+        dataBase64: buf.toString('base64'),
+      });
+    } catch {
+      // skip missing reference files
+    }
+  }
+  return attachments;
+}
+
+export async function executeCoachImageAction(
+  projectId: string,
+  opts: ExecuteCoachImageActionOptions,
+): Promise<{ session: GeminiCoachSession; savedRelativePath: string }> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+
+  await ensureIndustrialDirectories(project.id);
+  const session = await getCoachSession(project.id, episodeId);
+  if (!session) {
+    throw new Error('Coach session not initialized / 请先创建或启动总导演导学任务');
+  }
+
+  const stepIdx = session.steps.findIndex((s) => s.stepNumber === opts.stepNumber);
+  if (stepIdx < 0) {
+    throw new Error(`Step ${opts.stepNumber} not found`);
+  }
+  const step = session.steps[stepIdx]!;
+  const actionIdx = step.actions.findIndex((a) => a.id === opts.actionId);
+  if (actionIdx < 0) {
+    throw new Error(`Action ${opts.actionId} not found in Step ${opts.stepNumber}`);
+  }
+  const action = step.actions[actionIdx]!;
+
+  const prompt = (opts.promptOverride?.trim() || action.promptOrCode).trim();
+  if (!prompt) {
+    throw new Error('Image prompt is empty / 生图提示词不能为空');
+  }
+
+  action.status = 'running';
+  step.actions[actionIdx] = action;
+  session.steps[stepIdx] = step;
+  await saveCoachSession(session);
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+
+  const projectDir = projectStore.getProjectDir(project.id);
+  const [bible, storyboard] = await Promise.all([
+    projectStore.getBible(project.id),
+    projectStore.getStoryboard(project.id, episodeId),
+  ]);
+
+  const resolvedRefs =
+    Array.isArray(opts.referencePaths)
+      ? opts.referencePaths.filter((p) => typeof p === 'string' && isRasterImagePath(p))
+      : await collectAutoReferencePaths({
+          projectDir,
+          bible,
+          storyboard,
+          action,
+        });
+
+  const attachments = await readAttachmentsFromRelativePaths(projectDir, resolvedRefs);
+
+  let webResult: geminiBridgeHub.GeminiWebTurnResult;
+  try {
+    webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+      projectId: project.id,
+      episodeId,
+      stepNumber: step.stepNumber,
+      conversationUrl: session.conversationUrl,
+      prompt,
+      attachments,
+      expectImage: true,
+      timeoutMs: 160_000,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    action.status = 'error';
+    step.actions[actionIdx] = action;
+    session.steps[stepIdx] = step;
+    await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'gemini:turn_error',
+      projectId: project.id,
+      episodeId,
+      message,
+      payload: { stepNumber: step.stepNumber, actionId: action.id, error: message },
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    throw err;
+  }
+
+  if (!webResult.imagesBase64 || webResult.imagesBase64.length === 0) {
+    const message = '网页 Gemini 本轮仅返回了文本而未生成高清图片，请微调生图提示词后重试。';
+    action.status = 'error';
+    step.actions[actionIdx] = action;
+    session.steps[stepIdx] = step;
+    await saveCoachSession(session);
+    geminiBridgeHub.broadcastServerWs({
+      type: 'gemini:turn_error',
+      projectId: project.id,
+      episodeId,
+      message,
+      payload: { stepNumber: step.stepNumber, actionId: action.id, error: message },
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'coach:updated',
+      projectId: project.id,
+      episodeId,
+    });
+    throw new Error(message);
+  }
+
+  // Pick largest image payload (avoids small avatar/thumbnails if any slipped in)
+  const primaryImage = [...webResult.imagesBase64].sort(
+    (a, b) => b.dataBase64.length - a.dataBase64.length,
+  )[0]!;
+  const cleanBase64 = primaryImage.dataBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const imageBuffer = Buffer.from(cleanBase64, 'base64');
+  const ext = getExtForMime(primaryImage.mimeType);
+
+  const role: CoachTargetRole = action.targetRole ?? 'general';
+  const normalizedTarget = normalizeTargetArchivePath(
+    action.targetFileName || `${action.id}${ext}`,
+    role,
+  );
+  const targetDirPosix = path.posix.dirname(normalizedTarget);
+  const rawBaseName = path.posix.basename(normalizedTarget);
+  const stemWithoutExt = rawBaseName.replace(/\.[a-zA-Z0-9]+$/, '');
+  const safeStem = projectStore.sanitizeFileName(stemWithoutExt || action.id) || `asset_${Date.now()}`;
+  const fileName = `${safeStem}${ext}`;
+  const savedRelativePath = path.posix.join(targetDirPosix, fileName);
+  const absTargetPath = resolveInsideProjectDir(projectDir, savedRelativePath);
+
+  await projectStore.ensureDirSafe(path.dirname(absTargetPath));
+  await fs.writeFile(absTargetPath, imageBuffer);
+
+  // Automatic backfill into Series Bible or Storyboard
+  let updatedBible = false;
+  let updatedStoryboard = false;
+
+  if (role === 'character_master') {
+    let targetChar = bible.characters.find((c) => {
+      const shortName = (c.name.split(/[（(]/)[0] ?? c.name).trim();
+      return (
+        Boolean(action.targetEntityId && c.id === action.targetEntityId) ||
+        Boolean(shortName && action.title.includes(shortName))
+      );
+    });
+    if (!targetChar && bible.characters.length > 0) {
+      targetChar = bible.characters.find((c) => !isRasterImagePath(c.masterImage)) ?? bible.characters[0];
+    }
+    if (!targetChar) {
+      const newId = action.targetEntityId || `char_${Date.now().toString(36)}`;
+      targetChar = {
+        id: newId,
+        name: action.title.replace(/生成|骨相|定妆|母版图|[「」]/g, '').trim() || '主角',
+        boneStructurePrompt: prompt.slice(0, 180),
+        mannequinColor: '#38bdf8',
+        heightCm: 175,
+        defaultVoice: 'zh-CN-YunxiNeural',
+        masterImage: savedRelativePath,
+        variants: [
+          {
+            id: `${newId}_default`,
+            name: '日常主造型',
+            wardrobePrompt: 'signature contemporary wardrobe',
+            status: 'draft',
+          },
+        ],
+      };
+      bible.characters.push(targetChar);
+    } else {
+      targetChar.masterImage = savedRelativePath;
+    }
+    await projectStore.saveBible(project.id, bible);
+    updatedBible = true;
+  } else if (role === 'character_grid') {
+    let targetChar = bible.characters.find((c) => {
+      const shortName = (c.name.split(/[（(]/)[0] ?? c.name).trim();
+      return (
+        Boolean(action.targetEntityId && c.id === action.targetEntityId) ||
+        Boolean(shortName && action.title.includes(shortName))
+      );
+    });
+    if (!targetChar && bible.characters.length > 0) {
+      targetChar =
+        bible.characters.find((c) => !isRasterImagePath(c.variants[0]?.gridImage2x2)) ??
+        bible.characters[0];
+    }
+    if (targetChar) {
+      const targetVariant = targetChar.variants[0] ?? {
+        id: `${targetChar.id}_default`,
+        name: '日常主造型',
+        wardrobePrompt: 'signature wardrobe',
+        status: 'ready' as const,
+      };
+      targetVariant.gridImage2x2 = savedRelativePath;
+      targetVariant.status = 'ready';
+      if (targetChar.variants.length === 0) {
+        targetChar.variants.push(targetVariant);
+      }
+      await projectStore.saveBible(project.id, bible);
+      updatedBible = true;
+    }
+  } else if (role === 'location_master') {
+    let targetLoc = bible.locations.find(
+      (l) =>
+        (action.targetEntityId && l.id === action.targetEntityId) ||
+        action.title.includes(l.name),
+    );
+    if (!targetLoc && bible.locations.length > 0) {
+      targetLoc = bible.locations[0];
+    }
+    if (!targetLoc) {
+      const newLocId = action.targetEntityId || `loc_${Date.now().toString(36)}`;
+      targetLoc = {
+        id: newLocId,
+        name: action.title.replace(/生成|场景|母版|方位锁定|[「」]/g, '').trim() || '主场景',
+        roomPreset: 'neon_cafe_booth',
+        compassNotes: ROOM_PRESETS.neon_cafe_booth.compassSummaryZh,
+        lightingMood: ROOM_PRESETS.neon_cafe_booth.lightingDefaultZh,
+        environmentPrompt: prompt.slice(0, 220),
+        conceptImage: savedRelativePath,
+        status: 'ready',
+      };
+      bible.locations.push(targetLoc);
+    } else {
+      targetLoc.conceptImage = savedRelativePath;
+      targetLoc.status = 'ready';
+    }
+    await projectStore.saveBible(project.id, bible);
+    updatedBible = true;
+  } else if (role === 'prop_master') {
+    let targetProp = bible.props.find(
+      (p) =>
+        (action.targetEntityId && p.id === action.targetEntityId) ||
+        action.title.includes(p.name),
+    );
+    if (!targetProp && bible.props.length > 0) {
+      targetProp = bible.props[0];
+    }
+    if (!targetProp) {
+      const newPropId = action.targetEntityId || `prop_${Date.now().toString(36)}`;
+      targetProp = {
+        id: newPropId,
+        name: action.title.replace(/生成|关键道具|微距母版|[「」]/g, '').trim() || '核心道具',
+        category: 'token',
+        anchorPrompt: prompt.slice(0, 180),
+        referenceImage: savedRelativePath,
+        status: 'ready',
+      };
+      bible.props.push(targetProp);
+    } else {
+      targetProp.referenceImage = savedRelativePath;
+      targetProp.status = 'ready';
+    }
+    await projectStore.saveBible(project.id, bible);
+    updatedBible = true;
+  } else if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
+    const matchedShot = findMatchingShotForAction(storyboard, action);
+    if (matchedShot) {
+      const candId = `kf_gemini_${Date.now()}_${randomUUID().slice(0, 4)}`;
+      const candidate: MediaCandidate = {
+        id: candId,
+        path: savedRelativePath,
+        source: 'agent',
+        prompt,
+        createdAt: new Date().toISOString(),
+        notes: `Gemini Web Coach Step ${step.stepNumber}: ${action.title}`,
+      };
+      if (role === 'shot_keyframe_a') {
+        matchedShot.keyframeACandidates.push(candidate);
+        matchedShot.activeKeyframeAId = candId;
+      } else {
+        matchedShot.keyframeBCandidates.push(candidate);
+        matchedShot.activeKeyframeBId = candId;
+        matchedShot.interpolationMode = 'start_end';
+      }
+      if (!matchedShot.status || matchedShot.status === 'planned' || matchedShot.status === 'blockout_ready') {
+        matchedShot.status = 'keyframe_ready';
+      }
+      await projectStore.saveStoryboard(project.id, episodeId, storyboard);
+      updatedStoryboard = true;
+    }
+  }
+
+  action.status = 'done';
+  action.resultRelativePath = savedRelativePath;
+  action.referencePaths = resolvedRefs;
+  step.actions[actionIdx] = action;
+  step.turns.push({
+    id: `turn_${randomUUID().slice(0, 8)}`,
+    role: 'gemini',
+    content:
+      webResult.markdown?.trim() ||
+      `已由网页 Gemini 生成高清图像并自动归档至 \`${savedRelativePath}\`。`,
+    createdAt: new Date().toISOString(),
+    images: [savedRelativePath],
+  });
+
+  session.conversationUrl = webResult.conversationUrl ?? session.conversationUrl;
+  session.sourceMode = 'gemini_web';
+  session.steps[stepIdx] = step;
+  const savedSession = await saveCoachSession(session);
+
+  geminiBridgeHub.broadcastServerWs({
+    type: 'media:ingested',
+    projectId: project.id,
+    episodeId,
+    relativePath: savedRelativePath,
+  });
+  if (updatedBible) {
+    geminiBridgeHub.broadcastServerWs({
+      type: 'bible:updated',
+      projectId: project.id,
+    });
+  }
+  if (updatedStoryboard) {
+    geminiBridgeHub.broadcastServerWs({
+      type: 'storyboard:updated',
+      projectId: project.id,
+      episodeId,
+    });
+  }
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    relativePath: savedRelativePath,
+    payload: {
+      stepNumber: step.stepNumber,
+      actionId: action.id,
+      savedRelativePath,
+      conversationUrl: savedSession.conversationUrl,
+    },
+  });
+
+  return {
+    session: savedSession,
+    savedRelativePath,
+  };
+}

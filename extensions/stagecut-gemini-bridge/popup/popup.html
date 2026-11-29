@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StageCut Gemini Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <div class="brand-row">
+          <img class="brand-icon" src="../icons/icon-48.png" width="24" height="24" alt="StageCut" />
+          <div class="brand-copy">
+            <h1>StageCut Bridge</h1>
+            <p class="subtitle">Gemini Web &amp; Flow 零 API 密钥直连</p>
+          </div>
+        </div>
+        <span id="overall-badge" class="status-pill status-pill--offline">检测中</span>
+      </header>
+
+      <section class="status-grid" aria-label="连接状态">
+        <div class="status-card">
+          <div class="status-card__top">
+            <span class="status-card__label">StageCut 服务端</span>
+            <span id="ws-dot" class="dot dot--offline" aria-hidden="true"></span>
+          </div>
+          <div id="ws-status-text" class="status-card__value">未连接</div>
+          <div id="ws-endpoint-text" class="status-card__meta mono">ws://127.0.0.1:3210</div>
+        </div>
+
+        <div class="status-card">
+          <div class="status-card__top">
+            <span class="status-card__label">Gemini 网页端</span>
+            <span id="gemini-dot" class="dot dot--offline" aria-hidden="true"></span>
+          </div>
+          <div id="gemini-status-text" class="status-card__value">未打开</div>
+          <div id="gemini-login-text" class="status-card__meta">等待检测登录状态</div>
+        </div>
+      </section>
+
+      <section id="error-banner" class="alert-banner" hidden>
+        <span id="error-text"></span>
+      </section>
+
+      <section id="conv-banner" class="conv-card" hidden>
+        <span class="conv-card__label">当前同步对话</span>
+        <span id="conv-url-text" class="conv-card__url mono"></span>
+      </section>
+
+      <section class="actions-panel">
+        <button id="btn-open-stagecut" type="button" class="btn btn--primary">
+          打开 StageCut 导演台
+        </button>
+        <div class="actions-row">
+          <button id="btn-open-gemini" type="button" class="btn btn--secondary">
+            打开 / 登录 Gemini
+          </button>
+          <button id="btn-open-flow" type="button" class="btn btn--secondary">
+            打开 Google Flow
+          </button>
+        </div>
+        <button id="btn-reconnect" type="button" class="btn btn--ghost">
+          立即刷新并重连
+        </button>
+      </section>
+
+      <section class="settings-panel">
+        <div class="settings-header">
+          <label for="ws-url-input" class="settings-label">WebSocket 地址</label>
+          <div class="preset-group">
+            <button id="btn-preset-127" type="button" class="chip">127.0.0.1</button>
+            <button id="btn-preset-localhost" type="button" class="chip">localhost</button>
+          </div>
+        </div>
+        <div class="settings-input-row">
+          <input
+            id="ws-url-input"
+            type="text"
+            class="text-input mono"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="ws://127.0.0.1:3210/ws?role=gemini-bridge"
+          />
+          <button id="btn-save-url" type="button" class="btn btn--compact">保存</button>
+        </div>
+        <div id="toast-line" class="toast-line" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="activity-panel">
+        <div class="activity-title">最近同步动态</div>
+        <ul id="activity-list" class="activity-list">
+          <li class="activity-empty">暂无同步记录</li>
+        </ul>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

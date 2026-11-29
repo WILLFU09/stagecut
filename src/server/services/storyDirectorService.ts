@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { compute180DegreeRig, ROOM_PRESETS } from '../../shared/presets';
+import { compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
 import {
   isFocalLengthMm,
   isRoomPresetId,
@@ -41,8 +41,7 @@ import {
 import * as projectStore from './projectStore';
 
 export const DEFAULT_OLLAMA_URL = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
-export const DEFAULT_FILM_STOCK =
-  'Kodak Vision3 500T 5219 胶片颗粒质感 (Color Negative Halation & Rich Shadow Latitude)';
+export const DEFAULT_FILM_STOCK = '随剧情自动匹配画面光影与色调';
 
 export interface OllamaStatusResult {
   available: boolean;
@@ -168,13 +167,6 @@ async function readJsonSafe(filePath: string): Promise<unknown> {
   } catch {
     return null;
   }
-}
-
-async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  await fs.rename(tmpPath, filePath);
 }
 
 function escapeXml(text: string): string {
@@ -406,34 +398,44 @@ export function buildMasterProducerSop(params: {
 
   const specRows: StorySopSpecRow[] = [
     {
-      folderOrKey: `projects/${projectId}/bible/characters`,
-      purpose: '存放人物骨相母版与 2×2 四态同构定妆图',
+      folderOrKey: `${STUDIO_DIRS.scripts}`,
+      purpose: '存放分场拍摄剧本、导演总讲义 Markdown 与全片技术规格锁',
+      namingExample: `${episodeId}_分场剧本.md 、 ${episodeId}_导演总讲义.md`,
+    },
+    {
+      folderOrKey: `${STUDIO_DIRS.mastersCharacters}`,
+      purpose: '存放演员角色骨相母版与 2×2 四态同构定妆图',
       namingExample: `CHAR_${charASlug}_2x2.png 、 CHAR_${charBSlug}_2x2.png`,
     },
     {
-      folderOrKey: `projects/${projectId}/bible/locations`,
-      purpose: '存放东南西北方位锁定的空间母版图',
+      folderOrKey: `${STUDIO_DIRS.mastersLocations}`,
+      purpose: '存放东南西北方位锁定的拍摄场地空景母版图',
       namingExample: `ENV_${locSlug}_Master.png`,
     },
     {
-      folderOrKey: `projects/${projectId}/episodes/${episodeId}/blockouts`,
+      folderOrKey: `${STUDIO_DIRS.blockouts}`,
       purpose: '存放 3D 舞台防跳轴导出的起止构图参考帧',
-      namingExample: 'BLK_Shot01_A.png 、 BLK_Shot03_B.png',
+      namingExample: `${episodeId}_shot_01_机位草图_A.png`,
     },
     {
-      folderOrKey: `projects/${projectId}/episodes/${episodeId}/keyframes`,
-      purpose: '存放色彩与人物锁死后的同构首尾帧',
+      folderOrKey: `${STUDIO_DIRS.keyframes}`,
+      purpose: '存放色彩与人物锁死后的同构首尾关键帧',
       namingExample: 'KF_Shot01_A.png 、 KF_Shot03_B.png',
     },
     {
-      folderOrKey: `projects/${projectId}/episodes/${episodeId}/flow_inbox`,
-      purpose: '存放从 Google Flow (Veo 3.1) 导出的原始视频',
+      folderOrKey: `${STUDIO_DIRS.videos}`,
+      purpose: '存放从 Google Flow (Veo 3.1) 自动捕获或导出的动态原片',
       namingExample: 'RAW_Shot01_Take1.mp4 、 RAW_Shot02_Take1.mp4',
     },
     {
-      folderOrKey: `projects/${projectId}/episodes/${episodeId}/exports`,
+      folderOrKey: `${STUDIO_DIRS.audio}`,
+      purpose: '存放角色对白 TTS 配音、字幕与 Demucs / FFmpeg 分离的环境音效',
+      namingExample: `${episodeId}_shot_01_tts.mp3 、 ${episodeId}_shot_01_ambience.wav`,
+    },
+    {
+      folderOrKey: `${STUDIO_DIRS.exports}`,
       purpose: '存放达芬奇 FCPXML、剪映草稿与 24fps 合成样片',
-      namingExample: `FINAL_${episodeId}_RoughCut_24fps.mp4`,
+      namingExample: `${projectId}_${episodeId}_roughcut.mp4`,
     },
   ];
 
@@ -1450,15 +1452,20 @@ function synthesizeSeedBlueprintFromExisting(params: {
 }
 
 // ============================================================================
-// Persistence CRUD (`episodes/<epId>/story_blueprint.json` + Root Mirror)
+// Persistence CRUD (`99_系统工程档案/episodes/<epId>/story_blueprint.json` w/ Legacy Fallback)
 // ============================================================================
 
 function getEpisodeBlueprintPath(projectId: string, episodeId: string): string {
   const safeEp = projectStore.sanitizeSlug(episodeId, 'ep01');
+  return path.join(projectStore.getSystemDir(projectId), 'episodes', safeEp, 'story_blueprint.json');
+}
+
+function getLegacyEpisodeBlueprintPath(projectId: string, episodeId: string): string {
+  const safeEp = projectStore.sanitizeSlug(episodeId, 'ep01');
   return path.join(projectStore.getProjectDir(projectId), 'episodes', safeEp, 'story_blueprint.json');
 }
 
-function getRootBlueprintMirrorPath(projectId: string): string {
+function getLegacyRootBlueprintMirrorPath(projectId: string): string {
   return path.join(projectStore.getProjectDir(projectId), 'story_blueprint.json');
 }
 
@@ -1472,11 +1479,15 @@ export async function getStoryBlueprint(
   }
   const safeEp = projectStore.sanitizeSlug(episodeId || project.defaultEpisodeId || 'ep01', 'ep01');
   const epPath = getEpisodeBlueprintPath(project.id, safeEp);
-  const mirrorPath = getRootBlueprintMirrorPath(project.id);
+  const legacyEpPath = getLegacyEpisodeBlueprintPath(project.id, safeEp);
+  const legacyMirrorPath = getLegacyRootBlueprintMirrorPath(project.id);
 
   let raw = await readJsonSafe(epPath);
+  if (raw === null) {
+    raw = await readJsonSafe(legacyEpPath);
+  }
   if (raw === null && safeEp === project.defaultEpisodeId) {
-    raw = await readJsonSafe(mirrorPath);
+    raw = await readJsonSafe(legacyMirrorPath);
   }
 
   if (raw !== null) {
@@ -1495,10 +1506,7 @@ export async function getStoryBlueprint(
     storyboard,
   });
 
-  await writeJsonAtomic(epPath, synthesized);
-  if (safeEp === project.defaultEpisodeId) {
-    await writeJsonAtomic(mirrorPath, synthesized);
-  }
+  await projectStore.writeJsonAtomic(epPath, synthesized);
   return synthesized;
 }
 
@@ -1528,10 +1536,7 @@ export async function saveStoryBlueprint(
   );
 
   const epPath = getEpisodeBlueprintPath(project.id, resolvedEp);
-  await writeJsonAtomic(epPath, normalized);
-  if (resolvedEp === project.defaultEpisodeId) {
-    await writeJsonAtomic(getRootBlueprintMirrorPath(project.id), normalized);
-  }
+  await projectStore.writeJsonAtomic(epPath, normalized);
   return normalized;
 }
 
@@ -1648,6 +1653,7 @@ export async function generateStoryBlueprint(
   const saved = await saveStoryBlueprint(project.id, finalBlueprint, episodeId);
 
   if (opts.dispatchToAgentQueue) {
+    const bpRelPath = `${STUDIO_DIRS.system}/episodes/${episodeId}/story_blueprint.json`;
     await projectStore.enqueueTasks(project.id, [
       {
         type: 'script_idea2drama',
@@ -1655,12 +1661,12 @@ export async function generateStoryBlueprint(
         aspectRatio: project.aspectRatio,
         title: `AI 联合导演深化剧情蓝图 (${episodeId})`,
         prompt: [
-          `请读取并深化精修 projects/${project.id}/episodes/${episodeId}/story_blueprint.json（遵循 stagecut-story-director 技能）：`,
+          `请读取并深化精修 ${project.id}/${bpRelPath}（遵循 stagecut-story-director 技能）：`,
           `原始剧情：${rawPremise}`,
           `胶片质感锚点：${saved.filmStockPrompt ?? DEFAULT_FILM_STOCK}`,
         ].join('\n'),
         referenceImages: [],
-        outputRelativePath: `episodes/${episodeId}/story_blueprint.json`,
+        outputRelativePath: bpRelPath,
       },
     ]);
   }
@@ -1679,11 +1685,7 @@ async function materializeBibleFromBlueprint(
   const projectDir = projectStore.getProjectDir(projectId);
   const existingBible = await projectStore.getBible(projectId);
 
-  await Promise.all([
-    fs.mkdir(path.join(projectDir, 'bible', 'characters'), { recursive: true }),
-    fs.mkdir(path.join(projectDir, 'bible', 'locations'), { recursive: true }),
-    fs.mkdir(path.join(projectDir, 'bible', 'props'), { recursive: true }),
-  ]);
+  await projectStore.ensureProjectDirectoryTree(projectId);
 
   const materializedChars: CharacterAsset[] = [];
   for (let idx = 0; idx < blueprint.castDrafts.length; idx += 1) {
@@ -1699,7 +1701,7 @@ async function materializeBibleFromBlueprint(
     const charId = existing?.id ?? draft.id;
     let masterImage = existing?.masterImage;
     if (!masterImage || !(await pathExists(path.join(projectDir, ...masterImage.split('/'))))) {
-      const relMaster = `bible/characters/${projectStore.sanitizeSlug(charId, `char_${idx + 1}`)}_master.svg`;
+      const relMaster = `${STUDIO_DIRS.mastersCharacters}/${projectStore.sanitizeSlug(charId, `char_${idx + 1}`)}_master.svg`;
       await fs.writeFile(
         path.join(projectDir, ...relMaster.split('/')),
         buildCharacterMasterSvg({ ...draft, id: charId }),
@@ -1720,7 +1722,7 @@ async function materializeBibleFromBlueprint(
         !gridImage2x2 ||
         !(await pathExists(path.join(projectDir, ...gridImage2x2.split('/'))))
       ) {
-        const relGrid = `bible/characters/${projectStore.sanitizeSlug(charId, `char_${idx + 1}`)}_${projectStore.sanitizeSlug(varId, `v${vIdx + 1}`)}_2x2.svg`;
+        const relGrid = `${STUDIO_DIRS.mastersCharacters}/${projectStore.sanitizeSlug(charId, `char_${idx + 1}`)}_${projectStore.sanitizeSlug(varId, `v${vIdx + 1}`)}_2x2.svg`;
         await fs.writeFile(
           path.join(projectDir, ...relGrid.split('/')),
           buildTurnaround2x2Svg({
@@ -1773,7 +1775,7 @@ async function materializeBibleFromBlueprint(
       !conceptImage ||
       !(await pathExists(path.join(projectDir, ...conceptImage.split('/'))))
     ) {
-      const relConcept = `bible/locations/${projectStore.sanitizeSlug(locId, `loc_${idx + 1}`)}.svg`;
+      const relConcept = `${STUDIO_DIRS.mastersLocations}/${projectStore.sanitizeSlug(locId, `loc_${idx + 1}`)}.svg`;
       await fs.writeFile(
         path.join(projectDir, ...relConcept.split('/')),
         buildConceptCardSvg(
@@ -1816,7 +1818,7 @@ async function materializeBibleFromBlueprint(
       !referenceImage ||
       !(await pathExists(path.join(projectDir, ...referenceImage.split('/'))))
     ) {
-      const relProp = `bible/props/${projectStore.sanitizeSlug(propId, `prop_${idx + 1}`)}.svg`;
+      const relProp = `${STUDIO_DIRS.mastersProps}/${projectStore.sanitizeSlug(propId, `prop_${idx + 1}`)}.svg`;
       await fs.writeFile(
         path.join(projectDir, ...relProp.split('/')),
         buildConceptCardSvg(
@@ -2211,7 +2213,7 @@ export async function advanceStoryPhase(
     const actors = computeRoomActorPlacement(primaryLoc.roomPreset, bible.characters);
     const actorA = actors[0] ?? { position: [-1, 0, 0] as [number, number, number], heightCm: 178 };
     const actorB = actors[1] ?? { position: [1, 0, 0] as [number, number, number], heightCm: 168 };
-    const rig180 = compute180DegreeRig(actorA, actorB, 1);
+    const rig180 = compute180DegreeRig(actorA, actorB, 1, { roomPreset: primaryLoc.roomPreset, aspectRatio: project.aspectRatio });
 
     stageLayout = await projectStore.saveStageLayout(project.id, episodeId, 'sc01', {
       schemaVersion: SCHEMA_VERSION,
@@ -2431,14 +2433,13 @@ export async function advanceStoryPhase(
       shots: nextShots,
     });
 
-    // Write formatted screenplay `episodes/<epId>/script.md`
+    // Write formatted screenplay `01_剧本与导演讲义/<epId>_分场剧本.md`
     const scriptMdPath = path.join(
       projectStore.getProjectDir(project.id),
-      'episodes',
-      episodeId,
-      'script.md',
+      STUDIO_DIRS.scripts,
+      `${episodeId}_分场剧本.md`,
     );
-    await fs.mkdir(path.dirname(scriptMdPath), { recursive: true });
+    await projectStore.ensureDirSafe(path.dirname(scriptMdPath));
     await fs.writeFile(
       scriptMdPath,
       buildEpisodeScreenplayMarkdown({
@@ -2529,7 +2530,7 @@ export async function syncStoryBeat(
     position: [1.1, 0, 0] as [number, number, number],
     heightCm: 168,
   };
-  const rig180 = compute180DegreeRig(actorA, actorB, stageLayout.safeSideSign);
+  const rig180 = compute180DegreeRig(actorA, actorB, stageLayout.safeSideSign, { ...stageLayout, aspectRatio: project.aspectRatio });
   const rigs = solveCameraRigsForBeat({
     beat: mergedBeat,
     shotId: targetShotId,

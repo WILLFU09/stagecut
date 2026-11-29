@@ -1,4 +1,4 @@
-import { ASPECT_SPECS, ROOM_PRESETS, SHOT_SIZE_OPTIONS } from '../../../shared/presets';
+import { ASPECT_SPECS, ROOM_PRESETS, SHOT_SIZE_OPTIONS, STUDIO_DIRS } from '../../../shared/presets';
 import type {
   AgentQueueFile,
   AgentQueueTaskType,
@@ -280,26 +280,26 @@ export function buildDeduplicatedShotQueueDrafts(params: {
     const fullPrompt =
       shot.veoPrompt.trim() || buildVeoPrompt(shot, bible, aspectRatio, stylePrompt);
 
-    let outputRelativePath = `episodes/${episodeId}/keyframes/${shot.id}_kfA_${ts}.png`;
+    let outputRelativePath = `${STUDIO_DIRS.keyframes}/${shot.id}_kfA_${ts}.png`;
     let title = `#${shot.index} ${shot.title ?? shot.id} · Keyframe A`;
     let prompt = fullPrompt;
     let referenceImages = collectShotReferenceImages(shot, bible, 'A');
 
     if (taskType === 'shot_keyframe_b') {
-      outputRelativePath = `episodes/${episodeId}/keyframes/${shot.id}_kfB_${ts}.png`;
+      outputRelativePath = `${STUDIO_DIRS.keyframes}/${shot.id}_kfB_${ts}.png`;
       title = `#${shot.index} ${shot.title ?? shot.id} · Keyframe B (End)`;
       prompt = `${fullPrompt}\n[Target: End Keyframe B matching 3D Blockout B composition]`;
       referenceImages = collectShotReferenceImages(shot, bible, 'B');
     } else if (taskType === 'shot_video_veo') {
-      outputRelativePath = `episodes/${episodeId}/videos/${shot.id}_veo_${ts}.mp4`;
+      outputRelativePath = `${STUDIO_DIRS.videos}/${shot.id}_veo_${ts}.mp4`;
       title = `#${shot.index} ${shot.title ?? shot.id} · Video Take`;
     } else if (taskType === 'shot_audio_tts') {
-      outputRelativePath = `episodes/${episodeId}/audio/${shot.id}_tts_${ts}.mp3`;
+      outputRelativePath = `${STUDIO_DIRS.audio}/${shot.id}_tts_${ts}.mp3`;
       title = `#${shot.index} ${shot.title ?? shot.id} · Dialogue TTS`;
       prompt = shot.dialogue.trim() || shot.actionSummary;
       referenceImages = [];
     } else if (taskType === 'shot_continuity_audit') {
-      outputRelativePath = `episodes/${episodeId}/storyboard.json`;
+      outputRelativePath = `${STUDIO_DIRS.system}/episodes/${episodeId}/storyboard.json`;
       title = `#${shot.index} ${shot.title ?? shot.id} · Continuity Audit`;
     }
 

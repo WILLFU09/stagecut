@@ -15,6 +15,7 @@ import {
   EDGE_TTS_VOICE_OPTIONS,
   PROP_CATEGORY_OPTIONS,
   ROOM_PRESETS,
+  STUDIO_DIRS,
 } from '../../shared/presets';
 import type {
   AspectRatio,
@@ -167,7 +168,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
   };
 
   const handleQueueCharMaster = async (char: CharacterAsset): Promise<void> => {
-    const outPath = `bible/characters/${char.id}_master.png`;
+    const outPath = `${STUDIO_DIRS.mastersCharacters}/${char.id}_master.png`;
     await onEnqueueTask({
       type: 'bible_character_master',
       targetAssetId: char.id,
@@ -237,7 +238,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
     char: CharacterAsset,
     variant: CharacterVariant,
   ): Promise<void> => {
-    const outPath = `bible/characters/${char.id}_${variant.id}_2x2.png`;
+    const outPath = `${STUDIO_DIRS.mastersCharacters}/${char.id}_${variant.id}_2x2.png`;
     await onEnqueueTask({
       type: 'bible_character_grid',
       targetAssetId: char.id,
@@ -331,7 +332,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
   };
 
   const handleQueueLocationConcept = async (loc: LocationAsset): Promise<void> => {
-    const outPath = `bible/locations/${loc.id}_concept.png`;
+    const outPath = `${STUDIO_DIRS.mastersLocations}/${loc.id}_concept.png`;
     await onEnqueueTask({
       type: 'bible_location_concept',
       targetAssetId: loc.id,
@@ -401,7 +402,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
   };
 
   const handleQueuePropImage = async (prop: PropAsset): Promise<void> => {
-    const outPath = `bible/props/${prop.id}_ref.png`;
+    const outPath = `${STUDIO_DIRS.mastersProps}/${prop.id}_ref.png`;
     await onEnqueueTask({
       type: 'bible_prop_ref',
       targetAssetId: prop.id,
@@ -1204,7 +1205,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                     onChange={(e) =>
                       setEditingChar({ ...editingChar, voiceCloneRefAudio: e.target.value })
                     }
-                    placeholder="bible/audio/char_voice_ref.wav"
+                    placeholder={`${STUDIO_DIRS.audio}/char_voice_ref.wav`}
                   />
                 </label>
                 <label className="sc-field">

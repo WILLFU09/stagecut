@@ -7,6 +7,7 @@ import { getStage3DText } from './stage3dI18n';
 
 export interface SafeFrameHudProps {
   visible: boolean;
+  isDraft: boolean;
   aspectRatio: AspectRatio;
   activeRig: StageCameraRig;
   interpolationMode: InterpolationMode;
@@ -18,6 +19,7 @@ export interface SafeFrameHudProps {
 
 export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
   visible,
+  isDraft,
   aspectRatio,
   activeRig,
   interpolationMode,
@@ -74,7 +76,8 @@ export const SafeFrameHud: React.FC<SafeFrameHudProps> = ({
                   ? activeSlot === 'B'
                     ? txt.slotFrameB
                     : txt.slotFrameA
-                  : txt.hudLiveFrame}
+                  : isDraft ? (lang === 'zh' ? '草稿' : 'Draft') : txt.hudLiveFrame}
+              {isDraft && interpolationMode === 'start_end' && !isPreviewingMotion && (lang === 'zh' ? ' · 草稿' : ' · Draft')}
             </span>
           </div>
         </>

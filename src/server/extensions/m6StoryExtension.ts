@@ -1,6 +1,22 @@
 import type { Request, Response } from 'express';
 import { isStoryPhaseId, type StoryBeatItem } from '../../shared/types';
 import type { ServerContext } from '../index';
+import { buildColorMatchNotebook } from '../services/colabColorMatch';
+import {
+  attachGeminiBridgeHub,
+  getBridgeStatus,
+  openFlowWithPrompt,
+  openGeminiWebTab,
+} from '../services/geminiBridgeHub';
+import {
+  advanceToNextCoachStep,
+  askCoachInCurrentStep,
+  executeCoachImageAction,
+  getCoachSession,
+  importManualStepReply,
+  initCoachSession,
+  selectCoachStep,
+} from '../services/geminiCoachService';
 import {
   advanceStoryPhase,
   generateStoryBlueprint,
@@ -10,6 +26,12 @@ import {
   saveStoryBlueprint,
   syncStoryBeat,
 } from '../services/storyDirectorService';
+import {
+  getProjectDriveSyncStatus,
+  openProjectGoogleDriveFolder,
+  resolveProjectColabDrivePath,
+  syncProjectToGoogleDrive,
+} from '../services/googleDriveSyncService';
 
 function asRecord(val: unknown): Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val)
@@ -35,9 +57,39 @@ function asOptionalNumber(val: unknown): number | undefined {
  * - `POST /api/projects/:id/story-blueprint/advance`
  * - `POST /api/projects/:id/story-blueprint/sync-beat`
  * - `POST /api/projects/:id/story-blueprint/import-markdown`
+ * - `GET  /api/gemini-bridge/status`
+ * - `POST /api/gemini-bridge/open-gemini`
+ * - `POST /api/gemini-bridge/open-flow`
+ * - `GET  /api/projects/:id/coach`
+ * - `POST /api/projects/:id/coach/init`
+ * - `POST /api/projects/:id/coach/ask`
+ * - `POST /api/projects/:id/coach/next-step`
+ * - `POST /api/projects/:id/coach/select-step`
+ * - `POST /api/projects/:id/coach/execute-image`
+ * - `POST /api/projects/:id/coach/import-step-reply`
+ * - `GET  /api/projects/:id/gdrive/status`
+ * - `POST /api/projects/:id/gdrive/sync`
+ * - `POST /api/projects/:id/gdrive/open-folder`
  */
 export function registerM6Story(ctx: ServerContext): void {
+  attachGeminiBridgeHub(ctx);
   const { app, broadcastWs, projectStore } = ctx;
+
+  app.get('/api/projects/:id/episodes/:epId/colab-color-match.ipynb', async (req, res, next) => {
+    try {
+      const project = await projectStore.getProject(String(req.params.id));
+      const episodeId = String(req.params.epId);
+      if (!project || !project.episodes.some((episode) => episode.id === episodeId)) {
+        res.status(404).json({ error: 'Project or episode not found' });
+        return;
+      }
+      const drivePath = await resolveProjectColabDrivePath(project.id);
+      res.attachment('StageCut-color-match.ipynb').type('application/x-ipynb+json')
+        .send(JSON.stringify(buildColorMatchNotebook(project.id, episodeId, drivePath), null, 2));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.get('/api/local/ollama/status', async (_req: Request, res: Response): Promise<void> => {
     const status = await probeOllamaStatus();
@@ -289,6 +341,360 @@ export function registerM6Story(ctx: ServerContext): void {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         res.status(500).json({ error: message });
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Web Gemini Real-Time Co-Director Bridge & Step-by-Step Coach Endpoints
+  // ==========================================================================
+
+  app.get('/api/gemini-bridge/status', (_req: Request, res: Response): void => {
+    res.json(getBridgeStatus());
+  });
+
+  app.post('/api/gemini-bridge/open-gemini', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const body = asRecord(req.body);
+      const conversationUrl = asOptionalString(body.conversationUrl);
+      const result = await openGeminiWebTab(conversationUrl);
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini-bridge/open-flow', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const body = asRecord(req.body);
+      const projectId = asOptionalString(body.projectId);
+      const episodeId = asOptionalString(body.episodeId);
+      const shotId = asOptionalString(body.shotId);
+      let prompt = asOptionalString(body.prompt) ?? '';
+
+      if (!prompt && projectId && shotId) {
+        const sb = await projectStore.getStoryboard(projectId, episodeId ?? 'ep01');
+        const shot = sb.shots.find((s) => s.id === shotId);
+        prompt = shot?.veoPrompt ?? '';
+      }
+
+      if (!prompt) {
+        res.status(400).json({ error: 'Missing required field "prompt" for Google Flow' });
+        return;
+      }
+
+      const result = await openFlowWithPrompt({
+        projectId,
+        episodeId,
+        shotId,
+        prompt,
+      });
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/projects/:id/coach', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const episodeId =
+        typeof req.query.episodeId === 'string' && req.query.episodeId.trim()
+          ? req.query.episodeId.trim()
+          : project.defaultEpisodeId;
+      const session = await getCoachSession(project.id, episodeId);
+      res.json(session);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/projects/:id/coach/init', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const body = asRecord(req.body);
+      const rawPremise =
+        asOptionalString(body.rawPremise) ??
+        asOptionalString(body.premise) ??
+        asOptionalString(body.sourceText) ??
+        '';
+
+      if (!rawPremise) {
+        res.status(400).json({ error: 'Story premise is required / 请输入故事剧情或灵感' });
+        return;
+      }
+
+      const session = await initCoachSession(project.id, {
+        episodeId: asOptionalString(body.episodeId),
+        rawPremise,
+        genre: asOptionalString(body.genre),
+        filmStockPrompt: asOptionalString(body.filmStockPrompt),
+        shotCount: asOptionalNumber(body.shotCount),
+        preferGeminiWeb:
+          typeof body.preferGeminiWeb === 'boolean' ? body.preferGeminiWeb : undefined,
+      });
+      res.status(201).json(session);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/projects/:id/coach/ask', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const project = await projectStore.getProject(projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project not found: ${projectId}` });
+        return;
+      }
+      const body = asRecord(req.body);
+      const question = asOptionalString(body.question) ?? asOptionalString(body.message) ?? '';
+      if (!question) {
+        res.status(400).json({ error: 'Missing required field "question"' });
+        return;
+      }
+      const session = await askCoachInCurrentStep(project.id, {
+        episodeId: asOptionalString(body.episodeId),
+        stepNumber: asOptionalNumber(body.stepNumber),
+        question,
+      });
+      res.json(session);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const code = /not initialized|not found/i.test(message) ? 404 : 500;
+      res.status(code).json({ error: message });
+    }
+  });
+
+  app.post(
+    '/api/projects/:id/coach/next-step',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const session = await advanceToNextCoachStep(project.id, {
+          episodeId: asOptionalString(body.episodeId),
+          currentStepNumber: asOptionalNumber(body.currentStepNumber),
+          userNote: asOptionalString(body.userNote),
+        });
+        res.json(session);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /not initialized|not found/i.test(message) ? 404 : 500;
+        res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/coach/select-step',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const stepNumber = asOptionalNumber(body.stepNumber);
+        if (!stepNumber) {
+          res.status(400).json({ error: 'Missing required numeric field "stepNumber"' });
+          return;
+        }
+        const session = await selectCoachStep(project.id, {
+          episodeId: asOptionalString(body.episodeId),
+          stepNumber,
+        });
+        res.json(session);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /尚未解锁|locked/i.test(message)
+          ? 400
+          : /not initialized|not found/i.test(message)
+            ? 404
+            : 500;
+        res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/coach/execute-image',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const stepNumber = asOptionalNumber(body.stepNumber);
+        const actionId = asOptionalString(body.actionId);
+        if (!stepNumber || !actionId) {
+          res.status(400).json({ error: 'Missing required fields "stepNumber" and "actionId"' });
+          return;
+        }
+        const referencePaths = Array.isArray(body.referencePaths)
+          ? body.referencePaths.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const result = await executeCoachImageAction(project.id, {
+          episodeId: asOptionalString(body.episodeId),
+          stepNumber,
+          actionId,
+          promptOverride: asOptionalString(body.promptOverride),
+          referencePaths,
+        });
+        res.json({
+          ...result,
+          mediaUrl: projectStore.encodeMediaUrl(project.id, result.savedRelativePath),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /not initialized|not found/i.test(message) ? 404 : 500;
+        res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/coach/import-step-reply',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const rawMarkdown =
+          asOptionalString(body.rawMarkdown) ??
+          asOptionalString(body.markdown) ??
+          asOptionalString(body.content) ??
+          '';
+        if (!rawMarkdown) {
+          res.status(400).json({ error: 'Missing required field "rawMarkdown"' });
+          return;
+        }
+        const session = await importManualStepReply(project.id, {
+          episodeId: asOptionalString(body.episodeId),
+          stepNumber: asOptionalNumber(body.stepNumber),
+          rawMarkdown,
+        });
+        res.json(session);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /not initialized|not found/i.test(message) ? 404 : 500;
+        res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Google Drive Explicit Incremental Sync & Folder Open Endpoints
+  // ==========================================================================
+
+  app.get(
+    '/api/projects/:id/gdrive/status',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const status = await getProjectDriveSyncStatus(project.id);
+        res.json(status);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/gdrive/sync',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const result = await syncProjectToGoogleDrive(project.id);
+        if (result.pulledCount > 0 || result.registeredCount > 0) {
+          const episodes = result.registeredEpisodes.length ? result.registeredEpisodes : [project.defaultEpisodeId];
+          for (const episodeId of episodes) {
+            broadcastWs({
+              type: 'media:ingested',
+              projectId: project.id,
+              episodeId,
+              message: `已从 Google 云端硬盘拉回 ${result.pulledCount} 个新素材`,
+              payload: {
+                pulledCount: result.pulledCount,
+                registeredCount: result.registeredCount,
+                pushedCount: result.pushedCount,
+                targetDir: result.targetDir,
+              },
+            });
+          }
+        }
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /not found/i.test(message)
+          ? 404
+          : /未检测到 Google 云端硬盘/.test(message)
+            ? 400
+            : 500;
+        res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/gdrive/open-folder',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const result = await openProjectGoogleDriveFolder(project.id);
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const code = /not found/i.test(message)
+          ? 404
+          : /未检测到 Google 云端硬盘/.test(message)
+            ? 400
+            : 500;
+        res.status(code).json({ error: message });
       }
     },
   );

@@ -1,6 +1,7 @@
 import chokidar, { type FSWatcher } from 'chokidar';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { STUDIO_DIRS } from '../../shared/presets';
 import type { VideoCandidate } from '../../shared/types';
 import type { ServerContext } from '../index';
 import { probeMediaInfo, splitShotAudioStems } from './audioService';
@@ -180,7 +181,6 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
 
       const safeProject = projectStore.sanitizeSlug(target.projectId);
       const safeEp = projectStore.sanitizeSlug(target.episodeId, 'ep01');
-      const safeShot = projectStore.sanitizeSlug(target.shotId, 'shot_01');
 
       const project = await projectStore.getProject(safeProject);
       if (!project) {
@@ -188,28 +188,21 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
       }
 
       const sb = await projectStore.getStoryboard(safeProject, safeEp);
-      const shot =
-        sb.shots.find((s) => s.id === target.shotId || s.id === safeShot) ??
-        sb.shots.find((s) => !s.activeVideoId) ??
-        sb.shots[0];
+      const shot = sb.shots.find((s) => s.id === target.shotId);
 
       if (!shot) {
         return null;
       }
 
-      processedFingerprints.add(preFingerprint);
-      processedFingerprints.add(fingerprint);
-
       const ext = path.extname(normalizedAbs).toLowerCase() || '.mp4';
-      const cleanOrigBase = path
-        .basename(normalizedAbs, path.extname(normalizedAbs))
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      const cleanOrigBase = projectStore
+        .sanitizeSlug(path.basename(normalizedAbs, path.extname(normalizedAbs)), 'flow')
         .slice(0, 36);
-      const destFileName = `${projectStore.sanitizeSlug(shot.id, safeShot)}_${
+      const destFileName = `${safeEp}_${projectStore.sanitizeSlug(shot.id, 'shot')}_${
         cleanOrigBase || 'flow'
       }_${Date.now()}${ext}`;
 
-      const relVideoPath = path.posix.join('episodes', safeEp, 'flow_inbox', destFileName);
+      const relVideoPath = path.posix.join(STUDIO_DIRS.videos, destFileName);
       const destAbs = path.join(
         projectStore.getProjectDir(safeProject),
         ...relVideoPath.split('/'),
@@ -236,21 +229,26 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
       };
 
       // Reload storyboard right before saving to preserve concurrent fields
-      const latestSb = await projectStore.getStoryboard(safeProject, safeEp);
-      const latestShot = latestSb.shots.find((s) => s.id === shot.id) ?? shot;
-      latestShot.videoCandidates.push(candidate);
-      latestShot.activeVideoId = candidate.id;
-      if (latestShot.status !== 'approved') {
-        latestShot.status = 'video_ready';
+      const attached = await projectStore.updateStoryboard(safeProject, safeEp, (latestSb) => {
+        const latestShot = latestSb.shots.find((s) => s.id === shot.id);
+        if (!latestShot) return false;
+        latestShot.videoCandidates.push(candidate);
+        latestShot.activeVideoId = candidate.id;
+        if (latestShot.status !== 'approved') latestShot.status = 'video_ready';
+        return true;
+      });
+      if (!attached) {
+        await fs.unlink(destAbs);
+        return null;
       }
-
-      await projectStore.saveStoryboard(safeProject, safeEp, latestSb);
+      processedFingerprints.add(preFingerprint);
+      processedFingerprints.add(fingerprint);
 
       // Run instant `<0.5s` ffmpeg_fast stem split automatically & update shot.audioTracks
       await splitShotAudioStems({
         projectId: safeProject,
         episodeId: safeEp,
-        shotId: latestShot.id,
+        shotId: shot.id,
         mode: 'ffmpeg_fast',
         inputRelativePath: relVideoPath,
         getHardwareProfile: ctx.getHardwareProfile,
@@ -264,7 +262,7 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
         mtimeMs: stable.mtimeMs,
         projectId: safeProject,
         episodeId: safeEp,
-        shotId: latestShot.id,
+        shotId: shot.id,
         relativePath: relVideoPath,
         durationSec,
         ingestedAt: new Date().toISOString(),
@@ -279,9 +277,9 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
         type: 'media:ingested',
         projectId: safeProject,
         episodeId: safeEp,
-        shotId: latestShot.id,
+        shotId: shot.id,
         relativePath: relVideoPath,
-        message: `Auto-ingested ${record.sourceFileName} -> ${latestShot.id}`,
+        message: `Auto-ingested ${record.sourceFileName} -> ${shot.id}`,
         payload: {
           candidateId: record.id,
           durationSec: record.durationSec,
@@ -296,10 +294,11 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
   };
 
   const handleWatchedCandidate = async (filePath: string): Promise<void> => {
-    if (closed || !activeFocus) return;
+    const target = activeFocus;
+    if (closed || !target) return;
     const settings = await projectStore.getSettings();
     if (!settings.autoIngestDownloads) return;
-    await ingestSingleFile(filePath, activeFocus, activeFocus.armedAt - 2_000);
+    await ingestSingleFile(filePath, target, target.armedAt - 2_000);
   };
 
   const updateFocusPollTimer = (): void => {

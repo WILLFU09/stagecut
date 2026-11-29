@@ -1,0 +1,1788 @@
+import {
+  AlertCircle,
+  ArrowRight,
+  Box,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clapperboard,
+  CloudUpload,
+  Code2,
+  ExternalLink,
+  Film,
+  FolderOpen,
+  Image as ImageIcon,
+  Layers,
+  Lock,
+  MessageSquare,
+  PenLine,
+  Plug,
+  RefreshCw,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Video,
+} from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ASPECT_SPECS } from '../../../shared/presets';
+import type {
+  AspectRatio,
+  CoachStepActionCard,
+  CoachStepNode,
+  GeminiBridgeStatus,
+  GeminiCoachSession,
+  GoogleDriveSyncStatus,
+  SeriesBible,
+  Storyboard,
+} from '../../../shared/types';
+import { toMediaUrl } from '../../api';
+import { useI18n } from '../../i18n';
+import type { WorkspaceTab } from '../HeaderBar';
+import { setIngestFocusApi } from '../pipeline/pipelineApi';
+import { AccessibleCopyButton } from './GeminiBridgeModal';
+import {
+  advanceCoachStepApi,
+  askCoachInStepApi,
+  executeCoachImageApi,
+  importManualStepReplyApi,
+  openFlowWithPromptApi,
+  selectCoachStepApi,
+} from './storyApi';
+import {
+  collectAvailableStageBlockouts,
+  collectDefaultReferencesForAction,
+  formatCoachActionArchivePath,
+  getDisplayFilmStockLabel,
+  isDefaultFilmStockFallback,
+  parseInlineMarkdownTokens,
+  parseSafeMarkdownBlocks,
+  resolveShotForCoachAction,
+  stripCoachInternalBlocks,
+  type InlineToken,
+  type MarkdownBlock,
+  type StageBlockoutOption,
+} from './storyHelpers';
+
+// ============================================================================
+// Pure-React Safe Markdown Renderer (Zero dangerouslySetInnerHTML / innerHTML)
+// ============================================================================
+
+const InlineMarkdownNodes: React.FC<{ text: string }> = ({ text }) => {
+  const tokens: InlineToken[] = useMemo(() => parseInlineMarkdownTokens(text), [text]);
+  return (
+    <>
+      {tokens.map((tok, idx) => {
+        switch (tok.type) {
+          case 'code':
+            return (
+              <code key={idx} className="sc-sop-code">
+                {tok.value}
+              </code>
+            );
+          case 'bold':
+            return <strong key={idx}>{tok.value}</strong>;
+          case 'italic':
+            return <em key={idx}>{tok.value}</em>;
+          case 'link':
+            return (
+              <a
+                key={idx}
+                href={tok.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sc-md-link"
+              >
+                {tok.label}
+              </a>
+            );
+          case 'text':
+            return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
+        }
+      })}
+    </>
+  );
+};
+
+const SafeMarkdownView: React.FC<{
+  markdown: string;
+  isZh: boolean;
+}> = ({ markdown, isZh }) => {
+  const { parsingHiddenTrailingBlock } = useMemo(
+    () => stripCoachInternalBlocks(markdown),
+    [markdown],
+  );
+  const blocks: MarkdownBlock[] = useMemo(() => parseSafeMarkdownBlocks(markdown), [markdown]);
+
+  if (blocks.length === 0 && !parsingHiddenTrailingBlock) {
+    return null;
+  }
+
+  return (
+    <div className="sc-md-root">
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'heading': {
+            if (block.level === 1) {
+              return (
+                <h1 key={idx} className="sc-md-h1">
+                  <InlineMarkdownNodes text={block.text} />
+                </h1>
+              );
+            }
+            if (block.level === 2) {
+              return (
+                <h2 key={idx} className="sc-md-h2">
+                  <InlineMarkdownNodes text={block.text} />
+                </h2>
+              );
+            }
+            if (block.level === 3) {
+              return (
+                <h3 key={idx} className="sc-md-h3">
+                  <InlineMarkdownNodes text={block.text} />
+                </h3>
+              );
+            }
+            return (
+              <h4 key={idx} className="sc-md-h4">
+                <InlineMarkdownNodes text={block.text} />
+              </h4>
+            );
+          }
+
+          case 'paragraph':
+            return (
+              <p key={idx} className="sc-md-p">
+                <InlineMarkdownNodes text={block.text} />
+              </p>
+            );
+
+          case 'blockquote':
+            return (
+              <blockquote key={idx} className="sc-md-quote">
+                {block.lines.map((line, lIdx) => (
+                  <p key={lIdx} className="sc-md-quote__line">
+                    <InlineMarkdownNodes text={line} />
+                  </p>
+                ))}
+              </blockquote>
+            );
+
+          case 'list': {
+            const ListTag = block.ordered ? 'ol' : 'ul';
+            return (
+              <ListTag key={idx} className="sc-md-list">
+                {block.items.map((item, iIdx) => (
+                  <li key={iIdx} className="sc-md-list__item">
+                    <InlineMarkdownNodes text={item} />
+                  </li>
+                ))}
+              </ListTag>
+            );
+          }
+
+          case 'table':
+            return (
+              <div key={idx} className="sc-sop-table-wrap">
+                <table className="sc-sop-table">
+                  <thead>
+                    <tr>
+                      {block.headers.map((header, hIdx) => (
+                        <th key={hIdx}>
+                          <InlineMarkdownNodes text={header} />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cell, cIdx) => (
+                          <td key={cIdx}>
+                            <InlineMarkdownNodes text={cell} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+
+          case 'code':
+            return (
+              <div key={idx} className="sc-md-codeblock">
+                <div className="sc-md-codeblock__head">
+                  <span className="sc-md-codeblock__lang">
+                    {(block.lang || 'TEXT').toUpperCase()}
+                  </span>
+                  <AccessibleCopyButton
+                    text={block.code}
+                    label={isZh ? '复制代码' : 'Copy Code'}
+                    copiedLabel={isZh ? '已复制' : 'Copied'}
+                    ariaLabel={isZh ? '复制代码块内容' : 'Copy code block'}
+                    statusPosition="left"
+                  />
+                </div>
+                <pre className="sc-md-codeblock__pre">
+                  <code>{block.code}</code>
+                </pre>
+              </div>
+            );
+
+          case 'hr':
+            return <hr key={idx} className="sc-md-hr" />;
+        }
+      })}
+
+      {parsingHiddenTrailingBlock ? (
+        <div className="sc-coach-sync-hint">
+          <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" className="sc-icon-spin" />
+          <span>
+            {isZh
+              ? '正在生成本步结构化交互动作卡…'
+              : 'Structuring interactive action cards for this step…'}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+// ============================================================================
+// Step Action Card Sub-Component
+// ============================================================================
+
+interface CoachActionCardItemProps {
+  projectId: string;
+  episodeId: string;
+  stepNumber: number;
+  action: CoachStepActionCard;
+  bridgeStatus: GeminiBridgeStatus | null;
+  bible: SeriesBible;
+  storyboard: Storyboard | null;
+  availableBlockouts: readonly StageBlockoutOption[];
+  isRunning: boolean;
+  onExecuteImage: (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ) => Promise<void>;
+  onExecuteFlow: (action: CoachStepActionCard) => Promise<void>;
+  onOpenBridgeModal: () => void;
+  onJumpToTab: (tab: WorkspaceTab) => void;
+  onNotify: (msg: string) => void;
+}
+
+const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
+  projectId,
+  stepNumber,
+  action,
+  bridgeStatus,
+  bible,
+  storyboard,
+  availableBlockouts,
+  isRunning,
+  onExecuteImage,
+  onExecuteFlow,
+  onOpenBridgeModal,
+  onJumpToTab,
+  onNotify,
+}) => {
+  const { lang } = useI18n();
+  const isZh = lang === 'zh';
+
+  const [promptDraft, setPromptDraft] = useState<string>(action.promptOrCode);
+  const [promptOpen, setPromptOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setPromptDraft(action.promptOrCode);
+  }, [action.id, action.promptOrCode]);
+
+  const archivePath = formatCoachActionArchivePath(action);
+  const autoRefs = useMemo(
+    () => collectDefaultReferencesForAction(action, bible, storyboard),
+    [action, bible, storyboard],
+  );
+
+  const matchedShot = useMemo(
+    () => resolveShotForCoachAction(action, storyboard),
+    [action, storyboard],
+  );
+
+  const defaultBlockoutPaths = useMemo(() => {
+    if (!matchedShot) {
+      return availableBlockouts[0] ? [availableBlockouts[0].path] : [];
+    }
+    const wantSlotB = action.targetRole === 'shot_keyframe_b';
+    const preferred = wantSlotB
+      ? matchedShot.blockoutBPath ?? matchedShot.blockoutAPath
+      : matchedShot.blockoutAPath ?? matchedShot.blockoutBPath;
+    if (preferred) return [preferred];
+    return availableBlockouts[0] ? [availableBlockouts[0].path] : [];
+  }, [action.targetRole, availableBlockouts, matchedShot]);
+
+  const [attach3dBlockout, setAttach3dBlockout] = useState<boolean>(false);
+  const [selectedBlockouts, setSelectedBlockouts] = useState<string[]>(defaultBlockoutPaths);
+
+  useEffect(() => {
+    setSelectedBlockouts((prev) => (prev.length > 0 ? prev : defaultBlockoutPaths));
+  }, [defaultBlockoutPaths]);
+
+  const isDone = action.status === 'done' && Boolean(action.resultRelativePath);
+  const isBusy = isRunning || action.status === 'running';
+  const connected = Boolean(bridgeStatus?.connected);
+  const loggedIn = Boolean(bridgeStatus?.geminiLoggedIn);
+
+  const isKeyframeRole =
+    action.targetRole === 'shot_keyframe_a' || action.targetRole === 'shot_keyframe_b';
+
+  const handleToggleBlockoutItem = (pathValue: string): void => {
+    setSelectedBlockouts((prev) =>
+      prev.includes(pathValue) ? prev.filter((p) => p !== pathValue) : [...prev, pathValue],
+    );
+  };
+
+  if (action.kind === 'gemini_image') {
+    const effectiveRefs = attach3dBlockout
+      ? Array.from(new Set([...autoRefs, ...selectedBlockouts]))
+      : autoRefs;
+
+    return (
+      <article
+        className={`sc-coach-action-card${isDone ? ' sc-coach-action-card--done' : ''}`}
+      >
+        <div className="sc-coach-action-card__head">
+          <div className="sc-coach-action-card__title-group">
+            <ImageIcon
+              size={15}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="sc-coach-action-card__icon"
+            />
+            <div style={{ minWidth: 0 }}>
+              <h4 className="sc-coach-action-card__title">{action.title}</h4>
+              {archivePath ? (
+                <code className="sc-coach-action-card__path">{archivePath}</code>
+              ) : null}
+            </div>
+          </div>
+
+          <span
+            className={`sc-badge${
+              isDone ? ' sc-badge--ready' : isBusy ? ' sc-badge--queued' : ''
+            }`}
+          >
+            {isDone ? (
+              <>
+                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '已归档同步' : 'Archived & Synced'}</span>
+              </>
+            ) : isBusy ? (
+              <>
+                <RefreshCw
+                  size={11}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="sc-icon-spin"
+                />
+                <span>{isZh ? 'Gemini 生图中…' : 'Generating…'}</span>
+              </>
+            ) : (
+              <span>{isZh ? `Step ${stepNumber} 待出图` : 'Ready to Generate'}</span>
+            )}
+          </span>
+        </div>
+
+        {/* Auto-mounted Reference Assets */}
+        {autoRefs.length > 0 ? (
+          <div className="sc-coach-ref-row">
+            <span className="sc-coach-ref-row__label">
+              {isZh ? '自动挂载母版参考：' : 'Auto-Attached Masters:'}
+            </span>
+            <div className="sc-coach-ref-row__chips">
+              {autoRefs.map((refPath) => (
+                <code key={refPath} className="sc-sop-code">
+                  {refPath.split('/').pop() ?? refPath}
+                </code>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Optional 3D Stage Blockout Switch (Round 6 alignment point) */}
+        {availableBlockouts.length > 0 ? (
+          <div className="sc-coach-blockout-opt">
+            <label className="sc-coach-checkbox">
+              <input
+                type="checkbox"
+                checked={attach3dBlockout}
+                onChange={(e) => setAttach3dBlockout(e.target.checked)}
+              />
+              <span>
+                {isZh
+                  ? '可选：附带 3D 导演台防跳轴草图一起喂给 Gemini（不勾则直出极速主干）'
+                  : 'Optional: Attach 3D Stage 180°-safe blockout PNG (leave unchecked for fast master path)'}
+              </span>
+            </label>
+
+            {attach3dBlockout ? (
+              <div className="sc-coach-blockout-choices">
+                {availableBlockouts.map((blk) => {
+                  const checked = selectedBlockouts.includes(blk.path);
+                  return (
+                    <label key={blk.path} className="sc-coach-blockout-pill">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => handleToggleBlockoutItem(blk.path)}
+                      />
+                      <span>
+                        {blk.shotLabel} · Frame {blk.slot}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : isKeyframeRole ? (
+          <div className="sc-coach-blockout-quiet">
+            <Box size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {isZh ? '需要强控刁钻机位？' : 'Need strict perspective control?'}
+            </span>
+            <button
+              type="button"
+              className="sc-coach-inline-link"
+              onClick={() => onJumpToTab('stage3d')}
+            >
+              {isZh ? '去 3D 舞台截透视草图' : 'Capture Blockout in 3D Stage'}
+            </button>
+          </div>
+        ) : null}
+
+        {/* Expandable Editable Prompt */}
+        <details
+          className="sc-disclosure"
+          open={promptOpen}
+          onToggle={(e) => setPromptOpen(e.currentTarget.open)}
+        >
+          <summary>
+            {isZh ? '查看 / 微调英文生图提示词' : 'Inspect / Fine-Tune Image Prompt'}
+          </summary>
+          <div className="sc-coach-prompt-edit">
+            <textarea
+              className="sc-textarea"
+              rows={3}
+              value={promptDraft}
+              onChange={(e) => setPromptDraft(e.target.value)}
+            />
+            <div className="sc-coach-prompt-edit__bar">
+              <AccessibleCopyButton
+                text={promptDraft}
+                label={isZh ? '复制生图 Prompt' : 'Copy Prompt'}
+                copiedLabel={isZh ? '已复制' : 'Copied'}
+                statusPosition="right"
+                onCopied={() =>
+                  onNotify(isZh ? '已复制英文生图提示词' : 'Image prompt copied')
+                }
+              />
+            </div>
+          </div>
+        </details>
+
+        {/* Disconnected helper strip */}
+        {!connected ? (
+          <div className="sc-coach-offline-hint">
+            <AlertCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {isZh
+                ? '网页 Gemini 扩展尚未联机，可点击右侧 10 秒连接扩展直出，或复制提示词手动生图。'
+                : 'Gemini bridge extension offline — connect in 10s or copy prompt manually.'}
+            </span>
+            <button
+              type="button"
+              className="sc-btn sc-btn--sm"
+              onClick={onOpenBridgeModal}
+            >
+              <Plug size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isZh ? '10 秒连接扩展' : 'Connect Extension'}</span>
+            </button>
+          </div>
+        ) : null}
+
+        {/* Action CTA Row */}
+        <div className="sc-coach-action-card__footer">
+          <button
+            type="button"
+            className="sc-btn sc-btn--primary"
+            disabled={isBusy}
+            onClick={() => void onExecuteImage(action, promptDraft, effectiveRefs)}
+          >
+            {isBusy ? (
+              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" className="sc-icon-spin" />
+            ) : (
+              <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>
+              {isBusy
+                ? isZh
+                  ? '网页 Gemini 正在出图并归档…'
+                  : 'Gemini Generating & Archiving…'
+                : isDone
+                  ? isZh
+                    ? '让网页 Gemini 重新出图并覆盖归档'
+                    : 'Regenerate & Archive via Gemini'
+                  : connected && !loggedIn
+                    ? isZh
+                      ? '先登录 Gemini 后一键出图'
+                      : 'Sign In to Gemini & Generate'
+                    : isZh
+                      ? '让网页 Gemini 直接出图并归档'
+                      : 'Generate & Archive via Gemini Web'}
+            </span>
+          </button>
+
+          <AccessibleCopyButton
+            text={promptDraft}
+            label={isZh ? '复制 Prompt' : 'Copy Prompt'}
+            copiedLabel={isZh ? '已复制' : 'Copied'}
+            statusPosition="right"
+            onCopied={() => onNotify(isZh ? '已复制 Prompt' : 'Prompt copied')}
+          />
+        </div>
+
+        {/* High-res Generated Result Preview */}
+        {action.resultRelativePath ? (
+          <div className="sc-coach-result-preview">
+            <img
+              src={toMediaUrl(projectId, action.resultRelativePath)}
+              alt={action.title}
+              loading="lazy"
+            />
+            <div className="sc-coach-result-preview__meta">
+              <span className="sc-badge sc-badge--ready">
+                <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {isZh
+                    ? '已存盘并同步至设定集 / 分镜台'
+                    : 'Saved & synced to Bible / Storyboard'}
+                </span>
+              </span>
+              <code className="sc-sop-code">{action.resultRelativePath}</code>
+            </div>
+          </div>
+        ) : null}
+      </article>
+    );
+  }
+
+  if (action.kind === 'flow_video') {
+    return (
+      <article className="sc-coach-action-card">
+        <div className="sc-coach-action-card__head">
+          <div className="sc-coach-action-card__title-group">
+            <Video
+              size={15}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="sc-coach-action-card__icon"
+            />
+            <div style={{ minWidth: 0 }}>
+              <h4 className="sc-coach-action-card__title">{action.title}</h4>
+              {archivePath ? (
+                <code className="sc-coach-action-card__path">{archivePath}</code>
+              ) : null}
+            </div>
+          </div>
+          {matchedShot ? (
+            <span className="sc-badge sc-badge--optical">
+              #{String(matchedShot.index).padStart(2, '0')} · {matchedShot.shotSize}{' '}
+              {matchedShot.focalLengthMm}mm
+            </span>
+          ) : null}
+        </div>
+
+        <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
+
+        <div className="sc-coach-action-card__footer">
+          <button
+            type="button"
+            className="sc-btn sc-btn--primary"
+            onClick={() => void onExecuteFlow(action)}
+          >
+            <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {isZh
+                ? '一键拉起 Google Flow 填词并开启下载入库'
+                : 'Open Google Flow with Prompt & Arm Auto-Ingest'}
+            </span>
+          </button>
+
+          <AccessibleCopyButton
+            text={action.promptOrCode}
+            label={isZh ? '仅复制运镜词' : 'Copy Veo Prompt'}
+            copiedLabel={isZh ? '已复制' : 'Copied'}
+            statusPosition="right"
+            onCopied={() =>
+              onNotify(isZh ? '已复制 Veo 3.1 五层运镜词' : 'Veo 3.1 prompt copied')
+            }
+          />
+        </div>
+      </article>
+    );
+  }
+
+  // colab_code | copy_prompt
+  return (
+    <article className="sc-coach-action-card">
+      <div className="sc-coach-action-card__head">
+        <div className="sc-coach-action-card__title-group">
+          <Code2
+            size={15}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="sc-coach-action-card__icon"
+          />
+          <h4 className="sc-coach-action-card__title">{action.title}</h4>
+        </div>
+        <AccessibleCopyButton
+          text={action.promptOrCode}
+          label={
+            action.kind === 'colab_code'
+              ? isZh
+                ? '复制脚本'
+                : 'Copy Script'
+              : isZh
+                ? '一键复制'
+                : 'Copy'
+          }
+          copiedLabel={isZh ? '已复制' : 'Copied'}
+          statusPosition="left"
+          onCopied={() => onNotify(isZh ? '已复制到剪贴板' : 'Copied to clipboard')}
+        />
+      </div>
+
+      {action.kind === 'colab_code' ? (
+        <details>
+          <summary>{isZh ? '查看 Colab 脚本' : 'View Colab script'}</summary>
+          <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
+        </details>
+      ) : (
+        <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
+      )}
+    </article>
+  );
+};
+
+// ============================================================================
+// Main GeminiCoachDesk Component
+// ============================================================================
+
+function formatDriveSyncTimestamp(iso: string | undefined, isZh: boolean): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const d = new Date(ts);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const timePart = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return isZh ? `上次同步 ${timePart}` : `Synced ${timePart}`;
+}
+
+export interface GeminiCoachDeskProps {
+  projectId: string;
+  episodeId: string;
+  aspectRatio: AspectRatio;
+  fps: number;
+  session: GeminiCoachSession;
+  streaming: { stepNumber: number; markdown: string; conversationUrl?: string } | null;
+  bridgeStatus: GeminiBridgeStatus | null;
+  bible: SeriesBible;
+  storyboard: Storyboard | null;
+  driveSyncStatus?: GoogleDriveSyncStatus | null;
+  driveSyncBusy?: boolean;
+  driveSyncedFlash?: boolean;
+  onSyncToGoogleDrive?: () => Promise<void> | void;
+  onOpenGoogleDriveFolder?: () => Promise<void> | void;
+  onSessionChange: (next: GeminiCoachSession) => void;
+  onFocusShotChange: (shotId: string | null) => void;
+  onOpenBridgeModal: () => void;
+  onOpenGeminiTab: (conversationUrl?: string) => Promise<void> | void;
+  onOpenComposer: () => void;
+  onSwitchToClassic: () => void;
+  onJumpToTab: (tab: WorkspaceTab) => void;
+  onOpenExportModal: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
+  projectId,
+  episodeId,
+  aspectRatio,
+  fps,
+  session,
+  streaming,
+  bridgeStatus,
+  bible,
+  storyboard,
+  driveSyncStatus = null,
+  driveSyncBusy = false,
+  driveSyncedFlash = false,
+  onSyncToGoogleDrive,
+  onOpenGoogleDriveFolder,
+  onSessionChange,
+  onFocusShotChange,
+  onOpenBridgeModal,
+  onOpenGeminiTab,
+  onOpenComposer,
+  onSwitchToClassic,
+  onJumpToTab,
+  onOpenExportModal,
+  onNotify,
+}) => {
+  const { lang } = useI18n();
+  const isZh = lang === 'zh';
+
+  const [selectingStepNum, setSelectingStepNum] = useState<number | null>(null);
+  const [askingBusy, setAskingBusy] = useState(false);
+  const [advancingBusy, setAdvancingBusy] = useState(false);
+  const [runningActionId, setRunningActionId] = useState<string | null>(null);
+  const [askInput, setAskInput] = useState('');
+  const [manualPaste, setManualPaste] = useState('');
+  const [importingManual, setImportingManual] = useState(false);
+  const [showStepList, setShowStepList] = useState(false);
+  const stepListId = useId();
+  const stepListToggle = useRef<HTMLButtonElement>(null);
+
+  const steps = session.steps;
+  const activeStep: CoachStepNode | null =
+    steps.find((s) => s.stepNumber === session.activeStepNumber) ??
+    steps.find((s) => s.status === 'active') ??
+    steps[0] ??
+    null;
+
+  const latestActiveStep: CoachStepNode | null =
+    steps.find((s) => s.status === 'active') ?? null;
+  const isReviewingPastCompleted = Boolean(
+    activeStep &&
+      activeStep.status === 'completed' &&
+      latestActiveStep &&
+      activeStep.stepNumber < latestActiveStep.stepNumber,
+  );
+  const allStepsCompleted = steps.length > 0 && steps.every((s) => s.status === 'completed');
+
+  const activeIdx = activeStep
+    ? steps.findIndex((s) => s.stepNumber === activeStep.stepNumber)
+    : -1;
+  const hasNextStep = activeIdx >= 0 && activeIdx < steps.length - 1;
+  const completedCount = steps.filter((s) => s.status === 'completed').length;
+
+  const groupedSteps = useMemo(() => {
+    const groups: Array<{ groupName: string; items: CoachStepNode[] }> = [];
+    for (const step of steps) {
+      const groupName =
+        step.stageGroup?.trim() || (isZh ? '分步导演讲义' : 'Step-by-Step Guide');
+      const existing = groups.find((g) => g.groupName === groupName);
+      if (existing) {
+        existing.items.push(step);
+      } else {
+        groups.push({ groupName, items: [step] });
+      }
+    }
+    return groups;
+  }, [steps, isZh]);
+
+  const availableBlockouts = useMemo(
+    () => collectAvailableStageBlockouts(storyboard),
+    [storyboard],
+  );
+
+  const activeSpec = ASPECT_SPECS[session.aspectRatio ?? aspectRatio];
+  const filmStockLabel = getDisplayFilmStockLabel(session.filmStockPrompt, isZh);
+
+  const isGeminiLiveMode =
+    session.sourceMode === 'gemini_web' ||
+    Boolean(bridgeStatus?.connected && bridgeStatus.geminiLoggedIn);
+
+  const isStreamingCurrentStep = Boolean(
+    activeStep && streaming && streaming.stepNumber === activeStep.stepNumber,
+  );
+
+  const driveTargetDir = driveSyncStatus?.projectTargetDir || '';
+  const colabPath = driveSyncStatus?.colabDrivePath ?? session.colabDrivePath ?? '';
+  const showLocalDiskRow = Boolean(
+    session.projectDiskPath && session.projectDiskPath !== driveTargetDir,
+  );
+  const lastSyncLabel = formatDriveSyncTimestamp(driveSyncStatus?.lastSyncedAt, isZh);
+  const showDirPanel = Boolean(
+    session.directorySpec.length > 0 ||
+      session.projectDiskPath ||
+      colabPath ||
+      driveTargetDir ||
+      onSyncToGoogleDrive ||
+      onOpenGoogleDriveFolder,
+  );
+
+  // Filter follow-up turns so we don't duplicate the initial lecture markdown
+  const followUpTurns = useMemo(() => {
+    if (!activeStep) return [];
+    const lessonTrimmed = activeStep.lessonMarkdown.trim();
+    return activeStep.turns.filter((turn) => {
+      if (turn.role === 'director') return true;
+      if (turn.images && turn.images.length > 0) return true;
+      if (isStreamingCurrentStep) return true;
+      return turn.content.trim() !== lessonTrimmed;
+    });
+  }, [activeStep, isStreamingCurrentStep]);
+
+  const handleSelectStep = async (step: CoachStepNode): Promise<void> => {
+    if (step.status === 'locked' || selectingStepNum !== null) return;
+    if (stepListToggle.current?.offsetParent) {
+      stepListToggle.current.focus({ preventScroll: true });
+      setShowStepList(false);
+    }
+    if (step.stepNumber === activeStep?.stepNumber) return;
+    setSelectingStepNum(step.stepNumber);
+    try {
+      const updated = await selectCoachStepApi(projectId, {
+        episodeId,
+        stepNumber: step.stepNumber,
+      });
+      onSessionChange(updated);
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `切换步骤失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to switch step: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setSelectingStepNum(null);
+    }
+  };
+
+  const handleAsk = async (e?: React.FormEvent): Promise<void> => {
+    if (e) e.preventDefault();
+    if (!activeStep || !askInput.trim() || askingBusy) return;
+    const question = askInput.trim();
+    setAskingBusy(true);
+    setAskInput('');
+    try {
+      const updated = await askCoachInStepApi(projectId, {
+        episodeId,
+        stepNumber: activeStep.stepNumber,
+        question,
+      });
+      onSessionChange(updated);
+    } catch (err) {
+      setAskInput(question);
+      onNotify(
+        isZh
+          ? `发送追问失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to ask coach: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setAskingBusy(false);
+    }
+  };
+
+  const handleAdvanceStep = async (): Promise<void> => {
+    if (!activeStep || advancingBusy) return;
+    if (isReviewingPastCompleted && latestActiveStep) {
+      await handleSelectStep(latestActiveStep);
+      return;
+    }
+    if (allStepsCompleted) {
+      onOpenExportModal();
+      return;
+    }
+    setAdvancingBusy(true);
+    try {
+      const note = askInput.trim() || undefined;
+      const updated = await advanceCoachStepApi(projectId, {
+        episodeId,
+        currentStepNumber: activeStep.stepNumber,
+        userNote: note,
+      });
+      if (note) setAskInput('');
+      onSessionChange(updated);
+      if (!hasNextStep) {
+        onNotify(
+          isZh
+            ? '全片导演步骤已收官确认，正在打开导出面板！'
+            : 'All director steps completed — opening export modal!',
+        );
+        onOpenExportModal();
+      } else {
+        onNotify(
+          isZh
+            ? `已解锁并进入 Step ${updated.activeStepNumber}`
+            : `Unlocked Step ${updated.activeStepNumber}`,
+        );
+      }
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `推进下一步失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to advance step: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setAdvancingBusy(false);
+    }
+  };
+
+  const handleExecuteImage = async (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ): Promise<void> => {
+    if (!activeStep) return;
+    if (!bridgeStatus?.connected) {
+      onNotify(
+        isZh
+          ? '请先在弹窗完成 10 秒扩展联机，或展开提示词复制给网页 Gemini'
+          : 'Connect the browser extension first, or copy the prompt manually.',
+      );
+      onOpenBridgeModal();
+      return;
+    }
+    if (!bridgeStatus.geminiLoggedIn) {
+      onNotify(
+        isZh
+          ? '请在打开的 Gemini 网页登录 Google 账号后，再次点击出图'
+          : 'Please sign in to Gemini Web first, then click generate again.',
+      );
+      await onOpenGeminiTab(session.conversationUrl);
+      return;
+    }
+
+    setRunningActionId(action.id);
+    try {
+      const res = await executeCoachImageApi(projectId, {
+        episodeId,
+        stepNumber: activeStep.stepNumber,
+        actionId: action.id,
+        promptOverride: promptOverride.trim() || undefined,
+        referencePaths,
+      });
+      onSessionChange(res.session);
+      onNotify(
+        isZh
+          ? `已生成并归档至 ${res.savedRelativePath}（同步写入设定集/分镜台）`
+          : `Generated & archived to ${res.savedRelativePath}`,
+      );
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `Gemini 出图失败：${err instanceof Error ? err.message : String(err)}`
+          : `Image generation failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setRunningActionId(null);
+    }
+  };
+
+  const handleExecuteFlow = async (action: CoachStepActionCard): Promise<void> => {
+    const matchedShot = resolveShotForCoachAction(action, storyboard);
+    if (navigator.clipboard?.writeText && action.promptOrCode) {
+      await navigator.clipboard.writeText(action.promptOrCode).catch(() => undefined);
+    }
+
+    if (matchedShot) {
+      try {
+        const focusRes = await setIngestFocusApi({
+          projectId,
+          episodeId,
+          shotId: matchedShot.id,
+        });
+        onFocusShotChange(focusRes.focus?.shotId ?? matchedShot.id);
+      } catch {
+        // Ignore ingest focus warning if Downloads folder is unavailable
+      }
+    }
+
+    try {
+      const flowRes = await openFlowWithPromptApi({
+        projectId,
+        episodeId,
+        shotId: matchedShot?.id,
+        prompt: action.promptOrCode,
+      });
+      if (!flowRes.openedViaBridge) {
+        window.open('https://labs.google/fx/tools/flow', '_blank', 'noopener,noreferrer');
+      }
+      onNotify(
+        flowRes.message ||
+          (matchedShot
+            ? isZh
+              ? `已复制 Veo 3.1 提示词并锁定镜头 ${matchedShot.id} 自动入库`
+              : `Prompt copied & auto-ingest armed for ${matchedShot.id}`
+            : isZh
+              ? '已打开 Google Flow 并复制运镜提示词'
+              : 'Opened Google Flow & copied prompt'),
+      );
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `拉起 Google Flow 失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to open Flow: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const handleImportManualReply = async (): Promise<void> => {
+    if (!activeStep || !manualPaste.trim() || importingManual) return;
+    setImportingManual(true);
+    try {
+      const updated = await importManualStepReplyApi(projectId, {
+        episodeId,
+        stepNumber: activeStep.stepNumber,
+        rawMarkdown: manualPaste.trim(),
+      });
+      onSessionChange(updated);
+      setManualPaste('');
+      onNotify(
+        isZh
+          ? `已将手动粘贴的回复同步至 Step ${activeStep.stepNumber}`
+          : `Imported reply into Step ${activeStep.stepNumber}`,
+      );
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `导入回复失败：${err instanceof Error ? err.message : String(err)}`
+          : `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setImportingManual(false);
+    }
+  };
+
+  if (!activeStep) {
+    return null;
+  }
+
+  return (
+    <section
+      className="sc-coach-shell"
+      aria-label={isZh ? '总导演逐步讲义工作台' : 'Director Step-by-Step Coach Desk'}
+    >
+      {/* Top Compact Slate Strip */}
+      <header className="sc-coach-slate">
+        <div className="sc-coach-slate__left">
+          <span className="sc-badge sc-badge--optical sc-tabular">
+            <Clapperboard size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>
+              {session.aspectRatio} · {activeSpec.width}×{activeSpec.height} ·{' '}
+              {session.fps || fps}fps
+            </span>
+          </span>
+
+          {!isDefaultFilmStockFallback(session.filmStockPrompt) ? (
+            <span className="sc-badge">{filmStockLabel}</span>
+          ) : null}
+
+          <span
+            className={`sc-badge${isGeminiLiveMode ? ' sc-badge--ready' : ' sc-badge--tier1'}`}
+          >
+            {isGeminiLiveMode
+              ? isZh
+                ? '网页 Gemini 实时带练'
+                : 'Gemini Web Live Coach'
+              : session.sourceMode === 'local_ollama'
+                ? isZh
+                  ? '本地 Ollama 推演'
+                  : 'Local Ollama Engine'
+                : isZh
+                  ? '本地推演引擎'
+                  : 'Local Studio Guide'}
+          </span>
+
+          {session.conversationUrl ? (
+            <button
+              type="button"
+              className="sc-btn sc-btn--ghost sc-btn--sm"
+              onClick={() => void onOpenGeminiTab(session.conversationUrl)}
+            >
+              <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isZh ? '打开 Gemini 原对话' : 'Open Gemini Chat'}</span>
+            </button>
+          ) : !bridgeStatus?.connected ? (
+            <button
+              type="button"
+              className="sc-btn sc-btn--ghost sc-btn--sm"
+              onClick={onOpenBridgeModal}
+            >
+              <Plug size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isZh ? '连接网页 Gemini' : 'Connect Gemini'}</span>
+            </button>
+          ) : null}
+        </div>
+
+        <div className="sc-coach-slate__right">
+          {onSyncToGoogleDrive || onOpenGoogleDriveFolder ? (
+            <div
+              className="sc-coach-slate-drive"
+              role="group"
+              aria-label={isZh ? 'Google Drive 同步操作' : 'Google Drive Sync Actions'}
+            >
+              {onSyncToGoogleDrive ? (
+                <button
+                  type="button"
+                  className={`sc-btn sc-btn--sm${driveSyncedFlash ? ' sc-btn--success' : ''}`}
+                  disabled={driveSyncBusy}
+                  title={
+                    driveTargetDir
+                      ? isZh
+                        ? `同步全片至 ${driveTargetDir}`
+                        : `Sync to ${driveTargetDir}`
+                      : undefined
+                  }
+                  onClick={() => void onSyncToGoogleDrive()}
+                >
+                  {driveSyncBusy ? (
+                    <RefreshCw
+                      size={12}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-icon-spin"
+                    />
+                  ) : driveSyncedFlash ? (
+                    <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <CloudUpload size={12} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>
+                    {driveSyncBusy
+                      ? isZh
+                        ? '同步中…'
+                        : 'Syncing…'
+                      : driveSyncedFlash
+                        ? isZh
+                          ? '已同步 G 盘'
+                          : 'Synced'
+                        : isZh
+                          ? '一键同步到 G 盘'
+                          : 'Sync to Drive'}
+                  </span>
+                </button>
+              ) : null}
+
+              {onOpenGoogleDriveFolder ? (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--ghost sc-btn--sm"
+                  title={
+                    driveTargetDir
+                      ? isZh
+                        ? `打开目录：${driveTargetDir}`
+                        : `Open folder: ${driveTargetDir}`
+                      : isZh
+                        ? '打开 G 盘目录'
+                        : 'Open Drive Folder'
+                  }
+                  onClick={() => void onOpenGoogleDriveFolder()}
+                >
+                  <FolderOpen size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '打开 G 盘目录' : 'Open Drive'}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className="sc-btn sc-btn--ghost sc-btn--sm"
+            onClick={onOpenComposer}
+          >
+            <PenLine size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '编辑故事' : 'Edit story'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="sc-btn sc-btn--ghost sc-btn--sm"
+            onClick={onSwitchToClassic}
+          >
+            <SlidersHorizontal size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '经典四阶段' : 'Classic four-stage view'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Two-Column Ledger + Streaming Desk */}
+      <div className="sc-coach-body">
+        {/* Left Sidebar: Step 01 .. Step N Unlock Ledger */}
+        <aside className="sc-coach-rail" aria-label={isZh ? '制作步骤' : 'Production steps'}>
+          <div className="sc-coach-rail__head">
+            <span className="sc-coach-rail__heading">
+              {isZh ? '制作步骤' : 'Production steps'}
+            </span>
+            <span className="sc-badge sc-tabular">
+              {completedCount}/{steps.length}
+            </span>
+          </div>
+
+          <button
+            type="button" className="sc-coach-rail__toggle" ref={stepListToggle}
+            aria-expanded={showStepList} aria-controls={stepListId}
+            onClick={() => setShowStepList((expanded) => !expanded)}
+          >
+            <span>{isZh ? '制作步骤' : 'Production steps'}</span>
+            <span className="sc-tabular">{isZh ? '已完成' : 'Completed'} {completedCount} / {steps.length}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <div id={stepListId} className="sc-coach-rail__body" data-expanded={showStepList}>
+          <div className="sc-coach-rail__inner">
+          <div className="sc-coach-rail__groups">
+            {groupedSteps.map((grp) => (
+              <div key={grp.groupName} className="sc-coach-group">
+                <div className="sc-coach-group__label">{grp.groupName}</div>
+                <div className="sc-coach-group__list">
+                  {grp.items.map((step) => {
+                    const isCurrentView = step.stepNumber === activeStep.stepNumber;
+                    const isLocked = step.status === 'locked';
+                    const isCompleted = step.status === 'completed';
+                    const isStepStreaming = Boolean(
+                      streaming && streaming.stepNumber === step.stepNumber,
+                    );
+                    const stepCode = String(step.stepNumber).padStart(2, '0');
+
+                    return (
+                      <button
+                        key={step.stepNumber}
+                        type="button"
+                        disabled={isLocked}
+                        aria-current={isCurrentView ? 'step' : undefined}
+                        className={`sc-coach-step-item${
+                          isCurrentView ? ' sc-coach-step-item--viewing' : ''
+                        }${isCompleted ? ' sc-coach-step-item--completed' : ''}${
+                          step.status === 'active' ? ' sc-coach-step-item--active' : ''
+                        }${isLocked ? ' sc-coach-step-item--locked' : ''}`}
+                        onClick={() => void handleSelectStep(step)}
+                      >
+                        <span className="sc-coach-step-item__marker" aria-hidden="true">
+                          {isCompleted ? (
+                            <CheckCircle2 size={14} strokeWidth={1.75} />
+                          ) : isLocked ? (
+                            <Lock size={13} strokeWidth={1.75} />
+                          ) : isStepStreaming ? (
+                            <RefreshCw size={13} strokeWidth={1.75} className="sc-icon-spin" />
+                          ) : (
+                            <span className="sc-coach-step-item__dot" />
+                          )}
+                        </span>
+
+                        <span className="sc-coach-step-item__content">
+                          <span className="sc-coach-step-item__num sc-tabular">
+                            {isZh ? `第 ${stepCode} 步` : `Step ${stepCode}`}
+                          </span>
+                          <span className="sc-coach-step-item__title">{step.title}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Collapsible 7 Chinese Studio Folders & One-Click Drive Sync */}
+          {showDirPanel ? (
+            <details className="sc-disclosure sc-coach-dir-disclosure">
+              <summary>
+                <FolderOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {isZh
+                    ? '项目目录与云盘同步'
+                    : 'Project folders and Drive sync'}
+                </span>
+              </summary>
+
+              {onSyncToGoogleDrive || onOpenGoogleDriveFolder ? (
+                <div className="sc-coach-drive-actions">
+                  <div className="sc-coach-drive-actions__status">
+                    <span>
+                      {driveSyncedFlash
+                        ? isZh
+                          ? '已同步最新全片档案至 Google 云端硬盘'
+                          : 'Synced latest project files to Google Drive'
+                        : lastSyncLabel
+                          ? lastSyncLabel
+                          : isZh
+                            ? '当前在本地极速运行，可随时镜像备份至 G 盘'
+                            : 'Running fast locally — sync anytime to Google Drive'}
+                    </span>
+                    {driveSyncStatus && !driveSyncStatus.available ? (
+                      <span className="sc-coach-drive-actions__warn">
+                        {isZh ? '（未检测到 G: 盘挂载，请在设置检查同步目录）' : '(Drive root not mounted)'}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="sc-coach-drive-actions__btns">
+                    {onSyncToGoogleDrive ? (
+                      <button
+                        type="button"
+                        className={`sc-btn sc-coach-drive-btn${
+                          driveSyncedFlash ? ' sc-btn--success' : ' sc-btn--primary'
+                        }`}
+                        disabled={driveSyncBusy}
+                        onClick={() => void onSyncToGoogleDrive()}
+                      >
+                        {driveSyncBusy ? (
+                          <RefreshCw
+                            size={13}
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                            className="sc-icon-spin"
+                          />
+                        ) : driveSyncedFlash ? (
+                          <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <CloudUpload size={13} strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                        <span>
+                          {driveSyncBusy
+                            ? isZh
+                              ? '正在同步至 G 盘…'
+                              : 'Syncing…'
+                            : driveSyncedFlash
+                              ? isZh
+                                ? '已同步 G 盘'
+                                : 'Synced to Drive'
+                              : isZh
+                                ? '一键同步到 G 盘'
+                                : 'Sync to Google Drive'}
+                        </span>
+                      </button>
+                    ) : null}
+
+                    {onOpenGoogleDriveFolder ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-coach-drive-btn"
+                        onClick={() => void onOpenGoogleDriveFolder()}
+                      >
+                        <FolderOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{isZh ? '打开 G 盘目录' : 'Open Drive Folder'}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {driveTargetDir || colabPath || showLocalDiskRow ? (
+                <div className="sc-coach-path-box">
+                  {driveTargetDir ? (
+                    <div className="sc-coach-path-row">
+                      <div className="sc-coach-path-row__head">
+                        <span className="sc-coach-path-row__label">
+                          {isZh ? '目标 G 盘目录' : 'Target Drive Folder'}
+                        </span>
+                        <AccessibleCopyButton
+                          text={driveTargetDir}
+                          label={isZh ? '复制路径' : 'Copy Path'}
+                          copiedLabel={isZh ? '已复制' : 'Copied'}
+                          ariaLabel={isZh ? '复制目标 G 盘目录路径' : 'Copy target Google Drive path'}
+                          statusPosition="left"
+                          onCopied={() =>
+                            onNotify(isZh ? '已复制目标 G 盘目录路径' : 'Target Drive path copied')
+                          }
+                        />
+                      </div>
+                      <code className="sc-coach-path-row__code">{driveTargetDir}</code>
+                    </div>
+                  ) : null}
+
+                  {colabPath ? (
+                    <div className="sc-coach-path-row">
+                      <div className="sc-coach-path-row__head">
+                        <span className="sc-coach-path-row__label">
+                          {isZh ? 'Colab 云端直读路径' : 'Colab Drive Path'}
+                        </span>
+                        <AccessibleCopyButton
+                          text={colabPath}
+                          label={isZh ? '复制路径' : 'Copy Path'}
+                          copiedLabel={isZh ? '已复制' : 'Copied'}
+                          ariaLabel={isZh ? '复制 Colab 云端直读路径' : 'Copy Colab Drive path'}
+                          statusPosition="left"
+                          onCopied={() =>
+                            onNotify(isZh ? '已复制 Colab 路径' : 'Colab Drive path copied')
+                          }
+                        />
+                      </div>
+                      <code className="sc-coach-path-row__code">{colabPath}</code>
+                    </div>
+                  ) : null}
+
+                  {showLocalDiskRow && session.projectDiskPath ? (
+                    <div className="sc-coach-path-row">
+                      <div className="sc-coach-path-row__head">
+                        <span className="sc-coach-path-row__label">
+                          {isZh ? '本地极速工作区路径' : 'Local Workspace Path'}
+                        </span>
+                        <AccessibleCopyButton
+                          text={session.projectDiskPath}
+                          label={isZh ? '复制路径' : 'Copy Path'}
+                          copiedLabel={isZh ? '已复制' : 'Copied'}
+                          ariaLabel={isZh ? '复制本地工作区路径' : 'Copy local workspace path'}
+                          statusPosition="left"
+                          onCopied={() =>
+                            onNotify(isZh ? '已复制本地工作区路径' : 'Local workspace path copied')
+                          }
+                        />
+                      </div>
+                      <code className="sc-coach-path-row__code">{session.projectDiskPath}</code>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {session.directorySpec.length > 0 ? (
+                <ul className="sc-coach-dir-list">
+                  {session.directorySpec.map((row) => (
+                    <li key={row.folderOrKey} className="sc-coach-dir-list__item">
+                      <code className="sc-sop-code">
+                        {row.folderOrKey.split('/').pop() ?? row.folderOrKey}
+                      </code>
+                      <span className="sc-coach-dir-list__purpose">{row.purpose}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </details>
+          ) : null}
+          </div>
+          </div>
+        </aside>
+
+        {/* Center Main Stage: Streaming Lesson + Action Cards + Co-Pilot Bar */}
+        <div className="sc-coach-stage">
+          <div className="sc-coach-stage__paper">
+            {/* Step Header */}
+            <div className="sc-coach-stage__head">
+              <div className="sc-coach-stage__badges">
+                {activeStep.stageGroup ? (
+                  <span className="sc-badge">{activeStep.stageGroup}</span>
+                ) : null}
+                <span className="sc-badge sc-badge--tier1 sc-tabular">
+                  Step {String(activeStep.stepNumber).padStart(2, '0')} /{' '}
+                  {String(steps.length).padStart(2, '0')}
+                </span>
+                {activeStep.status === 'completed' ? (
+                  <span className="sc-badge sc-badge--ready">
+                    <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? '已验收' : 'Completed'}</span>
+                  </span>
+                ) : isStreamingCurrentStep ? (
+                  <span className="sc-badge sc-badge--optical">
+                    <RefreshCw
+                      size={11}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-icon-spin"
+                    />
+                    <span>{isZh ? 'Gemini 正在实时推演…' : 'Gemini Streaming…'}</span>
+                  </span>
+                ) : null}
+              </div>
+
+              <h2 className="sc-coach-stage__title">{activeStep.title}</h2>
+              {activeStep.summary ? (
+                <p className="sc-coach-stage__summary">{activeStep.summary}</p>
+              ) : null}
+            </div>
+
+            {/* Global Overview Banner on Step 1 when distinct from Step 1 body */}
+            {activeStep.stepNumber === 1 &&
+            session.overviewMarkdown.trim() &&
+            session.overviewMarkdown.trim() !== activeStep.lessonMarkdown.trim() ? (
+              <details
+                className="sc-disclosure sc-coach-overview-disclosure"
+                open={session.sourceMode === 'gemini_web'}
+              >
+                <summary>
+                  {isZh ? '全片制片总览与规格锁死说明' : 'Series Overview & Spec Lock'}
+                </summary>
+                <div className="sc-coach-overview-disclosure__body">
+                  <SafeMarkdownView markdown={session.overviewMarkdown} isZh={isZh} />
+                </div>
+              </details>
+            ) : null}
+
+            {/* Streaming Banner or Static Lesson Body */}
+            <div className="sc-coach-lesson">
+              {isStreamingCurrentStep ? (
+                <>
+                  <div className="sc-coach-stream-banner" role="status" aria-live="polite">
+                    <span className="sc-coach-stream-banner__dot" aria-hidden="true" />
+                    <span>
+                      {isZh
+                        ? '正在接收网页 Gemini 实时总导演讲义流…'
+                        : 'Receiving live stream from Gemini Web Co-Director…'}
+                    </span>
+                  </div>
+                  <SafeMarkdownView
+                    markdown={
+                      streaming?.markdown.trim()
+                        ? streaming.markdown
+                        : isZh
+                          ? '正在唤醒网页 Gemini 并撰写本步专业讲义，请稍候…'
+                          : 'Waking Gemini Web and composing step instructions…'
+                    }
+                    isZh={isZh}
+                  />
+                </>
+              ) : (
+                <SafeMarkdownView markdown={activeStep.lessonMarkdown} isZh={isZh} />
+              )}
+            </div>
+
+            {/* Follow-up Conversation Timeline */}
+            {followUpTurns.length > 0 ? (
+              <div className="sc-coach-turns">
+                <div className="sc-coach-section-label">
+                  <MessageSquare size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '本步追问与实操记录' : 'Step Dialogue & Outputs'}</span>
+                </div>
+                <div className="sc-coach-turns__list">
+                  {followUpTurns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`sc-coach-turn sc-coach-turn--${turn.role}`}
+                    >
+                      <div className="sc-coach-turn__meta">
+                        <span className="sc-coach-turn__role">
+                          {turn.role === 'director'
+                            ? isZh
+                              ? '导演追问'
+                              : 'Director'
+                            : isZh
+                              ? 'Gemini 总导演回复'
+                              : 'Gemini Coach'}
+                        </span>
+                      </div>
+                      <div className="sc-coach-turn__body">
+                        <SafeMarkdownView markdown={turn.content} isZh={isZh} />
+                        {turn.images && turn.images.length > 0 ? (
+                          <div className="sc-coach-turn__thumbs">
+                            {turn.images.map((imgRel) => (
+                              <a
+                                key={imgRel}
+                                href={toMediaUrl(projectId, imgRel)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="sc-coach-turn__thumb-link"
+                              >
+                                <img
+                                  src={toMediaUrl(projectId, imgRel)}
+                                  alt={imgRel}
+                                  loading="lazy"
+                                />
+                                <code>{imgRel.split('/').pop() ?? imgRel}</code>
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Step Acceptance Criteria */}
+            {activeStep.acceptanceCriteria.length > 0 ? (
+              <div className="sc-coach-criteria">
+                <div className="sc-coach-section-label">
+                  <CheckCircle2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '本步验收标准' : 'Step Acceptance Criteria'}</span>
+                </div>
+                <ul className="sc-coach-criteria__list">
+                  {activeStep.acceptanceCriteria.map((criterion, cIdx) => (
+                    <li key={cIdx} className="sc-coach-criteria__item">
+                      <CheckCircle2
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-coach-criteria__icon"
+                      />
+                      <span>{criterion}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* Step One-Click Execution Action Cards */}
+            {activeStep.actions.length > 0 ? (
+              <div className="sc-coach-actions-section">
+                <div className="sc-coach-section-label">
+                  <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {isZh
+                      ? `本步可执行动作卡 (${activeStep.actions.length})`
+                      : `Step Action Cards (${activeStep.actions.length})`}
+                  </span>
+                </div>
+
+                <div className="sc-coach-actions-grid">
+                  {activeStep.actions.map((action) => (
+                    <CoachActionCardItem
+                      key={action.id}
+                      projectId={projectId}
+                      episodeId={episodeId}
+                      stepNumber={activeStep.stepNumber}
+                      action={action}
+                      bridgeStatus={bridgeStatus}
+                      bible={bible}
+                      storyboard={storyboard}
+                      availableBlockouts={availableBlockouts}
+                      isRunning={runningActionId === action.id}
+                      onExecuteImage={handleExecuteImage}
+                      onExecuteFlow={handleExecuteFlow}
+                      onOpenBridgeModal={onOpenBridgeModal}
+                      onJumpToTab={onJumpToTab}
+                      onNotify={onNotify}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Offline / Manual Reply Paste Fallback */}
+            <details className="sc-disclosure sc-coach-manual-fallback">
+              <summary>
+                {isZh
+                  ? '离线 / 手动兜底：粘贴网页 Gemini 本步回复同步到讲义台'
+                  : 'Offline Fallback: Paste Gemini Web Step Reply Manually'}
+              </summary>
+              <div className="sc-coach-manual-fallback__body">
+                <textarea
+                  className="sc-textarea"
+                  rows={4}
+                  value={manualPaste}
+                  onChange={(e) => setManualPaste(e.target.value)}
+                  placeholder={
+                    isZh
+                      ? `将网页 Gemini 对 Step ${activeStep.stepNumber} 的完整回复粘贴到这里，点击下方按钮自动提取讲义与动作卡…`
+                      : `Paste Gemini Web's reply for Step ${activeStep.stepNumber} here...`
+                  }
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="sc-btn sc-btn--sm"
+                    disabled={!manualPaste.trim() || importingManual}
+                    onClick={() => void handleImportManualReply()}
+                  >
+                    {importingManual ? (
+                      <RefreshCw
+                        size={12}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="sc-icon-spin"
+                      />
+                    ) : (
+                      <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                    <span>
+                      {isZh ? '导入并更新本步讲义与动作卡' : 'Import into This Step'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          {/* Bottom Co-Pilot Interaction Bar */}
+          <div className="sc-coach-copilot-bar">
+            <form className="sc-coach-ask-form" onSubmit={(e) => void handleAsk(e)}>
+              <input
+                className="sc-input sc-coach-ask-input"
+                value={askInput}
+                onChange={(e) => setAskInput(e.target.value)}
+                placeholder={
+                  isZh
+                    ? `针对 Step ${activeStep.stepNumber} 向 Gemini 追问或提出微调要求…`
+                    : `Ask Gemini to refine Step ${activeStep.stepNumber} details…`
+                }
+              />
+              <button
+                type="submit"
+                className="sc-btn"
+                disabled={!askInput.trim() || askingBusy || advancingBusy}
+              >
+                {askingBusy ? (
+                  <RefreshCw
+                    size={13}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="sc-icon-spin"
+                  />
+                ) : (
+                  <Send size={13} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>{isZh ? '发送给 Gemini' : 'Ask Gemini'}</span>
+              </button>
+            </form>
+
+            <div className="sc-coach-advance-group">
+              {!hasNextStep ? (
+                <button
+                  type="button"
+                  className="sc-btn"
+                  onClick={() => onJumpToTab('storyboard')}
+                >
+                  <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '去分镜看台' : 'Open Storyboard'}</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className="sc-btn sc-btn--primary sc-coach-advance-btn"
+                disabled={advancingBusy || askingBusy}
+                onClick={() => void handleAdvanceStep()}
+              >
+                {advancingBusy ? (
+                  <RefreshCw
+                    size={14}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="sc-icon-spin"
+                  />
+                ) : isReviewingPastCompleted || hasNextStep ? (
+                  <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Film size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>
+                  {advancingBusy
+                    ? isZh
+                      ? '正在请求 Gemini 展开下一步…'
+                      : 'Loading Next Step…'
+                    : isReviewingPastCompleted && latestActiveStep
+                      ? isZh
+                        ? `返回当前最新 Step ${latestActiveStep.stepNumber}`
+                        : `Return to Active Step ${latestActiveStep.stepNumber}`
+                      : allStepsCompleted
+                        ? isZh
+                          ? '全流程已完成 · 去导出成片'
+                          : 'All Done · Export Final Cut'
+                        : hasNextStep
+                          ? isZh
+                            ? `第 ${activeStep.stepNumber} 步搞定 → 请 Gemini 指导下一步`
+                            : `Step ${activeStep.stepNumber} Done → Next Step`
+                          : isZh
+                            ? '收官确认 → 去分镜 / 导出成片'
+                            : 'Complete & Export Final Cut'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

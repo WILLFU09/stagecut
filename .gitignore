@@ -4,6 +4,9 @@ dist/
 tools/python/.venv/
 /projects/*
 !/projects/.gitkeep
+/config/
+__pycache__/
+*.pyc
 *.log
 .DS_Store
 Thumbs.db

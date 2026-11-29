@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { STUDIO_DIRS } from '../../shared/presets';
 import type {
   HardwareProfile,
   ShotAudioTracks,
@@ -358,13 +359,13 @@ export async function synthesizeDialogueTts(
   const rawDialogue = (params.text ?? initialShot.dialogue ?? '').trim();
   const effectiveText = rawDialogue || initialShot.actionSummary.trim() || 'StageCut dialogue guide';
 
-  const stemsDirRel = path.posix.join('episodes', safeEp, 'stems');
-  const stemsDirAbs = path.join(projectStore.getProjectDir(safeProject), 'episodes', safeEp, 'stems');
-  await fs.mkdir(stemsDirAbs, { recursive: true });
+  const audioDirRel = STUDIO_DIRS.audio;
+  const audioDirAbs = path.join(projectStore.getProjectDir(safeProject), audioDirRel);
+  await fs.mkdir(audioDirAbs, { recursive: true });
 
-  const mp3Rel = path.posix.join(stemsDirRel, `${safeShot}_tts.mp3`);
-  const wavFallbackRel = path.posix.join(stemsDirRel, `${safeShot}_tts_guide.wav`);
-  const srtRel = path.posix.join(stemsDirRel, `${safeShot}_tts.srt`);
+  const mp3Rel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_tts.mp3`);
+  const wavFallbackRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_tts_guide.wav`);
+  const srtRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_tts.srt`);
 
   const mp3Abs = path.join(projectStore.getProjectDir(safeProject), ...mp3Rel.split('/'));
   const wavFallbackAbs = path.join(
@@ -688,9 +689,9 @@ export async function splitShotAudioStems(
     ? path.join(projectDir, ...sourceRel.replace(/\\/g, '/').split('/'))
     : '';
 
-  const stemsDirRel = path.posix.join('episodes', safeEp, 'stems');
-  const vocalsRel = path.posix.join(stemsDirRel, `${safeShot}_vocals.wav`);
-  const ambienceRel = path.posix.join(stemsDirRel, `${safeShot}_ambience.wav`);
+  const audioDirRel = STUDIO_DIRS.audio;
+  const vocalsRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_vocals.wav`);
+  const ambienceRel = path.posix.join(audioDirRel, `${safeEp}_${safeShot}_ambience.wav`);
   const absVocals = path.join(projectDir, ...vocalsRel.split('/'));
   const absAmbience = path.join(projectDir, ...ambienceRel.split('/'));
 
