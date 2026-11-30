@@ -10,20 +10,22 @@ It combines:
 - **Anti-Continuity Series Bible**: Character Bone-Structure Master Cards + Multi-Wardrobe/Battle-Damaged `2×2` Turnaround Grids, Compass-Locked 3D Location Whiteboxes, and Key Props
 - **Dual-Screen React Three Fiber 3D Director Stage**: God's-Eye Sandbox with 12-pose articulated mannequins, 180° Line-of-Action solver (1-click Master + OTS-A + OTS-B rig), `stage_layout.json` import/export, and a true `16/35/50/85mm` optical monitor that exports single Keyframe A or `A ➔ B` start/end blockouts for **Veo 3.1** interpolation
 - **Hardware Profiler (`Tier 0 / Tier 1 / Tier 2`)**: Auto-detects NVIDIA (including RTX 5060 Ti 16GB Blackwell `sm_120` and RTX 4060 8GB), AMD, Intel, Apple Silicon (`MPS`), and CPU fallback with automatic FFmpeg hardware encoder probing (`h264_nvenc` / `h264_videotoolbox` / `h264_amf` / `h264_qsv` / `libx264`)
-- **Seamless Zero-Key Sync**: `agent_queue.json` task dispatch + WebSocket real-time file reload + OS Downloads folder **Focus Auto-Ingest** for Google Flow MP4s + `uv`-isolated `Demucs` stem separation (`vocals.wav` + `ambience.wav`) and `edge-tts`
-- **3 Native NLE & Render Exporters**: DaVinci Resolve / Premiere `FCPXML v1.9` + `.srt`, JianYing 5.9 / CapCut plain-text multi-track draft directory, and FFmpeg hardware-accelerated subtitled rough-cut MP4
+- **Seamless Zero-Key Sync & 4-Way Browser Connector (`v2.3.0`)**: `agent_queue.json` dispatch + WebSocket hot-reload + OS Downloads **Focus Auto-Ingest** + Chrome/Edge MV3 bridge (`extensions/stagecut-gemini-bridge`) linking **Google Flow** (`flow.google.com` multi-candidate contact sheet w/ pick & delete), **Flow Music** (`flowmusic.app`), **Gemini Web** (async thinking-heartbeat co-pilot), and **Google Colab**, plus an embeddable **Antigravity Dual-Entry MCP App Plugin** (`extensions/stagecut-antigravity-plugin`)
+- **5-Track Timeline & 3 Native NLE Exporters**: Timeline `V1 / V2 / A1 / A2 / A3 (Flow Music BGM)` supporting `-∞ dB` mute-window drops & dialogue ducking exported consistently across DaVinci Resolve / Premiere `FCPXML v1.9` + `.srt`, JianYing 5.9 / CapCut plain-text drafts, and FFmpeg hardware-accelerated subtitled rough-cut MP4
 
-## Quick Start
+## Quick Start & Work-PC Sync
 
 - **Windows Standalone App Window (Edge/Chrome `--app`)**: double-click `start_app.bat`
 - **Windows Standard Browser**: double-click `start.bat`
 - **macOS / Linux**: `chmod +x start.sh && ./start.sh`
-- **Manual CLI**:
-  ```bash
-  npm install
-  npm run dev
+- **Manual CLI / Fresh Workstation Setup**:
+  ```powershell
+  npm.cmd install
+  npm.cmd run build
+  npm.cmd run install:plugin   # installs the Antigravity dual-pane StageCut plugin locally
+  npm.cmd run dev
   ```
-  Then open `http://127.0.0.1:3210`.
+  Then open `http://127.0.0.1:3210` and load/reload `extensions/stagecut-gemini-bridge` (`v2.3.0`) in `chrome://extensions` or `edge://extensions`.
 
 ## Hardware Adaptive Tiers
 

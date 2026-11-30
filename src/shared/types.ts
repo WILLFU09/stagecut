@@ -145,6 +145,7 @@ export interface CharacterVariant {
   name: string;
   wardrobePrompt: string;
   gridImage2x2?: string;
+  gridCandidates?: MediaCandidate[];
   status: AssetGenerationStatus;
 }
 
@@ -159,6 +160,7 @@ export interface CharacterAsset {
   voiceCloneRefAudio?: string;
   voiceClonePromptText?: string;
   masterImage?: string;
+  masterCandidates?: MediaCandidate[];
   variants: CharacterVariant[];
 }
 
@@ -194,6 +196,7 @@ export interface LocationAsset {
   lightingMood: string;
   environmentPrompt?: string;
   conceptImage?: string;
+  conceptCandidates?: MediaCandidate[];
   customFixtures?: StageFixture[];
   status?: AssetGenerationStatus;
 }
@@ -206,6 +209,7 @@ export interface PropAsset {
   category: PropCategory;
   anchorPrompt: string;
   referenceImage?: string;
+  refCandidates?: MediaCandidate[];
   ownerCharacterId?: string;
   status?: AssetGenerationStatus;
 }
@@ -296,7 +300,7 @@ export type ShotProductionStatus =
 export interface MediaCandidate {
   id: string;
   path: string;
-  source: 'agent' | 'comfyui' | 'upload' | 'blockout' | 'colab' | 'demo';
+  source: 'agent' | 'flow' | 'gemini' | 'comfyui' | 'upload' | 'blockout' | 'colab' | 'demo';
   prompt?: string;
   createdAt: string;
   width?: number;
@@ -307,13 +311,38 @@ export interface MediaCandidate {
 export interface VideoCandidate {
   id: string;
   path: string;
-  source: 'flow_auto_ingest' | 'upload' | 'comfyui' | 'agent' | 'colab' | 'demo';
+  source: 'flow_auto_ingest' | 'flow' | 'upload' | 'comfyui' | 'agent' | 'colab' | 'demo';
   durationSec: number;
   createdAt: string;
   width?: number;
   height?: number;
   hasEmbeddedAudio?: boolean;
   notes?: string;
+}
+
+export interface BgmCandidate {
+  id: string;
+  title: string;
+  path: string;
+  source: 'flow_music' | 'upload' | 'colab' | 'agent' | 'demo';
+  prompt?: string;
+  durationSec: number;
+  createdAt: string;
+  notes?: string;
+}
+
+export interface BgmMuteWindow {
+  id: string;
+  label: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface EpisodeBgmSettings {
+  activeBgmId?: string;
+  volumeDb: number;
+  duckUnderDialogue: boolean;
+  muteWindows?: BgmMuteWindow[];
 }
 
 export interface ShotAudioTracks {
@@ -392,6 +421,8 @@ export interface Storyboard {
   title: string;
   scenes: SceneItem[];
   shots: ShotItem[];
+  bgmCandidates?: BgmCandidate[];
+  bgmSettings?: EpisodeBgmSettings;
 }
 
 export type AgentQueueTaskType =
@@ -546,6 +577,8 @@ export interface StoryBlueprint {
   midpointReversal: string;
   endingCliffhanger: string;
   directorNotes: string;
+  soundDesignNotes?: string;
+  lightingArcNotes?: string;
   sopMarkdown?: string;
   masterSopSteps?: MasterSopStep[];
   generatedBy: 'local_dramaturgy' | 'local_ollama' | 'agent_co_director' | 'gemini_import' | 'seed';
@@ -558,19 +591,83 @@ export interface StoryBlueprint {
   updatedAt: string;
 }
 
+export type ExternalConnectorId = 'flow' | 'flow_music' | 'gemini' | 'colab';
+
+export interface ConnectorServiceStatus {
+  id: ExternalConnectorId;
+  labelZh: string;
+  url: string;
+  tabOpen: boolean;
+  ready: boolean;
+  busy: boolean;
+  activeTaskCount: number;
+  statusText?: string;
+  lastActivityAt?: string;
+}
+
+export type ExternalConnectorJobKind =
+  | 'flow_image'
+  | 'flow_video'
+  | 'flow_pull'
+  | 'flow_music_generate'
+  | 'flow_music_pull'
+  | 'gemini_prompt'
+  | 'gemini_pull'
+  | 'colab_run'
+  | 'colab_pull';
+
+export interface ExternalConnectorJob {
+  id: string;
+  connector: ExternalConnectorId;
+  kind: ExternalConnectorJobKind;
+  status: 'queued' | 'running' | 'thinking' | 'completed' | 'failed';
+  projectId: string;
+  episodeId: string;
+  stepNumber?: number;
+  actionId?: string;
+  targetRole?: CoachTargetRole;
+  targetEntityId?: string;
+  shotId?: string;
+  title: string;
+  progressText?: string;
+  candidatePaths?: string[];
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface GeminiBridgeStatus {
   connected: boolean;
   extensionVersion?: string;
   geminiTabOpen: boolean;
   geminiLoggedIn: boolean;
+  geminiThinking?: boolean;
   activeConversationUrl?: string;
+  flowTabOpen?: boolean;
+  flowReady?: boolean;
+  flowActiveUrl?: string;
+  flowMusicTabOpen?: boolean;
+  flowMusicReady?: boolean;
+  flowMusicActiveUrl?: string;
+  colabTabOpen?: boolean;
+  colabReady?: boolean;
+  colabActiveUrl?: string;
+  colabRuntimeState?: 'idle' | 'running' | 'completed' | 'error';
+  connectors?: Record<ExternalConnectorId, ConnectorServiceStatus>;
+  activeJobs?: ExternalConnectorJob[];
   extensionDirPath: string;
   busy: boolean;
   lastError?: string;
   updatedAt: string;
 }
 
-export type CoachActionKind = 'gemini_image' | 'flow_video' | 'colab_code' | 'copy_prompt';
+export type CoachActionKind =
+  | 'flow_image'
+  | 'gemini_image'
+  | 'flow_video'
+  | 'flow_music'
+  | 'colab_code'
+  | 'copy_prompt';
 
 export type CoachTargetRole =
   | 'character_master'
@@ -579,6 +676,7 @@ export type CoachTargetRole =
   | 'prop_master'
   | 'shot_keyframe_a'
   | 'shot_keyframe_b'
+  | 'episode_bgm'
   | 'general';
 
 export interface CoachStepActionCard {
@@ -591,6 +689,7 @@ export interface CoachStepActionCard {
   promptOrCode: string;
   referencePaths?: string[];
   resultRelativePath?: string;
+  candidatePaths?: string[];
   status?: 'idle' | 'running' | 'done' | 'error';
 }
 
@@ -654,6 +753,8 @@ export type WsEventType =
   | 'gemini:stream_chunk'
   | 'gemini:turn_done'
   | 'gemini:turn_error'
+  | 'connector:job_updated'
+  | 'bgm:updated'
   | 'coach:updated';
 
 export interface WsMessage {
@@ -832,6 +933,43 @@ export function normalizeProject(raw: unknown, fallbackId = 'untitled-project'):
   };
 }
 
+export function normalizeMediaCandidateList(arr: unknown, prefix = 'cand'): MediaCandidate[] {
+  if (!Array.isArray(arr)) return [];
+  const validSources: readonly MediaCandidate['source'][] = [
+    'flow',
+    'gemini',
+    'colab',
+    'agent',
+    'comfyui',
+    'upload',
+    'blockout',
+    'demo',
+  ];
+  return arr
+    .map((cItem, idx) => {
+      const c = isRecord(cItem) ? cItem : {};
+      const pathVal = asString(c.path, '').trim();
+      if (!pathVal) return null;
+      const srcRaw = c.source;
+      const source: MediaCandidate['source'] =
+        typeof srcRaw === 'string' && (validSources as readonly string[]).includes(srcRaw)
+          ? (srcRaw as MediaCandidate['source'])
+          : 'upload';
+      const candidate: MediaCandidate = {
+        id: asString(c.id, `${prefix}_${idx + 1}`),
+        path: pathVal,
+        source,
+        prompt: asOptionalString(c.prompt),
+        createdAt: asString(c.createdAt, new Date().toISOString()),
+        width: typeof c.width === 'number' ? c.width : undefined,
+        height: typeof c.height === 'number' ? c.height : undefined,
+        notes: asOptionalString(c.notes),
+      };
+      return candidate;
+    })
+    .filter((item): item is MediaCandidate => item !== null);
+}
+
 export function normalizeBible(raw: unknown): SeriesBible {
   const rec = isRecord(raw) ? raw : {};
   const charsRaw = Array.isArray(rec.characters) ? rec.characters : [];
@@ -850,11 +988,13 @@ export function normalizeBible(raw: unknown): SeriesBible {
         ? variantsRaw.map((vItem, vIdx) => {
             const v = isRecord(vItem) ? vItem : {};
             const gridImg = asOptionalString(v.gridImage2x2);
+            const gridCandidates = normalizeMediaCandidateList(v.gridCandidates, `${charId}_grid`);
             return {
               id: asString(v.id, `${charId}_var_${vIdx + 1}`),
               name: asString(v.name, vIdx === 0 ? '默认造型' : `造型 ${vIdx + 1}`),
               wardrobePrompt: asString(v.wardrobePrompt, ''),
               gridImage2x2: gridImg,
+              gridCandidates: gridCandidates.length > 0 ? gridCandidates : undefined,
               status: gridImg ? 'ready' : normalizeStatus(v.status),
             };
           })
@@ -867,6 +1007,8 @@ export function normalizeBible(raw: unknown): SeriesBible {
             },
           ];
 
+    const masterCandidates = normalizeMediaCandidateList(c.masterCandidates, `${charId}_master`);
+
     return {
       id: charId,
       name: asString(c.name, `角色 ${idx + 1}`),
@@ -878,24 +1020,28 @@ export function normalizeBible(raw: unknown): SeriesBible {
       voiceCloneRefAudio: asOptionalString(c.voiceCloneRefAudio),
       voiceClonePromptText: asOptionalString(c.voiceClonePromptText),
       masterImage: asOptionalString(c.masterImage),
+      masterCandidates: masterCandidates.length > 0 ? masterCandidates : undefined,
       variants,
     };
   });
 
   const locations: LocationAsset[] = locsRaw.map((item, idx) => {
     const l = isRecord(item) ? item : {};
+    const locId = asString(l.id, `loc_${idx + 1}`);
     const conceptImage = asOptionalString(l.conceptImage);
+    const conceptCandidates = normalizeMediaCandidateList(l.conceptCandidates, `${locId}_concept`);
     const customFixtures = Array.isArray(l.customFixtures)
       ? l.customFixtures.map((f, fIdx) => normalizeFixture(f, fIdx))
       : undefined;
     return {
-      id: asString(l.id, `loc_${idx + 1}`),
+      id: locId,
       name: asString(l.name, `场景 ${idx + 1}`),
       roomPreset: isRoomPresetId(l.roomPreset) ? l.roomPreset : 'interrogation_room',
       compassNotes: asString(l.compassNotes, '北侧主景墙，南侧机位活动区'),
       lightingMood: asString(l.lightingMood, '高反差冷暖对比顶光'),
       environmentPrompt: asOptionalString(l.environmentPrompt),
       conceptImage,
+      conceptCandidates: conceptCandidates.length > 0 ? conceptCandidates : undefined,
       customFixtures,
       status: conceptImage ? 'ready' : normalizeStatus(l.status),
     };
@@ -912,18 +1058,21 @@ export function normalizeBible(raw: unknown): SeriesBible {
 
   const props: PropAsset[] = propsRaw.map((item, idx) => {
     const p = isRecord(item) ? item : {};
+    const propId = asString(p.id, `prop_${idx + 1}`);
     const catRaw = p.category;
     const category: PropCategory =
       typeof catRaw === 'string' && (validPropCategories as readonly string[]).includes(catRaw)
         ? (catRaw as PropCategory)
         : 'token';
     const referenceImage = asOptionalString(p.referenceImage);
+    const refCandidates = normalizeMediaCandidateList(p.refCandidates, `${propId}_ref`);
     return {
-      id: asString(p.id, `prop_${idx + 1}`),
+      id: propId,
       name: asString(p.name, `道具 ${idx + 1}`),
       category,
       anchorPrompt: asString(p.anchorPrompt, ''),
       referenceImage,
+      refCandidates: refCandidates.length > 0 ? refCandidates : undefined,
       ownerCharacterId: asOptionalString(p.ownerCharacterId),
       status: referenceImage ? 'ready' : normalizeStatus(p.status),
     };
@@ -993,41 +1142,15 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
 
   const validShotSizes: readonly ShotSize[] = ['EWS', 'WS', 'MS', 'MCU', 'CU', 'ECU'];
 
-  const normalizeImageCandidates = (arr: unknown): MediaCandidate[] => {
-    if (!Array.isArray(arr)) return [];
-    const validSources: readonly MediaCandidate['source'][] = [
-      'colab',
-      'agent',
-      'comfyui',
-      'upload',
-      'blockout',
-      'demo',
-    ];
-    return arr.map((cItem, idx) => {
-      const c = isRecord(cItem) ? cItem : {};
-      const srcRaw = c.source;
-      const source: MediaCandidate['source'] =
-        typeof srcRaw === 'string' && (validSources as readonly string[]).includes(srcRaw)
-          ? (srcRaw as MediaCandidate['source'])
-          : 'upload';
-      return {
-        id: asString(c.id, `kf_${idx + 1}`),
-        path: asString(c.path, ''),
-        source,
-        prompt: asOptionalString(c.prompt),
-        createdAt: asString(c.createdAt, new Date().toISOString()),
-        width: typeof c.width === 'number' ? c.width : undefined,
-        height: typeof c.height === 'number' ? c.height : undefined,
-        notes: asOptionalString(c.notes),
-      };
-    });
-  };
+  const normalizeImageCandidates = (arr: unknown): MediaCandidate[] =>
+    normalizeMediaCandidateList(arr, 'kf');
 
   const normalizeVideoCandidates = (arr: unknown): VideoCandidate[] => {
     if (!Array.isArray(arr)) return [];
     const validSources: readonly VideoCandidate['source'][] = [
       'colab',
       'flow_auto_ingest',
+      'flow',
       'upload',
       'comfyui',
       'agent',
@@ -1206,12 +1329,72 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
     };
   });
 
+  const bgmRaw = Array.isArray(rec.bgmCandidates) ? rec.bgmCandidates : [];
+  const validBgmSources: readonly BgmCandidate['source'][] = [
+    'flow_music',
+    'upload',
+    'colab',
+    'agent',
+    'demo',
+  ];
+  const bgmCandidates: BgmCandidate[] = bgmRaw
+    .map((bItem, idx) => {
+      const b = isRecord(bItem) ? bItem : {};
+      const pathVal = asString(b.path, '').trim();
+      if (!pathVal) return null;
+      const srcRaw = b.source;
+      const source: BgmCandidate['source'] =
+        typeof srcRaw === 'string' && (validBgmSources as readonly string[]).includes(srcRaw)
+          ? (srcRaw as BgmCandidate['source'])
+          : 'upload';
+      const candidate: BgmCandidate = {
+        id: asString(b.id, `bgm_${idx + 1}`),
+        title: asString(b.title, `候选配乐 ${idx + 1}`),
+        path: pathVal,
+        source,
+        prompt: asOptionalString(b.prompt),
+        durationSec: Math.max(1, asNumber(b.durationSec, 30)),
+        createdAt: asString(b.createdAt, new Date().toISOString()),
+        notes: asOptionalString(b.notes),
+      };
+      return candidate;
+    })
+    .filter((item): item is BgmCandidate => item !== null);
+
+  let bgmSettings: EpisodeBgmSettings | undefined;
+  if (isRecord(rec.bgmSettings) || bgmCandidates.length > 0) {
+    const bs = isRecord(rec.bgmSettings) ? rec.bgmSettings : {};
+    const muteRaw = Array.isArray(bs.muteWindows) ? bs.muteWindows : [];
+    const muteWindows: BgmMuteWindow[] = muteRaw
+      .map((mItem, mIdx) => {
+        const m = isRecord(mItem) ? mItem : {};
+        const startSec = Math.max(0, asNumber(m.startSec, 0));
+        const endSec = Math.max(startSec, asNumber(m.endSec, startSec));
+        if (endSec <= startSec) return null;
+        return {
+          id: asString(m.id, `mute_${mIdx + 1}`),
+          label: asString(m.label, `静音卡点 ${mIdx + 1}`),
+          startSec,
+          endSec,
+        };
+      })
+      .filter((item): item is BgmMuteWindow => item !== null);
+    bgmSettings = {
+      activeBgmId: asOptionalString(bs.activeBgmId) ?? bgmCandidates[0]?.id,
+      volumeDb: Math.max(-36, Math.min(6, asNumber(bs.volumeDb, -8))),
+      duckUnderDialogue: asBoolean(bs.duckUnderDialogue, true),
+      muteWindows: muteWindows.length > 0 ? muteWindows : undefined,
+    };
+  }
+
   return {
     schemaVersion: SCHEMA_VERSION,
     episodeId: asString(rec.episodeId, fallbackEpisodeId),
     title: asString(rec.title, '第 1 集分镜表'),
     scenes,
     shots,
+    bgmCandidates: bgmCandidates.length > 0 ? bgmCandidates : undefined,
+    bgmSettings,
   };
 }
 
@@ -1573,6 +1756,8 @@ export function normalizeStoryBlueprint(
     midpointReversal: asString(rec.midpointReversal, ''),
     endingCliffhanger: asString(rec.endingCliffhanger, ''),
     directorNotes: asString(rec.directorNotes, ''),
+    soundDesignNotes: asOptionalString(rec.soundDesignNotes),
+    lightingArcNotes: asOptionalString(rec.lightingArcNotes),
     sopMarkdown: asOptionalString(rec.sopMarkdown),
     masterSopSteps,
     generatedBy,
@@ -1588,8 +1773,10 @@ export function normalizeStoryBlueprint(
 
 export function isCoachActionKind(val: unknown): val is CoachActionKind {
   return (
+    val === 'flow_image' ||
     val === 'gemini_image' ||
     val === 'flow_video' ||
+    val === 'flow_music' ||
     val === 'colab_code' ||
     val === 'copy_prompt'
   );
@@ -1603,6 +1790,7 @@ export function isCoachTargetRole(val: unknown): val is CoachTargetRole {
     val === 'prop_master' ||
     val === 'shot_keyframe_a' ||
     val === 'shot_keyframe_b' ||
+    val === 'episode_bgm' ||
     val === 'general'
   );
 }
@@ -1685,6 +1873,9 @@ export function normalizeGeminiCoachSession(
           ? a.referencePaths.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
           : undefined,
         resultRelativePath,
+        candidatePaths: Array.isArray(a.candidatePaths)
+          ? a.candidatePaths.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : undefined,
         status: normalizedStatus,
       };
     });

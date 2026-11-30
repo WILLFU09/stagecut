@@ -293,7 +293,7 @@ export async function exportEpisodeRoughCutMp4(
     warnings,
   });
 
-  const { aspectSpec, items, totalDurationSec } = timeline;
+  const { aspectSpec, items, totalDurationSec, activeBgm } = timeline;
   if (items.length === 0) {
     throw new Error(`Episode ${safeEpisodeId} has 0 shots to render.`);
   }
@@ -416,6 +416,98 @@ export async function exportEpisodeRoughCutMp4(
 
     if (!finalRes.ok || !(await fileExistsNonEmpty(outputAbsPath))) {
       throw new Error(`Rough-cut MP4 render failed: ${finalRes.stderr}`);
+    }
+
+    // Optional Track A3 pass: mix Flow Music BGM with dialogue auto-ducking & -∞ dB silence windows
+    if (activeBgm && totalDurationSec > 0.2) {
+      onProgress?.(94, `Mixing Track A3 BGM (${activeBgm.title}) with silence cut windows...`);
+      const preBgmFileName = `_pre_bgm_${safeEpisodeId}.mp4`;
+      const preBgmAbsPath = path.join(exportDir, preBgmFileName);
+      try {
+        await fs.rename(outputAbsPath, preBgmAbsPath);
+        const bgmArg = toSafeExporterInputArg(exportDir, activeBgm.absPath);
+        const totDurStr = totalDurationSec.toFixed(3);
+        const bgmFilters: string[] = [
+          'aresample=48000',
+          'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo',
+          `atrim=0:${totDurStr}`,
+          'asetpts=PTS-STARTPTS',
+          `volume=${(activeBgm.linearGain * 2.0).toFixed(3)}`,
+        ];
+
+        if (activeBgm.duckUnderDialogue) {
+          for (const it of items) {
+            if (it.dialogueAbsPath || it.dialogueText) {
+              const s = it.startSec.toFixed(2);
+              const e = (it.startSec + it.durationSec).toFixed(2);
+              bgmFilters.push(`volume=0.30:enable='between(t,${s},${e})'`);
+            }
+          }
+        }
+
+        for (const mw of activeBgm.muteWindows) {
+          const s = Math.max(0, mw.startSec).toFixed(2);
+          const e = Math.min(totalDurationSec, mw.endSec).toFixed(2);
+          if (Number(e) > Number(s)) {
+            bgmFilters.push(`volume=0:enable='between(t,${s},${e})'`);
+          }
+        }
+
+        const mixFilterComplex = [
+          `[0:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=2.0[basea]`,
+          `[1:a]${bgmFilters.join(',')}[bgma]`,
+          `[basea][bgma]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.96[aout]`,
+        ].join(';');
+
+        const mixArgs = [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-i',
+          preBgmFileName,
+          '-stream_loop',
+          '-1',
+          '-t',
+          totDurStr,
+          '-i',
+          bgmArg,
+          '-filter_complex',
+          mixFilterComplex,
+          '-map',
+          '0:v:0',
+          '-map',
+          '[aout]',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          '-b:a',
+          '160k',
+          '-movflags',
+          '+faststart',
+          outputFileName,
+        ];
+
+        const mixRes = await runFfmpegInCwd(mixArgs, exportDir);
+        if (!mixRes.ok || !(await fileExistsNonEmpty(outputAbsPath))) {
+          await fs.rename(preBgmAbsPath, outputAbsPath);
+          warnings.push(`BGM Track A3 mix skipped (${mixRes.stderr.slice(0, 160)}).`);
+        } else {
+          await fs.rm(preBgmAbsPath, { force: true }).catch(() => {});
+        }
+      } catch (mixErr) {
+        if (!(await fileExistsNonEmpty(outputAbsPath)) && (await fileExistsNonEmpty(preBgmAbsPath))) {
+          await fs.rename(preBgmAbsPath, outputAbsPath).catch(() => {});
+        }
+        warnings.push(
+          `BGM Track A3 mix skipped: ${mixErr instanceof Error ? mixErr.message : String(mixErr)}`,
+        );
+      }
     }
 
     onProgress?.(100, 'Rough-cut MP4 export complete.');

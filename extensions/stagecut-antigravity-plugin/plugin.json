@@ -1,0 +1,11 @@
+{
+  "name": "stagecut",
+  "displayName": "StageCut 导演工作台",
+  "description": "本地优先 AI 电影与竖屏短剧导演工作台：支持左侧全屏工作台与右侧分屏面板双入口，闭环直连 Google Flow 生图/生视频、Flow Music 配乐、Gemini 与 Colab。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "在右侧分屏打开 StageCut 导演工作台并查看当前剧集进度",
+    "打开 StageCut 工作台，检查 Google Flow 与 Flow Music 外联状态",
+    "读取当前 StageCut 剧集的剧本蓝图并为角色生成 2x2 四视图母版"
+  ]
+}

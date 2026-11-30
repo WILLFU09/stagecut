@@ -40,6 +40,62 @@ export interface ResolvedShotTimelineItem {
   speakerName?: string;
 }
 
+export interface ResolvedEpisodeBgm {
+  absPath: string;
+  title: string;
+  volumeDb: number;
+  linearGain: number;
+  duckUnderDialogue: boolean;
+  muteWindows: Array<{ startSec: number; endSec: number; label?: string }>;
+}
+
+export function computeUnmutedBgmIntervals(
+  totalDurationSec: number,
+  muteWindows: ReadonlyArray<{ startSec: number; endSec: number }>,
+): Array<{ startSec: number; durationSec: number }> {
+  if (totalDurationSec <= 0.05) return [];
+  const sorted = muteWindows
+    .map((w) => ({
+      startSec: Math.max(0, Math.min(totalDurationSec, w.startSec)),
+      endSec: Math.max(0, Math.min(totalDurationSec, w.endSec)),
+    }))
+    .filter((w) => w.endSec - w.startSec >= 0.05)
+    .sort((a, b) => a.startSec - b.startSec);
+
+  if (sorted.length === 0) {
+    return [{ startSec: 0, durationSec: totalDurationSec }];
+  }
+
+  const merged: Array<{ startSec: number; endSec: number }> = [];
+  for (const w of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev && w.startSec <= prev.endSec + 0.02) {
+      prev.endSec = Math.max(prev.endSec, w.endSec);
+    } else {
+      merged.push({ ...w });
+    }
+  }
+
+  const playable: Array<{ startSec: number; durationSec: number }> = [];
+  let cursor = 0;
+  for (const mw of merged) {
+    if (mw.startSec - cursor >= 0.08) {
+      playable.push({
+        startSec: Number(cursor.toFixed(3)),
+        durationSec: Number((mw.startSec - cursor).toFixed(3)),
+      });
+    }
+    cursor = Math.max(cursor, mw.endSec);
+  }
+  if (totalDurationSec - cursor >= 0.08) {
+    playable.push({
+      startSec: Number(cursor.toFixed(3)),
+      durationSec: Number((totalDurationSec - cursor).toFixed(3)),
+    });
+  }
+  return playable;
+}
+
 export async function fileExistsNonEmpty(targetPath: string): Promise<boolean> {
   try {
     const stat = await fs.stat(targetPath);
@@ -246,6 +302,7 @@ export async function resolveEpisodeTimeline(params: {
   items: ResolvedShotTimelineItem[];
   totalFrames: number;
   totalDurationSec: number;
+  activeBgm?: ResolvedEpisodeBgm;
 }> {
   const { project, storyboard, bible, exportDir, warnings } = params;
   const aspectSpec = ASPECT_SPECS[project.aspectRatio] ?? ASPECT_SPECS['16:9'];
@@ -347,11 +404,38 @@ export async function resolveEpisodeTimeline(params: {
     cursorFrames += timing.durationFrames;
   }
 
+  const totalDurationSec = Number((cursorFrames / EXPORT_FPS).toFixed(3));
+  let activeBgm: ResolvedEpisodeBgm | undefined;
+  const activeBgmId = storyboard.bgmSettings?.activeBgmId;
+  if (activeBgmId && Array.isArray(storyboard.bgmCandidates)) {
+    const candidate = storyboard.bgmCandidates.find((c) => c.id === activeBgmId);
+    if (candidate?.path) {
+      const resolvedBgmAbs = await resolveProjectRelativeFile(project.id, candidate.path);
+      if (resolvedBgmAbs) {
+        const volumeDb = storyboard.bgmSettings?.volumeDb ?? -10;
+        const linearGain = Math.max(0, Math.min(1.5, Math.pow(10, volumeDb / 20)));
+        activeBgm = {
+          absPath: resolvedBgmAbs,
+          title: candidate.title || path.basename(resolvedBgmAbs),
+          volumeDb,
+          linearGain,
+          duckUnderDialogue: storyboard.bgmSettings?.duckUnderDialogue !== false,
+          muteWindows: (storyboard.bgmSettings?.muteWindows ?? []).map((w) => ({
+            startSec: w.startSec,
+            endSec: w.endSec,
+            label: w.label,
+          })),
+        };
+      }
+    }
+  }
+
   return {
     aspectSpec,
     items,
     totalFrames: cursorFrames,
-    totalDurationSec: Number((cursorFrames / EXPORT_FPS).toFixed(3)),
+    totalDurationSec,
+    activeBgm,
   };
 }
 

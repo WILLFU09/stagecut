@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "StageCut Gemini Bridge",
-  "version": "1.0.0",
-  "description": "Real-time Chrome/Edge MV3 bridge between local StageCut Studio (127.0.0.1:3210), Gemini Web, and Google Flow.",
+  "name": "StageCut Universal Connector",
+  "version": "2.3.0",
+  "description": "Real-time Chrome/Edge MV3 four-way creative connector linking StageCut Studio (127.0.0.1:3210) with Google Flow, Flow Music, Gemini Web, and Google Colab.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "StageCut Gemini Bridge",
+    "default_title": "StageCut 全能外联连接器",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -21,12 +21,21 @@
     "storage",
     "alarms",
     "tabs",
-    "scripting"
+    "scripting",
+    "debugger"
   ],
   "host_permissions": [
+    "https://flow.google.com/*",
+    "https://*.flow.google.com/*",
+    "https://www.flowmusic.app/*",
+    "https://flowmusic.app/*",
+    "https://*.flowmusic.app/*",
     "https://gemini.google.com/*",
+    "https://colab.research.google.com/*",
     "https://lh3.googleusercontent.com/*",
     "https://*.googleusercontent.com/*",
+    "https://storage.googleapis.com/*",
+    "https://*.googleapis.com/*",
     "https://labs.google/*",
     "http://127.0.0.1:3210/*",
     "http://localhost:3210/*"
@@ -46,10 +55,31 @@
     },
     {
       "matches": [
+        "https://flow.google.com/*",
+        "https://*.flow.google.com/*",
         "https://labs.google/*"
       ],
       "js": [
         "content/flow-content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.flowmusic.app/*",
+        "https://flowmusic.app/*"
+      ],
+      "js": [
+        "content/flowmusic-content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://colab.research.google.com/*"
+      ],
+      "js": [
+        "content/colab-content.js"
       ],
       "run_at": "document_idle"
     }

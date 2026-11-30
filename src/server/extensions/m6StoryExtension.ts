@@ -1,10 +1,30 @@
 import type { Request, Response } from 'express';
-import { isStoryPhaseId, type StoryBeatItem } from '../../shared/types';
+import {
+  isCoachTargetRole,
+  isStoryPhaseId,
+  type BgmMuteWindow,
+  type CoachTargetRole,
+  type ExternalConnectorId,
+  type StoryBeatItem,
+} from '../../shared/types';
 import type { ServerContext } from '../index';
 import { buildColorMatchNotebook } from '../services/colabColorMatch';
 import {
+  attachPassiveConnectorAutoIngest,
+  deleteAssetCandidate,
+  dispatchFlowImageGeneration,
+  dispatchFlowMusicGeneration,
+  dispatchFlowVideoGeneration,
+  healOrResetCoachActions,
+  pullFromConnectorPageAndIngest,
+  selectAssetCandidate,
+  updateEpisodeBgmSettings,
+} from '../services/externalConnectorService';
+import {
   attachGeminiBridgeHub,
   getBridgeStatus,
+  listConnectorJobs,
+  openConnectorTab,
   openFlowWithPrompt,
   openGeminiWebTab,
 } from '../services/geminiBridgeHub';
@@ -15,6 +35,7 @@ import {
   getCoachSession,
   importManualStepReply,
   initCoachSession,
+  refreshCoachStepsFromWorkspace,
   selectCoachStep,
 } from '../services/geminiCoachService';
 import {
@@ -73,6 +94,7 @@ function asOptionalNumber(val: unknown): number | undefined {
  */
 export function registerM6Story(ctx: ServerContext): void {
   attachGeminiBridgeHub(ctx);
+  attachPassiveConnectorAutoIngest();
   const { app, broadcastWs, projectStore } = ctx;
 
   app.get('/api/projects/:id/episodes/:epId/colab-color-match.ipynb', async (req, res, next) => {
@@ -409,7 +431,25 @@ export function registerM6Story(ctx: ServerContext): void {
         typeof req.query.episodeId === 'string' && req.query.episodeId.trim()
           ? req.query.episodeId.trim()
           : project.defaultEpisodeId;
-      const session = await getCoachSession(project.id, episodeId);
+      const session =
+        (await healOrResetCoachActions(project.id, episodeId)) ??
+        (await getCoachSession(project.id, episodeId));
+      res.json(session);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/projects/:id/coach/reset-action', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const body = asRecord(req.body);
+      const session = await healOrResetCoachActions(
+        projectId,
+        asOptionalString(body.episodeId),
+        asOptionalString(body.actionId),
+      );
       res.json(session);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -467,12 +507,14 @@ export function registerM6Story(ctx: ServerContext): void {
         res.status(400).json({ error: 'Missing required field "question"' });
         return;
       }
+      const isAsync = body.async === true;
       const session = await askCoachInCurrentStep(project.id, {
         episodeId: asOptionalString(body.episodeId),
         stepNumber: asOptionalNumber(body.stepNumber),
         question,
+        async: isAsync,
       });
-      res.json(session);
+      res.status(isAsync ? 202 : 200).json(session);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const code = /not initialized|not found/i.test(message) ? 404 : 500;
@@ -495,12 +537,37 @@ export function registerM6Story(ctx: ServerContext): void {
           episodeId: asOptionalString(body.episodeId),
           currentStepNumber: asOptionalNumber(body.currentStepNumber),
           userNote: asOptionalString(body.userNote),
+          skipGemini: body.skipGemini === true,
+          asyncGemini: body.asyncGemini === true,
         });
-        res.json(session);
+        res.status(body.asyncGemini === true ? 202 : 200).json(session);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const code = /not initialized|not found/i.test(message) ? 404 : 500;
         res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/coach/refresh',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const session = await refreshCoachStepsFromWorkspace(
+          project.id,
+          asOptionalString(body.episodeId) ?? project.defaultEpisodeId,
+        );
+        res.json(session);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ error: message });
       }
     },
   );
@@ -695,6 +762,269 @@ export function registerM6Story(ctx: ServerContext): void {
             ? 400
             : 500;
         res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Universal Four-Connector Hub (flow.google.com / flowmusic.app / gemini / colab)
+  // ==========================================================================
+
+  app.post('/api/connectors/open', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const body = asRecord(req.body);
+      const rawConn = asOptionalString(body.connector) ?? 'flow';
+      const connector: ExternalConnectorId =
+        rawConn === 'flow' ||
+        rawConn === 'flow_music' ||
+        rawConn === 'gemini' ||
+        rawConn === 'colab'
+          ? rawConn
+          : 'flow';
+      const result = await openConnectorTab(connector, asOptionalString(body.targetUrl));
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get(
+    '/api/projects/:id/connectors/jobs',
+    async (req: Request, res: Response): Promise<void> => {
+      const projectId = String(req.params.id ?? '');
+      res.json({ jobs: listConnectorJobs(projectId) });
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/connectors/flow-image',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const prompt = asOptionalString(body.prompt) ?? '';
+        if (!prompt) {
+          res.status(400).json({ error: '请输入生图提示词 (prompt)' });
+          return;
+        }
+        const role: CoachTargetRole = isCoachTargetRole(body.targetRole)
+          ? body.targetRole
+          : 'shot_keyframe_a';
+        const isAsync = body.async !== false;
+        const result = await dispatchFlowImageGeneration({
+          projectId,
+          episodeId: asOptionalString(body.episodeId),
+          stepNumber: asOptionalNumber(body.stepNumber),
+          actionId: asOptionalString(body.actionId),
+          targetRole: role,
+          targetEntityId: asOptionalString(body.targetEntityId),
+          variantId: asOptionalString(body.variantId),
+          shotId: asOptionalString(body.shotId),
+          targetFileNameHint: asOptionalString(body.targetFileNameHint),
+          title: asOptionalString(body.title),
+          prompt,
+          referencePaths: Array.isArray(body.referencePaths)
+            ? body.referencePaths.filter((x): x is string => typeof x === 'string')
+            : undefined,
+          candidateCount: asOptionalNumber(body.candidateCount),
+          async: isAsync,
+        });
+        res.status(isAsync ? 202 : 200).json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/connectors/flow-video',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const shotId = asOptionalString(body.shotId) ?? 'shot_01';
+        const isAsync = body.async !== false;
+        const result = await dispatchFlowVideoGeneration({
+          projectId,
+          episodeId: asOptionalString(body.episodeId),
+          shotId,
+          prompt: asOptionalString(body.prompt),
+          async: isAsync,
+        });
+        res.status(isAsync ? 202 : 200).json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/connectors/flow-music',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const prompt = asOptionalString(body.prompt) ?? '';
+        if (!prompt) {
+          res.status(400).json({ error: '请输入配乐风格与情绪描述 (prompt)' });
+          return;
+        }
+        const isAsync = body.async !== false;
+        const result = await dispatchFlowMusicGeneration({
+          projectId,
+          episodeId: asOptionalString(body.episodeId),
+          prompt,
+          lyrics: asOptionalString(body.lyrics),
+          durationSec: asOptionalNumber(body.durationSec),
+          async: isAsync,
+        });
+        res.status(isAsync ? 202 : 200).json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/connectors/pull',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const rawConn = asOptionalString(body.connector) ?? 'flow';
+        const connector: ExternalConnectorId =
+          rawConn === 'flow' ||
+          rawConn === 'flow_music' ||
+          rawConn === 'gemini' ||
+          rawConn === 'colab'
+            ? rawConn
+            : 'flow';
+        const result = await pullFromConnectorPageAndIngest({
+          projectId,
+          episodeId: asOptionalString(body.episodeId),
+          connector,
+          targetRole: isCoachTargetRole(body.targetRole) ? body.targetRole : undefined,
+          targetEntityId: asOptionalString(body.targetEntityId),
+          variantId: asOptionalString(body.variantId),
+          shotId: asOptionalString(body.shotId),
+          stepNumber: asOptionalNumber(body.stepNumber),
+          actionId: asOptionalString(body.actionId),
+        });
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/candidates/select',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const rawRole = asOptionalString(body.role) ?? 'shot_keyframe_a';
+        const role: CoachTargetRole | 'shot_video' | 'episode_bgm' =
+          rawRole === 'shot_video' || rawRole === 'episode_bgm'
+            ? rawRole
+            : isCoachTargetRole(rawRole)
+              ? rawRole
+              : 'shot_keyframe_a';
+        const result = await selectAssetCandidate(projectId, {
+          episodeId: asOptionalString(body.episodeId),
+          role,
+          targetEntityId: asOptionalString(body.targetEntityId),
+          variantId: asOptionalString(body.variantId),
+          shotId: asOptionalString(body.shotId),
+          stepNumber: asOptionalNumber(body.stepNumber),
+          actionId: asOptionalString(body.actionId),
+          candidatePath: asOptionalString(body.candidatePath),
+          candidateId: asOptionalString(body.candidateId),
+        });
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/candidates/delete',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const roleRaw = asOptionalString(body.role) ?? asOptionalString(body.targetRole);
+        const role: CoachTargetRole | 'shot_video' | 'episode_bgm' =
+          roleRaw === 'shot_video' || roleRaw === 'episode_bgm'
+            ? roleRaw
+            : isCoachTargetRole(roleRaw)
+              ? roleRaw
+              : 'shot_keyframe_a';
+        const result = await deleteAssetCandidate(projectId, {
+          episodeId: asOptionalString(body.episodeId),
+          role,
+          targetEntityId: asOptionalString(body.targetEntityId),
+          variantId: asOptionalString(body.variantId),
+          shotId: asOptionalString(body.shotId),
+          stepNumber: asOptionalNumber(body.stepNumber),
+          actionId: asOptionalString(body.actionId),
+          candidatePath: asOptionalString(body.candidatePath),
+          candidateId: asOptionalString(body.candidateId),
+        });
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
+
+  app.put(
+    '/api/projects/:id/episodes/:epId/bgm-settings',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const episodeId = String(req.params.epId ?? 'ep01');
+        const body = asRecord(req.body);
+        const muteWindows = Array.isArray(body.muteWindows)
+          ? body.muteWindows
+              .filter(
+                (m): m is Record<string, unknown> =>
+                  typeof m === 'object' && m !== null && !Array.isArray(m),
+              )
+              .map(
+                (m, idx): BgmMuteWindow => ({
+                  id: asOptionalString(m.id) ?? `mute_${idx + 1}`,
+                  label: asOptionalString(m.label) ?? `静音卡点 ${idx + 1}`,
+                  startSec: typeof m.startSec === 'number' ? m.startSec : 0,
+                  endSec: typeof m.endSec === 'number' ? m.endSec : 0,
+                }),
+              )
+              .filter((m) => m.endSec > m.startSec)
+          : undefined;
+        const updated = await updateEpisodeBgmSettings(projectId, episodeId, {
+          activeBgmId:
+            body.activeBgmId === null
+              ? ''
+              : asOptionalString(body.activeBgmId),
+          volumeDb: asOptionalNumber(body.volumeDb),
+          duckUnderDialogue:
+            typeof body.duckUnderDialogue === 'boolean'
+              ? body.duckUnderDialogue
+              : undefined,
+          muteWindows,
+        });
+        res.json(updated);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
       }
     },
   );

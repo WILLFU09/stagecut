@@ -365,7 +365,8 @@ const StudioShell: React.FC = () => {
           } else if (
             (msg.type === 'storyboard:updated' ||
               msg.type === 'media:ingested' ||
-              msg.type === 'audio:processed') &&
+              msg.type === 'audio:processed' ||
+              msg.type === 'bgm:updated') &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
             if (projectId && (!msg.episodeId || msg.episodeId === episodeId)) {
@@ -374,7 +375,12 @@ const StudioShell: React.FC = () => {
                 if (current.projectId === projectId && current.episodeId === episodeId) setStoryboard(updated);
               });
               void refreshFocusStatus(projectId);
+              if ((msg.type === 'media:ingested' || msg.type === 'bgm:updated') && msg.message) {
+                showToast(msg.message);
+              }
             }
+          } else if (msg.type === 'connector:job_updated') {
+            void fetchBridgeStatusApi().then(setBridgeStatus).catch(() => undefined);
           } else if (
             msg.type === 'stage_layout:updated' &&
             (!msg.projectId || msg.projectId === projectId)

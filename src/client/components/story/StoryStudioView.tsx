@@ -1160,6 +1160,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
             aspectRatio={aspectRatio}
             fps={fps}
             session={activeCoachSession}
+            blueprint={draftBp ?? blueprint}
             streaming={streamingCoach}
             bridgeStatus={bridgeStatus}
             bible={bible}
@@ -1170,6 +1171,17 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
             onSyncToGoogleDrive={onSyncToGoogleDrive}
             onOpenGoogleDriveFolder={onOpenGoogleDriveFolder}
             onSessionChange={(next) => onCoachSessionChange?.(next)}
+            onBlueprintSaved={(res) => {
+              onBlueprintChange(res.blueprint);
+              if (res.bible && res.storyboard && res.stageLayout) {
+                onAdvanceCompleted({
+                  blueprint: res.blueprint,
+                  bible: res.bible,
+                  storyboard: res.storyboard,
+                  stageLayout: res.stageLayout,
+                });
+              }
+            }}
             onFocusShotChange={onFocusShotChange}
             onOpenBridgeModal={() => onOpenBridgeModal?.()}
             onOpenGeminiTab={(url) => onOpenGeminiTab?.(url) ?? Promise.resolve()}

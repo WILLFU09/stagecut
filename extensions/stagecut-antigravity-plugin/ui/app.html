@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StageCut 导演工作台</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --sc-bg: var(--color-background-primary, #0b0d12);
+        --sc-bar: var(--color-background-secondary, #12151d);
+        --sc-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+        --sc-text: var(--color-text-primary, #f3f4f6);
+        --sc-muted: var(--color-text-secondary, #9ca3af);
+        --sc-accent: #f59e0b;
+        --sc-ok: #34d399;
+        --sc-info: #38bdf8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--sc-bg);
+        color: var(--sc-text);
+        font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif);
+        font-size: 12px;
+      }
+
+      .agy-shell {
+        display: flex;
+        flex-direction: column;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .agy-bar {
+        height: 30px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 10px;
+        background: var(--sc-bar);
+        border-bottom: 1px solid var(--sc-border);
+      }
+
+      .agy-bar__left,
+      .agy-bar__right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .agy-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--sc-ok);
+        flex-shrink: 0;
+      }
+
+      .agy-dot--offline {
+        background: #f87171;
+      }
+
+      .agy-status {
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .agy-meta {
+        color: var(--sc-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .agy-btn {
+        appearance: none;
+        border: 1px solid var(--sc-border);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--sc-text);
+        border-radius: 5px;
+        padding: 2px 8px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+      }
+
+      .agy-btn:hover {
+        border-color: var(--sc-accent);
+        background: rgba(245, 158, 11, 0.14);
+      }
+
+      .agy-btn:active {
+        transform: scale(0.97);
+      }
+
+      .agy-btn--primary {
+        background: var(--sc-accent);
+        border-color: var(--sc-accent);
+        color: #140e03;
+      }
+
+      .agy-stage-wrap {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+      }
+
+      .agy-iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+        background: #0b0d12;
+      }
+
+      .agy-offline-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        background: var(--sc-bg);
+        padding: 24px;
+        text-align: center;
+      }
+
+      .agy-offline-overlay[hidden] {
+        display: none;
+      }
+
+      .agy-toast {
+        color: var(--sc-info);
+        font-size: 11.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="agy-shell">
+      <header class="agy-bar">
+        <div class="agy-bar__left">
+          <span id="srv-dot" class="agy-dot"></span>
+          <span id="srv-text" class="agy-status">StageCut 导演台联机中</span>
+          <span id="proj-meta" class="agy-meta">127.0.0.1:3210</span>
+          <span id="toast-msg" class="agy-toast"></span>
+        </div>
+        <div class="agy-bar__right">
+          <button id="btn-attach-ctx" type="button" class="agy-btn" hidden title="把当前剧集摘要挂载到下一条对话消息">
+            附加剧集上下文
+          </button>
+          <button id="btn-reload-frame" type="button" class="agy-btn" title="刷新内嵌导演台视图">
+            刷新视图
+          </button>
+          <button id="btn-open-ext" type="button" class="agy-btn" title="在外部 Chrome/Edge 浏览器打开以配合四端扩展">
+            浏览器打开
+          </button>
+        </div>
+      </header>
+
+      <div class="agy-stage-wrap">
+        <iframe
+          id="stagecut-frame"
+          class="agy-iframe"
+          src="http://127.0.0.1:3210/?embed=antigravity"
+          allow="clipboard-read; clipboard-write; autoplay"
+          title="StageCut Director Workstation"
+        ></iframe>
+
+        <div id="offline-overlay" class="agy-offline-overlay" hidden>
+          <strong>本地 StageCut 引擎 (127.0.0.1:3210) 尚未启动</strong>
+          <span class="agy-meta">点击下方按钮即可由插件在后台自动拉起本地导演工作台服务。</span>
+          <button id="btn-boot-server" type="button" class="agy-btn agy-btn--primary">
+            一键启动本地 StageCut 引擎
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (() => {
+        'use strict';
+
+        const STUDIO_ORIGIN = 'http://127.0.0.1:3210';
+        let nextRpcId = 1;
+        const pendingRpcs = new Map();
+        let hostCapabilities = {};
+        let latestStateSummary = null;
+
+        const srvDot = document.getElementById('srv-dot');
+        const srvText = document.getElementById('srv-text');
+        const projMeta = document.getElementById('proj-meta');
+        const toastMsg = document.getElementById('toast-msg');
+        const btnAttachCtx = document.getElementById('btn-attach-ctx');
+        const btnReload = document.getElementById('btn-reload-frame');
+        const btnOpenExt = document.getElementById('btn-open-ext');
+        const btnBootServer = document.getElementById('btn-boot-server');
+        const frameEl = document.getElementById('stagecut-frame');
+        const offlineOverlay = document.getElementById('offline-overlay');
+
+        function flashToast(msg) {
+          toastMsg.textContent = msg || '';
+          if (msg) {
+            setTimeout(() => {
+              if (toastMsg.textContent === msg) toastMsg.textContent = '';
+            }, 3500);
+          }
+        }
+
+        function applyThemeAndVars(ctx) {
+          if (!ctx || typeof ctx !== 'object') return;
+          if (ctx.theme === 'light' || ctx.theme === 'dark') {
+            document.documentElement.dataset.theme = ctx.theme;
+            document.documentElement.style.colorScheme = ctx.theme;
+          }
+          const vars = ctx.styles && ctx.styles.variables;
+          if (vars && typeof vars === 'object') {
+            for (const [k, v] of Object.entries(vars)) {
+              if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string') {
+                document.documentElement.style.setProperty(k, v);
+              }
+            }
+          }
+        }
+
+        function sendHostRequest(method, params) {
+          const id = nextRpcId++;
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              if (pendingRpcs.has(id)) {
+                pendingRpcs.delete(id);
+                reject(new Error(`Host RPC timeout: ${method}`));
+              }
+            }, 15000);
+            pendingRpcs.set(id, { resolve, reject, timer });
+            window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+          });
+        }
+
+        function sendHostNotification(method, params) {
+          window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+        }
+
+        function updateUiFromStructuredState(data) {
+          if (!data || typeof data !== 'object') return;
+          latestStateSummary = data;
+          const online = data.serverOnline !== false;
+          if (online) {
+            srvDot.className = 'agy-dot';
+            srvText.textContent = 'StageCut 已联机';
+            offlineOverlay.hidden = true;
+            if (data.activeProjectTitle) {
+              projMeta.textContent = `当前剧集：${data.activeProjectTitle}`;
+            }
+            const desiredUrl = data.studioUrl || `${STUDIO_ORIGIN}/?embed=antigravity`;
+            if (frameEl.getAttribute('src') !== desiredUrl && data.forceNavigate) {
+              frameEl.setAttribute('src', desiredUrl);
+            }
+          } else {
+            srvDot.className = 'agy-dot agy-dot--offline';
+            srvText.textContent = '本地服务未启动';
+            offlineOverlay.hidden = false;
+          }
+        }
+
+        window.addEventListener('message', (event) => {
+          const data = event.data;
+          if (!data || typeof data !== 'object') return;
+
+          // 1. Messages coming from inner StageCut iframe (http://127.0.0.1:3210)
+          if (data.type === 'stagecut:agy_send_message' && typeof data.text === 'string') {
+            const useNewTarget = Boolean(data.openNewConversation) || !hostCapabilities.message;
+            void sendHostRequest('ui/message', {
+              role: 'user',
+              content: [{ type: 'text', text: data.text }],
+              ...(useNewTarget
+                ? { _meta: { 'com.google.antigravity/message': { target: 'new' } } }
+                : {})
+            })
+              .then(() => flashToast('已派发给 Antigravity 代理执行'))
+              .catch(() => flashToast('当前全屏视图无绑定对话，请在右侧分屏使用'));
+            return;
+          }
+
+          if (data.type === 'stagecut:agy_update_context' && typeof data.text === 'string') {
+            if (!hostCapabilities.updateModelContext) return;
+            const prefix = data.label ? `[${data.label}]\n` : '';
+            void sendHostRequest('ui/update-model-context', {
+              content: [{ type: 'text', text: `${prefix}${data.text}` }]
+            })
+              .then(() => flashToast('剧集上下文已挂载至对话输入框'))
+              .catch(() => {});
+            return;
+          }
+
+          // 2. MCP Apps JSON-RPC 2.0 frames from Antigravity Host
+          if (data.jsonrpc !== '2.0') return;
+
+          if (typeof data.id !== 'undefined' && !data.method) {
+            const pending = pendingRpcs.get(data.id);
+            if (pending) {
+              clearTimeout(pending.timer);
+              pendingRpcs.delete(data.id);
+              if (data.error) {
+                pending.reject(new Error(data.error.message || 'RPC Error'));
+              } else {
+                pending.resolve(data.result);
+              }
+            }
+            return;
+          }
+
+          if (data.method === 'ping' && typeof data.id !== 'undefined') {
+            window.parent.postMessage({ jsonrpc: '2.0', id: data.id, result: {} }, '*');
+            return;
+          }
+
+          if (data.method === 'ui/notifications/host-context-changed') {
+            applyThemeAndVars(data.params);
+            return;
+          }
+
+          if (data.method === 'ui/notifications/tool-result') {
+            const sc = data.params && data.params.structuredContent;
+            if (sc) updateUiFromStructuredState(sc);
+          }
+        });
+
+        let recoveringServer = false;
+
+        async function checkAndAutoRecoverServer(forceReloadFrame = false) {
+          try {
+            const res = await fetch(`${STUDIO_ORIGIN}/api/health`, {
+              method: 'GET',
+              cache: 'no-store'
+            });
+            if (res.ok) {
+              const wasOffline = !offlineOverlay.hidden;
+              offlineOverlay.hidden = true;
+              srvDot.className = 'agy-dot';
+              srvText.textContent = 'StageCut 已联机';
+              if (wasOffline || forceReloadFrame) {
+                frameEl.setAttribute('src', `${STUDIO_ORIGIN}/?embed=antigravity&t=${Date.now()}`);
+              }
+              return true;
+            }
+          } catch {
+            // Connection refused — auto-boot via MCP server below
+          }
+
+          srvDot.className = 'agy-dot agy-dot--offline';
+          srvText.textContent = '正在自动唤醒本地引擎…';
+          offlineOverlay.hidden = false;
+
+          if (recoveringServer) return false;
+          recoveringServer = true;
+          try {
+            const rpcRes = await sendHostRequest('tools/call', {
+              name: 'ensure_studio_server',
+              arguments: {}
+            });
+            const sc = rpcRes && rpcRes.structuredContent;
+            if (sc && sc.serverOnline) {
+              offlineOverlay.hidden = true;
+              frameEl.setAttribute('src', `${STUDIO_ORIGIN}/?embed=antigravity&t=${Date.now()}`);
+              updateUiFromStructuredState(sc);
+              flashToast('已自动拉起本地引擎并恢复画面');
+              return true;
+            }
+          } catch {
+            // Ignore transient RPC error
+          } finally {
+            recoveringServer = false;
+          }
+          return false;
+        }
+
+        btnReload.addEventListener('click', () => {
+          flashToast('正在校验本地引擎并刷新视图…');
+          void checkAndAutoRecoverServer(true);
+        });
+
+        btnOpenExt.addEventListener('click', () => {
+          void sendHostRequest('ui/open-link', { url: STUDIO_ORIGIN }).catch(() => {
+            window.open(STUDIO_ORIGIN, '_blank', 'noopener,noreferrer');
+          });
+        });
+
+        btnAttachCtx.addEventListener('click', () => {
+          void sendHostRequest('tools/call', {
+            name: 'get_studio_state',
+            arguments: {}
+          })
+            .then((res) => {
+              const sc = (res && res.structuredContent) || latestStateSummary;
+              const summaryText = sc && sc.summaryMarkdown
+                ? sc.summaryMarkdown
+                : '当前正在操作 StageCut 导演工作台 (http://127.0.0.1:3210)。';
+              return sendHostRequest('ui/update-model-context', {
+                content: [{ type: 'text', text: summaryText }]
+              });
+            })
+            .then(() => flashToast('已附加当前剧集状态到下一条消息'))
+            .catch(() => flashToast('附加剧集上下文失败'));
+        });
+
+        btnBootServer.addEventListener('click', () => {
+          btnBootServer.disabled = true;
+          btnBootServer.textContent = '正在启动 StageCut 本地引擎…';
+          void sendHostRequest('tools/call', {
+            name: 'ensure_studio_server',
+            arguments: {}
+          })
+            .then((res) => {
+              const sc = res && res.structuredContent;
+              if (sc && sc.serverOnline) {
+                offlineOverlay.hidden = true;
+                frameEl.setAttribute('src', `${STUDIO_ORIGIN}/?embed=antigravity&t=${Date.now()}`);
+                updateUiFromStructuredState(sc);
+              }
+            })
+            .finally(() => {
+              btnBootServer.disabled = false;
+              btnBootServer.textContent = '一键启动本地 StageCut 引擎';
+            });
+        });
+
+        async function bootMcpApp() {
+          try {
+            const initRes = await sendHostRequest('ui/initialize', {
+              protocolVersion: '2026-01-26',
+              appInfo: {
+                name: 'StageCut 导演工作台',
+                version: '2.0.0'
+              },
+              appCapabilities: {}
+            });
+            if (initRes && typeof initRes === 'object') {
+              hostCapabilities = initRes.hostCapabilities || {};
+              if (initRes.hostContext) {
+                applyThemeAndVars(initRes.hostContext);
+              }
+              if (hostCapabilities.updateModelContext) {
+                btnAttachCtx.hidden = false;
+              }
+            }
+            sendHostNotification('ui/notifications/initialized', {});
+            void checkAndAutoRecoverServer(false);
+            setInterval(() => {
+              void checkAndAutoRecoverServer(false);
+            }, 8000);
+          } catch {
+            // Standalone preview outside MCP host
+            void checkAndAutoRecoverServer(false);
+          }
+        }
+
+        void bootMcpApp();
+      })();
+    </script>
+  </body>
+</html>

@@ -47,15 +47,25 @@ function formatShortTime(iso) {
 function renderStatus(payload) {
   const state = (payload && payload.state) || {};
   const settings = (payload && payload.settings) || {};
-  const activity = (payload && Array.isArray(payload.activity)) ? payload.activity : null;
+  const activity = payload && Array.isArray(payload.activity) ? payload.activity : null;
 
   const badge = $('overall-badge');
   const wsDot = $('ws-dot');
   const wsStatusText = $('ws-status-text');
   const wsEndpointText = $('ws-endpoint-text');
+
+  const flowDot = $('flow-dot');
+  const flowStatusText = $('flow-status-text');
+  const flowMetaText = $('flow-meta-text');
+
+  const musicDot = $('music-dot');
+  const musicStatusText = $('music-status-text');
+  const musicMetaText = $('music-meta-text');
+
   const geminiDot = $('gemini-dot');
   const geminiStatusText = $('gemini-status-text');
   const geminiLoginText = $('gemini-login-text');
+
   const errorBanner = $('error-banner');
   const errorText = $('error-text');
   const convBanner = $('conv-banner');
@@ -66,39 +76,62 @@ function renderStatus(payload) {
   const busy = Boolean(state.busy);
   const geminiOpen = Boolean(state.geminiTabOpen);
   const geminiLoggedIn = Boolean(state.geminiLoggedIn);
+  const flowOpen = Boolean(state.flowTabOpen);
+  const flowReady = Boolean(state.flowReady);
+  const musicOpen = Boolean(state.flowMusicTabOpen);
+  const musicReady = Boolean(state.flowMusicReady);
+  const colabOpen = Boolean(state.colabTabOpen);
+  const colabRuntime = state.colabRuntimeState || 'idle';
 
   if (connected) {
     wsDot.className = busy ? 'dot dot--busy' : 'dot dot--ok';
-    wsStatusText.textContent = busy ? '执行同步中' : '已连接 StageCut';
+    wsStatusText.textContent = busy ? '执行任务中' : '已联机';
   } else {
     wsDot.className = 'dot dot--offline';
-    wsStatusText.textContent = '等待 StageCut 启动';
+    wsStatusText.textContent = '等待导演台启动';
   }
   wsEndpointText.textContent = formatEndpointDisplay(state.activeEndpoint || settings.wsUrl || DEFAULT_WS_127);
 
+  if (flowOpen) {
+    flowDot.className = flowReady ? 'dot dot--ok' : 'dot dot--warn';
+    flowStatusText.textContent = flowReady ? '已就绪' : '待登录';
+    flowMetaText.textContent = 'flow.google.com';
+  } else {
+    flowDot.className = 'dot dot--offline';
+    flowStatusText.textContent = '按需自动打开';
+    flowMetaText.textContent = 'flow.google.com';
+  }
+
+  if (musicOpen) {
+    musicDot.className = musicReady ? 'dot dot--ok' : 'dot dot--warn';
+    musicStatusText.textContent = musicReady ? '已就绪' : '待进入创作台';
+    musicMetaText.textContent = 'www.flowmusic.app';
+  } else {
+    musicDot.className = 'dot dot--offline';
+    musicStatusText.textContent = '按需自动打开';
+    musicMetaText.textContent = 'www.flowmusic.app';
+  }
+
   if (!geminiOpen) {
-    geminiDot.className = 'dot dot--offline';
-    geminiStatusText.textContent = '未打开标签页';
-    geminiLoginText.textContent = '发指令时自动后台打开';
+    geminiDot.className = colabOpen ? 'dot dot--ok' : 'dot dot--offline';
+    geminiStatusText.textContent = 'Gemini 待机';
   } else if (geminiLoggedIn) {
     geminiDot.className = 'dot dot--ok';
-    geminiStatusText.textContent = '已就绪（已登录）';
-    geminiLoginText.textContent = '可自动发图与流式回传';
+    geminiStatusText.textContent = 'Gemini 已登录';
   } else {
     geminiDot.className = 'dot dot--warn';
-    geminiStatusText.textContent = '需要登录 Google';
-    geminiLoginText.textContent = '点击下方按钮完成登录';
+    geminiStatusText.textContent = 'Gemini 待登录';
   }
+  geminiLoginText.textContent = colabOpen
+    ? `Colab: ${colabRuntime === 'running' ? '算力运行中' : '已打开'}`
+    : 'Colab: 按需打开';
 
   if (connected && busy) {
     badge.className = 'status-pill status-pill--busy';
-    badge.textContent = '运行中';
-  } else if (connected && (!geminiOpen || geminiLoggedIn)) {
+    badge.textContent = '同步中';
+  } else if (connected) {
     badge.className = 'status-pill status-pill--ready';
-    badge.textContent = '已就绪';
-  } else if (connected && geminiOpen && !geminiLoggedIn) {
-    badge.className = 'status-pill status-pill--warn';
-    badge.textContent = '待登录';
+    badge.textContent = '四端就绪';
   } else {
     badge.className = 'status-pill status-pill--offline';
     badge.textContent = '未连接';
@@ -138,7 +171,10 @@ function renderStatus(payload) {
         li.className = 'activity-item';
 
         const msgSpan = document.createElement('span');
-        msgSpan.className = item.level === 'error' ? 'activity-item__msg activity-item__msg--error' : 'activity-item__msg';
+        msgSpan.className =
+          item.level === 'error'
+            ? 'activity-item__msg activity-item__msg--error'
+            : 'activity-item__msg';
         msgSpan.textContent = item.text || '';
         msgSpan.title = item.text || '';
 
@@ -186,11 +222,32 @@ document.addEventListener('DOMContentLoaded', () => {
     })();
   });
 
+  $('btn-open-flow').addEventListener('click', () => {
+    void (async () => {
+      try {
+        await sendRuntime({ type: 'popup:open_connector', connector: 'flow' });
+        window.close();
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : '无法打开 Google Flow');
+      }
+    })();
+  });
+
+  $('btn-open-music').addEventListener('click', () => {
+    void (async () => {
+      try {
+        await sendRuntime({ type: 'popup:open_connector', connector: 'flow_music' });
+        window.close();
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : '无法打开 Flow Music');
+      }
+    })();
+  });
+
   $('btn-open-gemini').addEventListener('click', () => {
     void (async () => {
       try {
-        const res = await sendRuntime({ type: 'popup:open_gemini' });
-        if (res && res.state) renderStatus(res);
+        await sendRuntime({ type: 'popup:open_gemini' });
         window.close();
       } catch (err) {
         setToast(err instanceof Error ? err.message : '无法打开 Gemini');
@@ -198,13 +255,13 @@ document.addEventListener('DOMContentLoaded', () => {
     })();
   });
 
-  $('btn-open-flow').addEventListener('click', () => {
+  $('btn-open-colab').addEventListener('click', () => {
     void (async () => {
       try {
-        await sendRuntime({ type: 'popup:open_flow' });
+        await sendRuntime({ type: 'popup:open_connector', connector: 'colab' });
         window.close();
       } catch (err) {
-        setToast(err instanceof Error ? err.message : '无法打开 Google Flow');
+        setToast(err instanceof Error ? err.message : '无法打开 Google Colab');
       }
     })();
   });

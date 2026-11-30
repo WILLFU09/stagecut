@@ -6,7 +6,9 @@ import type { ExportResult, ProjectMeta, SeriesBible, Storyboard } from '../../s
 import { encodeMediaUrl, sanitizeSlug } from '../services/projectStore';
 import {
   buildSrtFromTimeline,
+  computeUnmutedBgmIntervals,
   escapeXml,
+  EXPORT_FPS,
   formatFcpxmlRational,
   getEpisodeExportDir,
   resolveEpisodeTimeline,
@@ -54,7 +56,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     warnings,
   });
 
-  const { aspectSpec, items, totalFrames, totalDurationSec } = timeline;
+  const { aspectSpec, items, totalFrames, totalDurationSec, activeBgm } = timeline;
 
   // Deduplicate asset declarations across shots while keeping sufficient duration bounds
   const assetByKey = new Map<string, FcpxmlAssetEntry>();
@@ -97,6 +99,10 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     if (item.ambienceAbsPath) {
       registerAsset(item.ambienceAbsPath, 'audio', item.durationFrames, true);
     }
+  }
+
+  if (activeBgm) {
+    registerAsset(activeBgm.absPath, 'audio', Math.max(24, totalFrames), true);
   }
 
   const formatName = `FFVideoFormat${aspectSpec.width}x${aspectSpec.height}p24`;
@@ -177,6 +183,27 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
         `                <adjust-volume amount="${gainDb}"/>`,
         `              </asset-clip>`,
       );
+    }
+
+    // Lane -3: Episode-wide Flow Music BGM attached to first spine clip (respecting -∞ dB mute windows)
+    if (item.shotIndex === 1 && activeBgm) {
+      const bgmAsset = assetByKey.get(`audio::${path.normalize(activeBgm.absPath)}`);
+      if (bgmAsset) {
+        const bgmIntervals = computeUnmutedBgmIntervals(totalDurationSec, activeBgm.muteWindows);
+        const bgmDbStr = `${Math.round(activeBgm.volumeDb)}dB`;
+        bgmIntervals.forEach((seg, segIdx) => {
+          const segStartFrames = Math.max(0, Math.round(seg.startSec * EXPORT_FPS));
+          const segDurFrames = Math.max(12, Math.round(seg.durationSec * EXPORT_FPS));
+          const anchorOffsetRat = formatFcpxmlRational(item.trimInFrames + segStartFrames);
+          const segDurRat = formatFcpxmlRational(segDurFrames);
+          const srcStartRat = formatFcpxmlRational(segStartFrames);
+          attachedLines.push(
+            `              <asset-clip name="${escapeXml(`bgm_${segIdx + 1}_${activeBgm.title}`)}" lane="-3" offset="${anchorOffsetRat}" ref="${bgmAsset.id}" duration="${segDurRat}" start="${srcStartRat}" role="music">`,
+            `                <adjust-volume amount="${bgmDbStr}"/>`,
+            `              </asset-clip>`,
+          );
+        });
+      }
     }
 
     if (item.visualKind === 'video') {

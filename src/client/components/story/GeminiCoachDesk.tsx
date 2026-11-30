@@ -8,13 +8,14 @@ import {
   Clapperboard,
   CloudUpload,
   Code2,
+  Download,
   ExternalLink,
   Film,
   FolderOpen,
   Image as ImageIcon,
   Layers,
-  Lock,
   MessageSquare,
+  Music,
   PenLine,
   Plug,
   RefreshCw,
@@ -22,6 +23,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Video,
+  Wand2,
 } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
@@ -33,6 +35,8 @@ import type {
   GeminiCoachSession,
   GoogleDriveSyncStatus,
   SeriesBible,
+  StageLayout,
+  StoryBlueprint,
   Storyboard,
 } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
@@ -41,12 +45,24 @@ import type { WorkspaceTab } from '../HeaderBar';
 import { setIngestFocusApi } from '../pipeline/pipelineApi';
 import { AccessibleCopyButton } from './GeminiBridgeModal';
 import {
+  CandidatePickerStrip,
+  ConnectorStatusDock,
+  DramaticSpineEditorStation,
+  FlowMusicStudioStation,
+} from './InteractiveStationWidgets';
+import {
   advanceCoachStepApi,
   askCoachInStepApi,
+  dispatchFlowImageApi,
+  dispatchFlowVideoApi,
   executeCoachImageApi,
+  fetchCoachSessionApi,
   importManualStepReplyApi,
   openFlowWithPromptApi,
+  pullConnectorPageApi,
+  resetCoachActionApi,
   selectCoachStepApi,
+  sendInstructionToAntigravityHost,
 } from './storyApi';
 import {
   collectAvailableStageBlockouts,
@@ -263,12 +279,25 @@ interface CoachActionCardItemProps {
   storyboard: Storyboard | null;
   availableBlockouts: readonly StageBlockoutOption[];
   isRunning: boolean;
+  onExecuteFlowImage: (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ) => Promise<void>;
+  onExecuteAntigravityImage: (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ) => void;
+  onPullFlowImage: (action: CoachStepActionCard) => Promise<void>;
+  onResetAction: (action: CoachStepActionCard) => Promise<void>;
   onExecuteImage: (
     action: CoachStepActionCard,
     promptOverride: string,
     referencePaths: string[],
   ) => Promise<void>;
   onExecuteFlow: (action: CoachStepActionCard) => Promise<void>;
+  onCandidateSelected: (nextSession: GeminiCoachSession | null) => void;
   onOpenBridgeModal: () => void;
   onJumpToTab: (tab: WorkspaceTab) => void;
   onNotify: (msg: string) => void;
@@ -276,6 +305,7 @@ interface CoachActionCardItemProps {
 
 const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
   projectId,
+  episodeId,
   stepNumber,
   action,
   bridgeStatus,
@@ -283,8 +313,13 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
   storyboard,
   availableBlockouts,
   isRunning,
+  onExecuteFlowImage,
+  onExecuteAntigravityImage,
+  onPullFlowImage,
+  onResetAction,
   onExecuteImage,
   onExecuteFlow,
+  onCandidateSelected,
   onOpenBridgeModal,
   onJumpToTab,
   onNotify,
@@ -343,7 +378,7 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
     );
   };
 
-  if (action.kind === 'gemini_image') {
+  if (action.kind === 'gemini_image' || action.kind === 'flow_image') {
     const effectiveRefs = attach3dBlockout
       ? Array.from(new Set([...autoRefs, ...selectedBlockouts]))
       : autoRefs;
@@ -368,30 +403,42 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
             </div>
           </div>
 
-          <span
-            className={`sc-badge${
-              isDone ? ' sc-badge--ready' : isBusy ? ' sc-badge--queued' : ''
-            }`}
-          >
-            {isDone ? (
-              <>
-                <Check size={11} strokeWidth={1.75} aria-hidden="true" />
-                <span>{isZh ? '已归档同步' : 'Archived & Synced'}</span>
-              </>
-            ) : isBusy ? (
-              <>
-                <RefreshCw
-                  size={11}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="sc-icon-spin"
-                />
-                <span>{isZh ? 'Gemini 生图中…' : 'Generating…'}</span>
-              </>
-            ) : (
-              <span>{isZh ? `Step ${stepNumber} 待出图` : 'Ready to Generate'}</span>
-            )}
-          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span
+              className={`sc-badge${
+                isDone ? ' sc-badge--ready' : isBusy ? ' sc-badge--queued' : ''
+              }`}
+            >
+              {isDone ? (
+                <>
+                  <Check size={11} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '已归档同步' : 'Archived & Synced'}</span>
+                </>
+              ) : isBusy ? (
+                <>
+                  <RefreshCw
+                    size={11}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="sc-icon-spin"
+                  />
+                  <span>{isZh ? '外联生图中…' : 'Generating…'}</span>
+                </>
+              ) : (
+                <span>{isZh ? `Step ${stepNumber} 待出图` : 'Ready to Generate'}</span>
+              )}
+            </span>
+            {isBusy ? (
+              <button
+                type="button"
+                className="sc-btn sc-btn--ghost sc-btn--sm"
+                onClick={() => void onResetAction(action)}
+                title={isZh ? '立即重置该卡片的等待状态' : 'Reset busy state'}
+              >
+                <span>{isZh ? '取消重置' : 'Reset'}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {/* Auto-mounted Reference Assets */}
@@ -512,13 +559,13 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
           </div>
         ) : null}
 
-        {/* Action CTA Row */}
+        {/* Action CTA Row: Google Flow Multi-Candidate Primary + Pull + Gemini Secondary */}
         <div className="sc-coach-action-card__footer">
           <button
             type="button"
             className="sc-btn sc-btn--primary"
             disabled={isBusy}
-            onClick={() => void onExecuteImage(action, promptDraft, effectiveRefs)}
+            onClick={() => void onExecuteFlowImage(action, promptDraft, effectiveRefs)}
           >
             {isBusy ? (
               <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" className="sc-icon-spin" />
@@ -528,19 +575,57 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
             <span>
               {isBusy
                 ? isZh
-                  ? '网页 Gemini 正在出图并归档…'
-                  : 'Gemini Generating & Archiving…'
-                : isDone
-                  ? isZh
-                    ? '让网页 Gemini 重新出图并覆盖归档'
-                    : 'Regenerate & Archive via Gemini'
-                  : connected && !loggedIn
-                    ? isZh
-                      ? '先登录 Gemini 后一键出图'
-                      : 'Sign In to Gemini & Generate'
-                    : isZh
-                      ? '让网页 Gemini 直接出图并归档'
-                      : 'Generate & Archive via Gemini Web'}
+                  ? '后台生成候选中…'
+                  : 'Generating Candidates…'
+                : isZh
+                  ? '🎨 让 Google Flow 生图供我选'
+                  : 'Generate Candidates in Flow'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="sc-btn"
+            disabled={isBusy}
+            onClick={() => onExecuteAntigravityImage(action, promptDraft, effectiveRefs)}
+            title={
+              isZh
+                ? '无需外部浏览器，直接派发给 Antigravity 内置生图工具生成落盘'
+                : 'Generate directly via Antigravity built-in image-generator'
+            }
+          >
+            <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '⚡ Antigravity 直出' : 'Antigravity Gen'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="sc-btn"
+            onClick={() => void onPullFlowImage(action)}
+            title={
+              isZh
+                ? '从已打开的 flow.google.com 标签页一键吸取新生成的多张候选图片'
+                : 'Pull newly rendered candidate images from open Flow tab'
+            }
+          >
+            <Download size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? '⚡ 吸取 Flow 新图' : 'Pull from Flow'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="sc-btn sc-btn--ghost"
+            disabled={isBusy}
+            onClick={() => void onExecuteImage(action, promptDraft, effectiveRefs)}
+          >
+            <span>
+              {connected && !loggedIn
+                ? isZh
+                  ? '登录 Gemini 生图'
+                  : 'Gemini Sign-In'
+                : isZh
+                  ? 'Gemini 生图'
+                  : 'Via Gemini'}
             </span>
           </button>
 
@@ -553,27 +638,18 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
           />
         </div>
 
-        {/* High-res Generated Result Preview */}
-        {action.resultRelativePath ? (
-          <div className="sc-coach-result-preview">
-            <img
-              src={toMediaUrl(projectId, action.resultRelativePath)}
-              alt={action.title}
-              loading="lazy"
-            />
-            <div className="sc-coach-result-preview__meta">
-              <span className="sc-badge sc-badge--ready">
-                <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>
-                  {isZh
-                    ? '已存盘并同步至设定集 / 分镜台'
-                    : 'Saved & synced to Bible / Storyboard'}
-                </span>
-              </span>
-              <code className="sc-sop-code">{action.resultRelativePath}</code>
-            </div>
-          </div>
-        ) : null}
+        {/* Multi-Candidate Contact Sheet Lightbox ("给我生图然后我选") */}
+        <CandidatePickerStrip
+          projectId={projectId}
+          episodeId={episodeId}
+          stepNumber={stepNumber}
+          action={action}
+          bible={bible}
+          storyboard={storyboard}
+          isZh={isZh}
+          onSelected={onCandidateSelected}
+          onNotify={onNotify}
+        />
       </article>
     );
   }
@@ -615,8 +691,8 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
             <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>
               {isZh
-                ? '一键拉起 Google Flow 填词并开启下载入库'
-                : 'Open Google Flow with Prompt & Arm Auto-Ingest'}
+                ? '🎬 送 Google Flow (flow.google.com) 挂载首尾帧生视频'
+                : 'Send to Google Flow (flow.google.com) & Auto-Ingest'}
             </span>
           </button>
 
@@ -696,6 +772,7 @@ export interface GeminiCoachDeskProps {
   aspectRatio: AspectRatio;
   fps: number;
   session: GeminiCoachSession;
+  blueprint?: StoryBlueprint | null;
   streaming: { stepNumber: number; markdown: string; conversationUrl?: string } | null;
   bridgeStatus: GeminiBridgeStatus | null;
   bible: SeriesBible;
@@ -706,6 +783,13 @@ export interface GeminiCoachDeskProps {
   onSyncToGoogleDrive?: () => Promise<void> | void;
   onOpenGoogleDriveFolder?: () => Promise<void> | void;
   onSessionChange: (next: GeminiCoachSession) => void;
+  onBlueprintSaved?: (res: {
+    blueprint: StoryBlueprint;
+    bible?: SeriesBible;
+    storyboard?: Storyboard;
+    stageLayout?: StageLayout;
+    coachSession?: GeminiCoachSession;
+  }) => void;
   onFocusShotChange: (shotId: string | null) => void;
   onOpenBridgeModal: () => void;
   onOpenGeminiTab: (conversationUrl?: string) => Promise<void> | void;
@@ -722,6 +806,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   aspectRatio,
   fps,
   session,
+  blueprint = null,
   streaming,
   bridgeStatus,
   bible,
@@ -732,6 +817,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   onSyncToGoogleDrive,
   onOpenGoogleDriveFolder,
   onSessionChange,
+  onBlueprintSaved,
   onFocusShotChange,
   onOpenBridgeModal,
   onOpenGeminiTab,
@@ -752,6 +838,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   const [manualPaste, setManualPaste] = useState('');
   const [importingManual, setImportingManual] = useState(false);
   const [showStepList, setShowStepList] = useState(false);
+  const [showMusicPanelOverride, setShowMusicPanelOverride] = useState(false);
   const stepListId = useId();
   const stepListToggle = useRef<HTMLButtonElement>(null);
 
@@ -837,7 +924,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   }, [activeStep, isStreamingCurrentStep]);
 
   const handleSelectStep = async (step: CoachStepNode): Promise<void> => {
-    if (step.status === 'locked' || selectingStepNum !== null) return;
+    if (selectingStepNum !== null) return;
     if (stepListToggle.current?.offsetParent) {
       stepListToggle.current.focus({ preventScroll: true });
       setShowStepList(false);
@@ -872,8 +959,14 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
         episodeId,
         stepNumber: activeStep.stepNumber,
         question,
+        async: true,
       });
       onSessionChange(updated);
+      onNotify(
+        isZh
+          ? '已派发至后台异步推演（不锁屏，您可继续编辑或自由切换工位）'
+          : 'Dispatched asynchronously in background',
+      );
     } catch (err) {
       setAskInput(question);
       onNotify(
@@ -883,6 +976,20 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
       );
     } finally {
       setAskingBusy(false);
+    }
+  };
+
+  const handleSendToAntigravity = (): void => {
+    if (!activeStep) return;
+    const text = askInput.trim()
+      ? `【StageCut 导演台 · Step ${activeStep.stepNumber}（${activeStep.title}）】项目：${projectId}（${episodeId}）。修改指令：${askInput.trim()}`
+      : `请检查并完善 StageCut 项目《${projectId}》（${episodeId}）当前 Step ${activeStep.stepNumber}（${activeStep.title}）的设定与资产配置。`;
+    if (sendInstructionToAntigravityHost(text)) {
+      if (askInput.trim()) setAskInput('');
+      onNotify(isZh ? '✓ 已直发至 Antigravity 总导演会话立即执行！' : '✓ Sent to Antigravity!');
+    } else {
+      void navigator.clipboard?.writeText(text);
+      onNotify(isZh ? '✓ 已复制指令，粘贴给 Antigravity 即可零超时直接修改工程' : '✓ Prompt copied!');
     }
   };
 
@@ -899,10 +1006,12 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     setAdvancingBusy(true);
     try {
       const note = askInput.trim() || undefined;
+      // Zero-wait local unlock: never block step transition on Gemini Web DOM!
       const updated = await advanceCoachStepApi(projectId, {
         episodeId,
         currentStepNumber: activeStep.stepNumber,
         userNote: note,
+        skipGemini: true,
       });
       if (note) setAskInput('');
       onSessionChange(updated);
@@ -916,8 +1025,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
       } else {
         onNotify(
           isZh
-            ? `已解锁并进入 Step ${updated.activeStepNumber}`
-            : `Unlocked Step ${updated.activeStepNumber}`,
+            ? `✓ 已拍板本步并秒进 Step ${updated.activeStepNumber}`
+            : `✓ Unlocked Step ${updated.activeStepNumber}`,
         );
       }
     } catch (err) {
@@ -928,6 +1037,124 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
       );
     } finally {
       setAdvancingBusy(false);
+    }
+  };
+
+  const handleExecuteFlowImage = async (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ): Promise<void> => {
+    if (!activeStep) return;
+    const finalPrompt = (promptOverride.trim() || action.promptOrCode).trim();
+    if (!bridgeStatus?.connected) {
+      await navigator.clipboard?.writeText(finalPrompt).catch(() => undefined);
+      window.open('https://flow.google.com/', '_blank', 'noopener,noreferrer');
+      onNotify(
+        isZh
+          ? '已复制生图 Prompt 并打开 flow.google.com（加载浏览器扩展后可后台自动生 4 张图回传选片灯箱）'
+          : 'Copied prompt & opened flow.google.com',
+      );
+      return;
+    }
+
+    setRunningActionId(action.id);
+    try {
+      const matchedShot = resolveShotForCoachAction(action, storyboard);
+      const res = await dispatchFlowImageApi(projectId, {
+        episodeId,
+        stepNumber: activeStep.stepNumber,
+        actionId: action.id,
+        targetRole: action.targetRole ?? 'shot_keyframe_a',
+        targetEntityId: action.targetEntityId,
+        shotId: matchedShot?.id,
+        targetFileNameHint: action.targetFileName,
+        title: action.title,
+        prompt: finalPrompt,
+        referencePaths,
+        candidateCount: 4,
+        async: true,
+      });
+      onNotify(
+        res.message ||
+          (isZh
+            ? '已送往后台 flow.google.com 生成候选大图，出图后自动出现在下方选片灯箱！'
+            : 'Dispatched to flow.google.com!'),
+      );
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `Flow 生图派发失败：${err instanceof Error ? err.message : String(err)}`
+          : `Flow image dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setRunningActionId(null);
+    }
+  };
+
+  const handleResetAction = async (action: CoachStepActionCard): Promise<void> => {
+    setRunningActionId(null);
+    const updated = await resetCoachActionApi(projectId, {
+      episodeId,
+      actionId: action.id,
+    }).catch(() => null);
+    if (updated) {
+      onSessionChange(updated);
+    }
+    onNotify(isZh ? '已重置卡片状态，可随时重新发起生成' : 'Card state reset');
+  };
+
+  const handleExecuteAntigravityImage = (
+    action: CoachStepActionCard,
+    promptOverride: string,
+    referencePaths: string[],
+  ): void => {
+    const finalPrompt = (promptOverride.trim() || action.promptOrCode).trim();
+    const outRel = formatCoachActionArchivePath(action) || action.targetFileName || 'output.png';
+    const refNote =
+      referencePaths.length > 0 ? `\n参考图路径：${referencePaths.join(', ')}` : '';
+    const agyText = `请使用内置 image-generator 为项目《${projectId}》（${episodeId}）生成「${action.title}」，保存至 \`projects/${projectId}/${outRel}\` 并同步回填 bible.json / storyboard.json / gemini_coach.json。${refNote}\nPrompt:\n${finalPrompt}`;
+    if (sendInstructionToAntigravityHost(agyText)) {
+      onNotify(
+        isZh
+          ? '✓ 已派发至 Antigravity 对话生图（若当前为全屏插件页，已自动在同项目开启后台会话执行）'
+          : '✓ Sent to Antigravity image-generator!',
+      );
+    } else {
+      void navigator.clipboard?.writeText(agyText);
+      onNotify(isZh ? '✓ 已复制生图任务指令，发给 Antigravity 即可直接出图落盘' : '✓ Copied!');
+    }
+  };
+
+  const handlePullFlowImage = async (action: CoachStepActionCard): Promise<void> => {
+    if (!activeStep) return;
+    if (!bridgeStatus?.connected) {
+      onOpenBridgeModal();
+      return;
+    }
+    setRunningActionId(action.id);
+    try {
+      const matchedShot = resolveShotForCoachAction(action, storyboard);
+      const res = await pullConnectorPageApi(projectId, {
+        episodeId,
+        connector: 'flow',
+        targetRole: action.targetRole ?? 'shot_keyframe_a',
+        targetEntityId: action.targetEntityId,
+        shotId: matchedShot?.id,
+        stepNumber: activeStep.stepNumber,
+        actionId: action.id,
+      });
+      const refreshed = await fetchCoachSessionApi(projectId, episodeId).catch(() => null);
+      if (refreshed) onSessionChange(refreshed);
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `吸取 Flow 图片失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to pull from Flow: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setRunningActionId(null);
     }
   };
 
@@ -1002,6 +1229,16 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     }
 
     try {
+      if (bridgeStatus?.connected && matchedShot) {
+        const res = await dispatchFlowVideoApi(projectId, {
+          episodeId,
+          shotId: matchedShot.id,
+          prompt: action.promptOrCode,
+          async: true,
+        });
+        onNotify(res.message);
+        return;
+      }
       const flowRes = await openFlowWithPromptApi({
         projectId,
         episodeId,
@@ -1009,7 +1246,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
         prompt: action.promptOrCode,
       });
       if (!flowRes.openedViaBridge) {
-        window.open('https://labs.google/fx/tools/flow', '_blank', 'noopener,noreferrer');
+        window.open('https://flow.google.com/', '_blank', 'noopener,noreferrer');
       }
       onNotify(
         flowRes.message ||
@@ -1018,8 +1255,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               ? `已复制 Veo 3.1 提示词并锁定镜头 ${matchedShot.id} 自动入库`
               : `Prompt copied & auto-ingest armed for ${matchedShot.id}`
             : isZh
-              ? '已打开 Google Flow 并复制运镜提示词'
-              : 'Opened Google Flow & copied prompt'),
+              ? '已打开 https://flow.google.com/ 并复制运镜提示词'
+              : 'Opened flow.google.com & copied prompt'),
       );
     } catch (err) {
       onNotify(
@@ -1200,6 +1437,15 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
 
           <button
             type="button"
+            className={`sc-btn sc-btn--ghost sc-btn--sm${showMusicPanelOverride ? ' sc-btn--success' : ''}`}
+            onClick={() => setShowMusicPanelOverride((v) => !v)}
+          >
+            <Music size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isZh ? 'Flow Music 配乐台' : 'Flow Music'}</span>
+          </button>
+
+          <button
+            type="button"
             className="sc-btn sc-btn--ghost sc-btn--sm"
             onClick={onSwitchToClassic}
           >
@@ -1208,6 +1454,21 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Four-Connector Live Status & One-Click Pull Dock */}
+      <ConnectorStatusDock
+        projectId={projectId}
+        episodeId={episodeId}
+        stepNumber={activeStep.stepNumber}
+        bridgeStatus={bridgeStatus}
+        isZh={isZh}
+        onOpenBridgeModal={onOpenBridgeModal}
+        onPullCompleted={async () => {
+          const next = await fetchCoachSessionApi(projectId, episodeId).catch(() => null);
+          if (next) onSessionChange(next);
+        }}
+        onNotify={onNotify}
+      />
 
       {/* Main Two-Column Ledger + Streaming Desk */}
       <div className="sc-coach-body">
@@ -1240,7 +1501,6 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                 <div className="sc-coach-group__list">
                   {grp.items.map((step) => {
                     const isCurrentView = step.stepNumber === activeStep.stepNumber;
-                    const isLocked = step.status === 'locked';
                     const isCompleted = step.status === 'completed';
                     const isStepStreaming = Boolean(
                       streaming && streaming.stepNumber === step.stepNumber,
@@ -1251,20 +1511,17 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       <button
                         key={step.stepNumber}
                         type="button"
-                        disabled={isLocked}
                         aria-current={isCurrentView ? 'step' : undefined}
                         className={`sc-coach-step-item${
                           isCurrentView ? ' sc-coach-step-item--viewing' : ''
                         }${isCompleted ? ' sc-coach-step-item--completed' : ''}${
                           step.status === 'active' ? ' sc-coach-step-item--active' : ''
-                        }${isLocked ? ' sc-coach-step-item--locked' : ''}`}
+                        }`}
                         onClick={() => void handleSelectStep(step)}
                       >
                         <span className="sc-coach-step-item__marker" aria-hidden="true">
                           {isCompleted ? (
                             <CheckCircle2 size={14} strokeWidth={1.75} />
-                          ) : isLocked ? (
-                            <Lock size={13} strokeWidth={1.75} />
                           ) : isStepStreaming ? (
                             <RefreshCw size={13} strokeWidth={1.75} className="sc-icon-spin" />
                           ) : (
@@ -1614,6 +1871,34 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               </div>
             ) : null}
 
+            {/* Inline Interactive Studio Stations (No more passive read-only steps!) */}
+            {activeStep.stepNumber <= 2 && blueprint ? (
+              <DramaticSpineEditorStation
+                projectId={projectId}
+                episodeId={episodeId}
+                blueprint={blueprint}
+                isZh={isZh}
+                onBlueprintSaved={(res) => {
+                  if (res.coachSession) onSessionChange(res.coachSession);
+                  onBlueprintSaved?.(res);
+                }}
+                onNotify={onNotify}
+              />
+            ) : null}
+
+            {(activeStep.stepNumber >= 10 || showMusicPanelOverride) ? (
+              <FlowMusicStudioStation
+                projectId={projectId}
+                episodeId={episodeId}
+                blueprint={blueprint}
+                storyboard={storyboard}
+                bridgeStatus={bridgeStatus}
+                isZh={isZh}
+                onOpenBridgeModal={onOpenBridgeModal}
+                onNotify={onNotify}
+              />
+            ) : null}
+
             {/* Step One-Click Execution Action Cards */}
             {activeStep.actions.length > 0 ? (
               <div className="sc-coach-actions-section">
@@ -1621,8 +1906,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                   <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     {isZh
-                      ? `本步可执行动作卡 (${activeStep.actions.length})`
-                      : `Step Action Cards (${activeStep.actions.length})`}
+                      ? `本步可执行动作卡与选片灯箱 (${activeStep.actions.length})`
+                      : `Step Action Cards & Candidate Lightbox (${activeStep.actions.length})`}
                   </span>
                 </div>
 
@@ -1639,8 +1924,15 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       storyboard={storyboard}
                       availableBlockouts={availableBlockouts}
                       isRunning={runningActionId === action.id}
+                      onExecuteFlowImage={handleExecuteFlowImage}
+                      onExecuteAntigravityImage={handleExecuteAntigravityImage}
+                      onPullFlowImage={handlePullFlowImage}
+                      onResetAction={handleResetAction}
                       onExecuteImage={handleExecuteImage}
                       onExecuteFlow={handleExecuteFlow}
+                      onCandidateSelected={(nextCoach) => {
+                        if (nextCoach) onSessionChange(nextCoach);
+                      }}
                       onOpenBridgeModal={onOpenBridgeModal}
                       onJumpToTab={onJumpToTab}
                       onNotify={onNotify}
@@ -1695,7 +1987,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
             </details>
           </div>
 
-          {/* Bottom Co-Pilot Interaction Bar */}
+          {/* Bottom Co-Pilot Interaction Bar (Zero-Blocking Step Advance + Antigravity Direct) */}
           <div className="sc-coach-copilot-bar">
             <form className="sc-coach-ask-form" onSubmit={(e) => void handleAsk(e)}>
               <input
@@ -1704,13 +1996,26 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                 onChange={(e) => setAskInput(e.target.value)}
                 placeholder={
                   isZh
-                    ? `针对 Step ${activeStep.stepNumber} 向 Gemini 追问或提出微调要求…`
-                    : `Ask Gemini to refine Step ${activeStep.stepNumber} details…`
+                    ? `输入本步修改想法，一键直发 Antigravity 或异步发给 Gemini…`
+                    : `Type instructions for Antigravity or async Gemini…`
                 }
               />
               <button
-                type="submit"
+                type="button"
                 className="sc-btn"
+                onClick={handleSendToAntigravity}
+                title={
+                  isZh
+                    ? '零超时直接发往 Antigravity 总导演会话修改本地工程'
+                    : 'Send directly to Antigravity host conversation'
+                }
+              >
+                <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '发给 Antigravity' : 'Ask Antigravity'}</span>
+              </button>
+              <button
+                type="submit"
+                className="sc-btn sc-btn--ghost"
                 disabled={!askInput.trim() || askingBusy || advancingBusy}
               >
                 {askingBusy ? (
@@ -1723,7 +2028,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                 ) : (
                   <Send size={13} strokeWidth={1.75} aria-hidden="true" />
                 )}
-                <span>{isZh ? '发送给 Gemini' : 'Ask Gemini'}</span>
+                <span>{isZh ? '异步发 Gemini' : 'Async Gemini'}</span>
               </button>
             </form>
 
@@ -1742,7 +2047,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               <button
                 type="button"
                 className="sc-btn sc-btn--primary sc-coach-advance-btn"
-                disabled={advancingBusy || askingBusy}
+                disabled={advancingBusy}
                 onClick={() => void handleAdvanceStep()}
               >
                 {advancingBusy ? (
@@ -1758,25 +2063,21 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                   <Film size={14} strokeWidth={1.75} aria-hidden="true" />
                 )}
                 <span>
-                  {advancingBusy
+                  {isReviewingPastCompleted && latestActiveStep
                     ? isZh
-                      ? '正在请求 Gemini 展开下一步…'
-                      : 'Loading Next Step…'
-                    : isReviewingPastCompleted && latestActiveStep
+                      ? `返回当前工位 Step ${latestActiveStep.stepNumber}`
+                      : `Return to Step ${latestActiveStep.stepNumber}`
+                    : allStepsCompleted
                       ? isZh
-                        ? `返回当前最新 Step ${latestActiveStep.stepNumber}`
-                        : `Return to Active Step ${latestActiveStep.stepNumber}`
-                      : allStepsCompleted
+                        ? '全流程已完成 · 去导出成片'
+                        : 'All Done · Export Final Cut'
+                      : hasNextStep
                         ? isZh
-                          ? '全流程已完成 · 去导出成片'
-                          : 'All Done · Export Final Cut'
-                        : hasNextStep
-                          ? isZh
-                            ? `第 ${activeStep.stepNumber} 步搞定 → 请 Gemini 指导下一步`
-                            : `Step ${activeStep.stepNumber} Done → Next Step`
-                          : isZh
-                            ? '收官确认 → 去分镜 / 导出成片'
-                            : 'Complete & Export Final Cut'}
+                          ? `✓ 拍板本步 → 秒进第 ${activeStep.stepNumber + 1} 步`
+                          : `✓ Approve → Step ${activeStep.stepNumber + 1}`
+                        : isZh
+                          ? '收官确认 → 去分镜 / 导出成片'
+                          : 'Complete & Export Final Cut'}
                 </span>
               </button>
             </div>

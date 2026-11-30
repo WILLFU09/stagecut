@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { WebSocket, type RawData, type WebSocketServer } from 'ws';
-import type { GeminiBridgeStatus, WsMessage } from '../../shared/types';
+import type {
+  CoachTargetRole,
+  ConnectorServiceStatus,
+  ExternalConnectorId,
+  ExternalConnectorJob,
+  ExternalConnectorJobKind,
+  GeminiBridgeStatus,
+  WsMessage,
+} from '../../shared/types';
 import type { ServerContext } from '../index';
 import { REPO_ROOT } from './projectStore';
 
@@ -15,6 +23,15 @@ export interface GeminiAttachmentPayload {
 export interface GeminiGeneratedImagePayload {
   mimeType: string;
   dataBase64: string;
+  fileName?: string;
+}
+
+export interface GeneratedBinaryPayload {
+  mimeType: string;
+  dataBase64: string;
+  fileName?: string;
+  title?: string;
+  durationSec?: number;
 }
 
 export interface SendPromptToGeminiWebOptions {
@@ -41,6 +58,49 @@ export interface OpenFlowWithPromptOptions {
   episodeId?: string;
   shotId?: string;
   prompt: string;
+  aspectRatio?: string;
+  attachments?: GeminiAttachmentPayload[];
+  mode?: 'image' | 'video';
+}
+
+export interface FlowImageTurnResult {
+  imagesBase64: GeminiGeneratedImagePayload[];
+  openedOnly?: boolean;
+  tabUrl?: string;
+  message?: string;
+}
+
+export interface FlowVideoTurnResult {
+  videosBase64: GeneratedBinaryPayload[];
+  openedOnly?: boolean;
+  tabUrl?: string;
+  message?: string;
+}
+
+export interface FlowMusicTurnResult {
+  tracksBase64: GeneratedBinaryPayload[];
+  openedOnly?: boolean;
+  tabUrl?: string;
+  message?: string;
+}
+
+export interface PullPageAssetsResult {
+  connector: ExternalConnectorId;
+  markdown?: string;
+  tabUrl?: string;
+  imagesBase64: GeminiGeneratedImagePayload[];
+  videosBase64: GeneratedBinaryPayload[];
+  tracksBase64: GeneratedBinaryPayload[];
+  colabState?: 'idle' | 'running' | 'completed' | 'error';
+  message?: string;
+}
+
+export interface PassiveMediaCaptureEvent {
+  connector: ExternalConnectorId;
+  tabUrl?: string;
+  imagesBase64: GeminiGeneratedImagePayload[];
+  videosBase64: GeneratedBinaryPayload[];
+  tracksBase64: GeneratedBinaryPayload[];
 }
 
 interface PendingPromptRpc {
@@ -57,6 +117,17 @@ interface PendingPromptRpc {
   onTurnComplete?: (result: GeminiWebTurnResult) => void | Promise<void>;
 }
 
+interface PendingGenericRpc<T> {
+  requestId: string;
+  connector: ExternalConnectorId;
+  timeoutMs: number;
+  resolve: (value: T) => void;
+  reject: (err: Error) => void;
+  inactivityTimer: NodeJS.Timeout;
+  hardTimer: NodeJS.Timeout;
+  jobId?: string;
+}
+
 interface PendingSimpleRpc<T> {
   requestId: string;
   resolve: (value: T) => void;
@@ -64,27 +135,60 @@ interface PendingSimpleRpc<T> {
   timer: NodeJS.Timeout;
 }
 
+export const CONNECTOR_DEFAULT_URLS: Record<ExternalConnectorId, string> = {
+  flow: 'https://flow.google.com/',
+  flow_music: 'https://www.flowmusic.app/?utm_source=flow',
+  gemini: 'https://gemini.google.com/app',
+  colab: 'https://colab.research.google.com/',
+};
+
+const CONNECTOR_LABELS_ZH: Record<ExternalConnectorId, string> = {
+  flow: 'Google Flow 生图/视频',
+  flow_music: 'Flow Music 配乐台',
+  gemini: 'Gemini 副驾驶',
+  colab: 'Google Colab 算力',
+};
+
 const EXTENSION_DIR_PATH = path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge');
 
 const attachedWss = new WeakSet<WebSocketServer>();
 let activeContext: ServerContext | null = null;
 let activeBridgeSocket: WebSocket | null = null;
 let pingIntervalTimer: NodeJS.Timeout | null = null;
+let passiveMediaHandler: ((event: PassiveMediaCaptureEvent) => Promise<void> | void) | null = null;
 
 const pendingPromptRpcs = new Map<string, PendingPromptRpc>();
+const pendingFlowImageRpcs = new Map<string, PendingGenericRpc<FlowImageTurnResult>>();
+const pendingFlowVideoRpcs = new Map<string, PendingGenericRpc<FlowVideoTurnResult>>();
+const pendingFlowMusicRpcs = new Map<string, PendingGenericRpc<FlowMusicTurnResult>>();
+const pendingPullRpcs = new Map<string, PendingGenericRpc<PullPageAssetsResult>>();
 const pendingOpenGeminiRpcs = new Map<
   string,
   PendingSimpleRpc<{ ok: boolean; tabUrl?: string }>
+>();
+const pendingOpenConnectorRpcs = new Map<
+  string,
+  PendingSimpleRpc<{ ok: boolean; connector: ExternalConnectorId; tabUrl?: string; message?: string }>
 >();
 const pendingFlowRpcs = new Map<
   string,
   PendingSimpleRpc<{ ok: boolean; openedViaBridge: boolean; message?: string }>
 >();
 
+const connectorJobs = new Map<string, ExternalConnectorJob>();
+
 let bridgeStatus: GeminiBridgeStatus = {
   connected: false,
   geminiTabOpen: false,
   geminiLoggedIn: false,
+  geminiThinking: false,
+  flowTabOpen: false,
+  flowReady: false,
+  flowMusicTabOpen: false,
+  flowMusicReady: false,
+  colabTabOpen: false,
+  colabReady: false,
+  colabRuntimeState: 'idle',
   extensionDirPath: EXTENSION_DIR_PATH,
   busy: false,
   updatedAt: new Date().toISOString(),
@@ -98,34 +202,226 @@ function asOptionalString(val: unknown): string | undefined {
   return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
 }
 
+function isConnectorId(val: unknown): val is ExternalConnectorId {
+  return val === 'flow' || val === 'flow_music' || val === 'gemini' || val === 'colab';
+}
+
 function formatBridgeError(rawError: string): string {
   const trimmed = rawError.trim();
   if (!trimmed) {
-    return '网页 Gemini 返回未知错误';
+    return '外联页面返回未知错误';
   }
   if (trimmed === 'GEMINI_NOT_LOGGED_IN' || trimmed.includes('GEMINI_NOT_LOGGED_IN')) {
-    return 'GEMINI_NOT_LOGGED_IN: 请先在 Chrome/Edge 打开 gemini.google.com 并登录您的 Google 账号后再试';
+    return 'GEMINI_NOT_LOGGED_IN: 请先在 Chrome/Edge 打开 gemini.google.com 并登录 Google 账号';
+  }
+  if (trimmed === 'FLOW_NOT_LOGGED_IN' || trimmed.includes('FLOW_NOT_LOGGED_IN')) {
+    return '请先在浏览器打开 https://flow.google.com/ 登录 Google 账号后再试';
+  }
+  if (trimmed === 'FLOW_MUSIC_NOT_READY' || trimmed.includes('FLOW_MUSIC_NOT_READY')) {
+    return '请先在浏览器打开 https://www.flowmusic.app/ 登录并进入创作台后再试';
   }
   return trimmed;
+}
+
+export function setPassiveMediaIngestHandler(
+  handler: ((event: PassiveMediaCaptureEvent) => Promise<void> | void) | null,
+): void {
+  passiveMediaHandler = handler;
+}
+
+export function createConnectorJob(params: {
+  connector: ExternalConnectorId;
+  kind: ExternalConnectorJobKind;
+  projectId: string;
+  episodeId: string;
+  stepNumber?: number;
+  actionId?: string;
+  targetRole?: CoachTargetRole;
+  targetEntityId?: string;
+  shotId?: string;
+  title: string;
+  progressText?: string;
+}): ExternalConnectorJob {
+  const nowIso = new Date().toISOString();
+  const job: ExternalConnectorJob = {
+    id: `cjob_${randomUUID().slice(0, 10)}`,
+    connector: params.connector,
+    kind: params.kind,
+    status: 'running',
+    projectId: params.projectId,
+    episodeId: params.episodeId,
+    stepNumber: params.stepNumber,
+    actionId: params.actionId,
+    targetRole: params.targetRole,
+    targetEntityId: params.targetEntityId,
+    shotId: params.shotId,
+    title: params.title,
+    progressText: params.progressText ?? '已下发至后台浏览器连接器…',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  connectorJobs.set(job.id, job);
+  // Prune old completed/failed jobs above 32 entries
+  if (connectorJobs.size > 32) {
+    const sorted = Array.from(connectorJobs.values()).sort((a, b) =>
+      a.updatedAt.localeCompare(b.updatedAt),
+    );
+    for (const old of sorted) {
+      if (connectorJobs.size <= 24) break;
+      if (old.status === 'completed' || old.status === 'failed') {
+        connectorJobs.delete(old.id);
+      }
+    }
+  }
+  broadcastJobUpdate(job);
+  broadcastBridgeStatus();
+  return job;
+}
+
+export function updateConnectorJob(
+  jobId: string,
+  patch: Partial<Omit<ExternalConnectorJob, 'id' | 'createdAt'>>,
+): ExternalConnectorJob | null {
+  const existing = connectorJobs.get(jobId);
+  if (!existing) return null;
+  const updated: ExternalConnectorJob = {
+    ...existing,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  connectorJobs.set(jobId, updated);
+  broadcastJobUpdate(updated);
+  broadcastBridgeStatus();
+  return updated;
+}
+
+export function listConnectorJobs(projectId?: string): ExternalConnectorJob[] {
+  const all = Array.from(connectorJobs.values()).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  if (!projectId) return all;
+  return all.filter((j) => j.projectId === projectId);
+}
+
+function broadcastJobUpdate(job: ExternalConnectorJob): void {
+  activeContext?.broadcastWs({
+    type: 'connector:job_updated',
+    projectId: job.projectId,
+    episodeId: job.episodeId,
+    shotId: job.shotId,
+    message: job.progressText,
+    payload: { job },
+  });
+}
+
+function buildConnectorSummaryMap(connected: boolean): Record<ExternalConnectorId, ConnectorServiceStatus> {
+  const jobs = Array.from(connectorJobs.values());
+  const countActive = (c: ExternalConnectorId): number =>
+    jobs.filter((j) => j.connector === c && (j.status === 'queued' || j.status === 'running' || j.status === 'thinking')).length;
+
+  const flowCount = countActive('flow') + pendingFlowImageRpcs.size + pendingFlowVideoRpcs.size;
+  const musicCount = countActive('flow_music') + pendingFlowMusicRpcs.size;
+  const geminiCount = countActive('gemini') + pendingPromptRpcs.size;
+  const colabCount =
+    countActive('colab') + (bridgeStatus.colabRuntimeState === 'running' ? 1 : 0);
+
+  return {
+    flow: {
+      id: 'flow',
+      labelZh: CONNECTOR_LABELS_ZH.flow,
+      url: bridgeStatus.flowActiveUrl || CONNECTOR_DEFAULT_URLS.flow,
+      tabOpen: connected && Boolean(bridgeStatus.flowTabOpen),
+      ready: connected && Boolean(bridgeStatus.flowReady || bridgeStatus.flowTabOpen),
+      busy: flowCount > 0,
+      activeTaskCount: flowCount,
+      statusText: !connected
+        ? '扩展未联机'
+        : bridgeStatus.flowTabOpen
+          ? flowCount > 0
+            ? 'Flow 正在生成候选…'
+            : '已就绪 (flow.google.com)'
+          : '点击打开 flow.google.com',
+    },
+    flow_music: {
+      id: 'flow_music',
+      labelZh: CONNECTOR_LABELS_ZH.flow_music,
+      url: bridgeStatus.flowMusicActiveUrl || CONNECTOR_DEFAULT_URLS.flow_music,
+      tabOpen: connected && Boolean(bridgeStatus.flowMusicTabOpen),
+      ready: connected && Boolean(bridgeStatus.flowMusicReady || bridgeStatus.flowMusicTabOpen),
+      busy: musicCount > 0,
+      activeTaskCount: musicCount,
+      statusText: !connected
+        ? '扩展未联机'
+        : bridgeStatus.flowMusicTabOpen
+          ? musicCount > 0
+            ? '正在合成候选配乐…'
+            : '已就绪 (flowmusic.app)'
+          : '点击打开 flowmusic.app',
+    },
+    gemini: {
+      id: 'gemini',
+      labelZh: CONNECTOR_LABELS_ZH.gemini,
+      url: bridgeStatus.activeConversationUrl || CONNECTOR_DEFAULT_URLS.gemini,
+      tabOpen: connected && bridgeStatus.geminiTabOpen,
+      ready: connected && bridgeStatus.geminiLoggedIn,
+      busy: geminiCount > 0,
+      activeTaskCount: geminiCount,
+      statusText: !connected
+        ? '扩展未联机'
+        : bridgeStatus.geminiThinking
+          ? 'Gemini 深度思考中…'
+          : geminiCount > 0
+            ? 'Gemini 正在输出…'
+            : bridgeStatus.geminiLoggedIn
+              ? '已联机就绪'
+              : '点击打开并登录 Gemini',
+    },
+    colab: {
+      id: 'colab',
+      labelZh: CONNECTOR_LABELS_ZH.colab,
+      url: bridgeStatus.colabActiveUrl || CONNECTOR_DEFAULT_URLS.colab,
+      tabOpen: connected && Boolean(bridgeStatus.colabTabOpen),
+      ready: connected && Boolean(bridgeStatus.colabReady || bridgeStatus.colabTabOpen),
+      busy: colabCount > 0,
+      activeTaskCount: colabCount,
+      statusText: !connected
+        ? '扩展未联机'
+        : bridgeStatus.colabRuntimeState === 'running'
+          ? 'Colab 算力运行中…'
+          : bridgeStatus.colabTabOpen
+            ? 'Colab 已打开'
+            : '点击打开 Colab 精修',
+    },
+  };
 }
 
 export function isGeminiBridgeSocketRequest(request?: IncomingMessage): boolean {
   try {
     const urlObj = new URL(request?.url ?? '/ws', 'http://127.0.0.1:3210');
-    return urlObj.searchParams.get('role') === 'gemini-bridge';
+    const role = urlObj.searchParams.get('role');
+    return role === 'gemini-bridge' || role === 'stagecut-connector';
   } catch {
     return false;
   }
 }
 
 export function getBridgeStatus(): GeminiBridgeStatus {
+  const connected =
+    bridgeStatus.connected &&
+    activeBridgeSocket !== null &&
+    activeBridgeSocket.readyState === WebSocket.OPEN;
+  const connectors = buildConnectorSummaryMap(connected);
+  const anyBusy =
+    pendingPromptRpcs.size > 0 ||
+    pendingFlowImageRpcs.size > 0 ||
+    pendingFlowVideoRpcs.size > 0 ||
+    pendingFlowMusicRpcs.size > 0;
   return {
     ...bridgeStatus,
-    connected:
-      bridgeStatus.connected &&
-      activeBridgeSocket !== null &&
-      activeBridgeSocket.readyState === WebSocket.OPEN,
-    busy: pendingPromptRpcs.size > 0,
+    connected,
+    busy: anyBusy,
+    connectors,
+    activeJobs: listConnectorJobs().slice(0, 12),
     extensionDirPath: EXTENSION_DIR_PATH,
   };
 }
@@ -165,7 +461,7 @@ function sendRawToBridge(payload: Record<string, unknown>): boolean {
   }
 }
 
-function clearPromptRpcTimers(entry: PendingPromptRpc): void {
+function clearPromptRpcTimers(entry: { inactivityTimer: NodeJS.Timeout; hardTimer: NodeJS.Timeout }): void {
   clearTimeout(entry.inactivityTimer);
   clearTimeout(entry.hardTimer);
 }
@@ -177,9 +473,34 @@ function rejectAllPendingRpcs(reason: string): void {
     pendingPromptRpcs.delete(reqId);
     entry.reject(err);
   }
+  for (const [reqId, entry] of pendingFlowImageRpcs.entries()) {
+    clearPromptRpcTimers(entry);
+    pendingFlowImageRpcs.delete(reqId);
+    entry.reject(err);
+  }
+  for (const [reqId, entry] of pendingFlowVideoRpcs.entries()) {
+    clearPromptRpcTimers(entry);
+    pendingFlowVideoRpcs.delete(reqId);
+    entry.reject(err);
+  }
+  for (const [reqId, entry] of pendingFlowMusicRpcs.entries()) {
+    clearPromptRpcTimers(entry);
+    pendingFlowMusicRpcs.delete(reqId);
+    entry.reject(err);
+  }
+  for (const [reqId, entry] of pendingPullRpcs.entries()) {
+    clearPromptRpcTimers(entry);
+    pendingPullRpcs.delete(reqId);
+    entry.reject(err);
+  }
   for (const [reqId, entry] of pendingOpenGeminiRpcs.entries()) {
     clearTimeout(entry.timer);
     pendingOpenGeminiRpcs.delete(reqId);
+    entry.reject(err);
+  }
+  for (const [reqId, entry] of pendingOpenConnectorRpcs.entries()) {
+    clearTimeout(entry.timer);
+    pendingOpenConnectorRpcs.delete(reqId);
     entry.reject(err);
   }
   for (const [reqId, entry] of pendingFlowRpcs.entries()) {
@@ -196,9 +517,32 @@ function parseImagesArray(raw: unknown): GeminiGeneratedImagePayload[] {
     if (!isRecord(item)) continue;
     const mimeType = asOptionalString(item.mimeType) ?? 'image/png';
     const dataBase64 = asOptionalString(item.dataBase64);
+    const fileName = asOptionalString(item.fileName);
     if (dataBase64) {
-      result.push({ mimeType, dataBase64 });
+      result.push({ mimeType, dataBase64, fileName });
     }
+  }
+  return result;
+}
+
+function parseBinariesArray(raw: unknown, defaultMime: string): GeneratedBinaryPayload[] {
+  if (!Array.isArray(raw)) return [];
+  const result: GeneratedBinaryPayload[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const mimeType = asOptionalString(item.mimeType) ?? defaultMime;
+    const dataBase64 = asOptionalString(item.dataBase64);
+    if (!dataBase64) continue;
+    result.push({
+      mimeType,
+      dataBase64,
+      fileName: asOptionalString(item.fileName),
+      title: asOptionalString(item.title),
+      durationSec:
+        typeof item.durationSec === 'number' && Number.isFinite(item.durationSec)
+          ? item.durationSec
+          : undefined,
+    });
   }
   return result;
 }
@@ -211,8 +555,9 @@ function scheduleInactivityTimer(entry: PendingPromptRpc): NodeJS.Timeout {
     pendingPromptRpcs.delete(entry.requestId);
     bridgeStatus = {
       ...bridgeStatus,
+      geminiThinking: false,
       busy: pendingPromptRpcs.size > 0,
-      lastError: '网页 Gemini 响应超时，请确认浏览器标签页网络正常且已登录。',
+      lastError: '网页 Gemini 静默等待超时，可点击「吸取当前页结果」直接拉取已生成内容。',
       updatedAt: new Date().toISOString(),
     };
     broadcastBridgeStatus();
@@ -220,6 +565,120 @@ function scheduleInactivityTimer(entry: PendingPromptRpc): NodeJS.Timeout {
   }, entry.timeoutMs);
   timer.unref?.();
   return timer;
+}
+
+function scheduleGenericInactivityTimer<T>(
+  map: Map<string, PendingGenericRpc<T>>,
+  entry: PendingGenericRpc<T>,
+  timeoutLabel: string,
+): NodeJS.Timeout {
+  const timer = setTimeout(() => {
+    const active = map.get(entry.requestId);
+    if (!active) return;
+    clearPromptRpcTimers(active);
+    map.delete(entry.requestId);
+    if (active.jobId) {
+      updateConnectorJob(active.jobId, {
+        status: 'failed',
+        progressText: timeoutLabel,
+        errorMessage: timeoutLabel,
+      });
+    }
+    broadcastBridgeStatus();
+    active.reject(new Error(timeoutLabel));
+  }, entry.timeoutMs);
+  timer.unref?.();
+  return timer;
+}
+
+function refreshRpcInactivityById(requestId: string, statusText?: string, isThinking?: boolean): void {
+  const promptEntry = pendingPromptRpcs.get(requestId);
+  if (promptEntry) {
+    clearTimeout(promptEntry.inactivityTimer);
+    promptEntry.inactivityTimer = scheduleInactivityTimer(promptEntry);
+    bridgeStatus = {
+      ...bridgeStatus,
+      geminiThinking: Boolean(isThinking),
+      updatedAt: new Date().toISOString(),
+    };
+    broadcastBridgeStatus();
+  }
+
+  const refreshMap = <T>(map: Map<string, PendingGenericRpc<T>>, label: string): void => {
+    const item = map.get(requestId);
+    if (!item) return;
+    clearTimeout(item.inactivityTimer);
+    item.inactivityTimer = scheduleGenericInactivityTimer(map, item, label);
+    if (item.jobId && statusText) {
+      updateConnectorJob(item.jobId, {
+        status: isThinking ? 'thinking' : 'running',
+        progressText: statusText,
+      });
+    }
+  };
+
+  refreshMap(pendingFlowImageRpcs, 'Flow 生图等待超时，可在候选栏点击「吸取 Flow 页面新图」直接拉回');
+  refreshMap(pendingFlowVideoRpcs, 'Flow 视频渲染耗时较长，完成后将自动回传或可点击吸取');
+  refreshMap(pendingFlowMusicRpcs, 'Flow Music 配乐合成等待超时，可点击「吸取页面音轨」直接拉回');
+}
+
+function applyIncomingBridgeStateFields(parsed: Record<string, unknown>, clearError = false): void {
+  const colabStateRaw = asOptionalString(parsed.colabRuntimeState);
+  const colabRuntimeState: GeminiBridgeStatus['colabRuntimeState'] =
+    colabStateRaw === 'running' || colabStateRaw === 'completed' || colabStateRaw === 'error'
+      ? colabStateRaw
+      : colabStateRaw === 'idle'
+        ? 'idle'
+        : bridgeStatus.colabRuntimeState;
+
+  bridgeStatus = {
+    ...bridgeStatus,
+    connected: true,
+    extensionVersion:
+      asOptionalString(parsed.version) ??
+      asOptionalString(parsed.extensionVersion) ??
+      bridgeStatus.extensionVersion,
+    geminiTabOpen:
+      typeof parsed.geminiTabOpen === 'boolean' ? parsed.geminiTabOpen : bridgeStatus.geminiTabOpen,
+    geminiLoggedIn:
+      typeof parsed.geminiLoggedIn === 'boolean'
+        ? parsed.geminiLoggedIn
+        : bridgeStatus.geminiLoggedIn,
+    geminiThinking:
+      typeof parsed.geminiThinking === 'boolean'
+        ? parsed.geminiThinking
+        : bridgeStatus.geminiThinking,
+    activeConversationUrl:
+      asOptionalString(parsed.activeConversationUrl) ?? bridgeStatus.activeConversationUrl,
+    flowTabOpen:
+      typeof parsed.flowTabOpen === 'boolean' ? parsed.flowTabOpen : bridgeStatus.flowTabOpen,
+    flowReady: typeof parsed.flowReady === 'boolean' ? parsed.flowReady : bridgeStatus.flowReady,
+    flowActiveUrl: asOptionalString(parsed.flowActiveUrl) ?? bridgeStatus.flowActiveUrl,
+    flowMusicTabOpen:
+      typeof parsed.flowMusicTabOpen === 'boolean'
+        ? parsed.flowMusicTabOpen
+        : bridgeStatus.flowMusicTabOpen,
+    flowMusicReady:
+      typeof parsed.flowMusicReady === 'boolean'
+        ? parsed.flowMusicReady
+        : bridgeStatus.flowMusicReady,
+    flowMusicActiveUrl:
+      asOptionalString(parsed.flowMusicActiveUrl) ?? bridgeStatus.flowMusicActiveUrl,
+    colabTabOpen:
+      typeof parsed.colabTabOpen === 'boolean' ? parsed.colabTabOpen : bridgeStatus.colabTabOpen,
+    colabReady:
+      typeof parsed.colabReady === 'boolean' ? parsed.colabReady : bridgeStatus.colabReady,
+    colabActiveUrl: asOptionalString(parsed.colabActiveUrl) ?? bridgeStatus.colabActiveUrl,
+    colabRuntimeState,
+    lastError: clearError
+      ? undefined
+      : typeof parsed.error === 'string' && parsed.error.trim()
+        ? formatBridgeError(parsed.error)
+        : typeof parsed.lastError === 'string'
+          ? parsed.lastError.trim() || undefined
+          : bridgeStatus.lastError,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function handleBridgeMessage(rawData: RawData): void {
@@ -245,36 +704,23 @@ function handleBridgeMessage(rawData: RawData): void {
   const msgType = asOptionalString(parsed.type);
   if (!msgType) return;
 
-  if (msgType === 'bridge:hello' || msgType === 'bridge:state_update' || msgType === 'bridge:pong') {
-    bridgeStatus = {
-      ...bridgeStatus,
-      connected: true,
-      extensionVersion:
-        asOptionalString(parsed.version) ??
-        asOptionalString(parsed.extensionVersion) ??
-        bridgeStatus.extensionVersion,
-      geminiTabOpen:
-        typeof parsed.geminiTabOpen === 'boolean'
-          ? parsed.geminiTabOpen
-          : bridgeStatus.geminiTabOpen,
-      geminiLoggedIn:
-        typeof parsed.geminiLoggedIn === 'boolean'
-          ? parsed.geminiLoggedIn
-          : bridgeStatus.geminiLoggedIn,
-      activeConversationUrl:
-        asOptionalString(parsed.activeConversationUrl) ?? bridgeStatus.activeConversationUrl,
-      busy: pendingPromptRpcs.size > 0,
-      lastError:
-        msgType === 'bridge:hello'
-          ? undefined
-          : typeof parsed.error === 'string' && parsed.error.trim()
-            ? formatBridgeError(parsed.error)
-            : typeof parsed.lastError === 'string'
-              ? parsed.lastError.trim() || undefined
-              : bridgeStatus.lastError,
-      updatedAt: new Date().toISOString(),
-    };
+  if (
+    msgType === 'bridge:hello' ||
+    msgType === 'bridge:state_update' ||
+    msgType === 'bridge:pong'
+  ) {
+    applyIncomingBridgeStateFields(parsed, msgType === 'bridge:hello');
     broadcastBridgeStatus();
+    return;
+  }
+
+  if (msgType === 'bridge:thinking_heartbeat' || msgType === 'bridge:job_progress') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const statusText = asOptionalString(parsed.statusText) ?? asOptionalString(parsed.message);
+    const thinking = parsed.thinking === true || msgType === 'bridge:thinking_heartbeat';
+    if (requestId) {
+      refreshRpcInactivityById(requestId, statusText, thinking);
+    }
     return;
   }
 
@@ -295,13 +741,12 @@ function handleBridgeMessage(rawData: RawData): void {
           : '';
     const conversationUrl = asOptionalString(parsed.conversationUrl);
 
-    if (conversationUrl) {
-      bridgeStatus = {
-        ...bridgeStatus,
-        activeConversationUrl: conversationUrl,
-        updatedAt: new Date().toISOString(),
-      };
-    }
+    bridgeStatus = {
+      ...bridgeStatus,
+      geminiThinking: false,
+      activeConversationUrl: conversationUrl ?? bridgeStatus.activeConversationUrl,
+      updatedAt: new Date().toISOString(),
+    };
 
     if (pending) {
       clearTimeout(pending.inactivityTimer);
@@ -339,6 +784,7 @@ function handleBridgeMessage(rawData: RawData): void {
       ...bridgeStatus,
       geminiTabOpen: true,
       geminiLoggedIn: true,
+      geminiThinking: false,
       activeConversationUrl: conversationUrl ?? bridgeStatus.activeConversationUrl,
       busy: pendingPromptRpcs.size > 0,
       lastError: undefined,
@@ -370,7 +816,7 @@ function handleBridgeMessage(rawData: RawData): void {
     const requestId = asOptionalString(parsed.requestId) ?? '';
     const pending = requestId ? pendingPromptRpcs.get(requestId) : undefined;
     const rawError =
-      asOptionalString(parsed.error) ?? asOptionalString(parsed.message) ?? '网页 Gemini 生成失败';
+      asOptionalString(parsed.error) ?? asOptionalString(parsed.message) ?? '网页生成失败';
     const friendlyError = formatBridgeError(rawError);
 
     if (pending) {
@@ -382,6 +828,7 @@ function handleBridgeMessage(rawData: RawData): void {
       ...bridgeStatus,
       geminiLoggedIn:
         rawError === 'GEMINI_NOT_LOGGED_IN' ? false : bridgeStatus.geminiLoggedIn,
+      geminiThinking: false,
       busy: pendingPromptRpcs.size > 0,
       lastError: friendlyError,
       updatedAt: new Date().toISOString(),
@@ -390,6 +837,179 @@ function handleBridgeMessage(rawData: RawData): void {
 
     if (pending) {
       pending.reject(new Error(friendlyError));
+    }
+    return;
+  }
+
+  if (msgType === 'bridge:flow_images_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingFlowImageRpcs.get(requestId) : undefined;
+    if (pending) {
+      clearPromptRpcTimers(pending);
+      pendingFlowImageRpcs.delete(requestId);
+      const errMsg = asOptionalString(parsed.error);
+      if (parsed.ok === false && errMsg) {
+        const formatted = formatBridgeError(errMsg);
+        if (pending.jobId) {
+          updateConnectorJob(pending.jobId, {
+            status: 'failed',
+            progressText: formatted,
+            errorMessage: formatted,
+          });
+        }
+        pending.reject(new Error(formatted));
+      } else {
+        const imagesBase64 = parseImagesArray(parsed.imagesBase64);
+        bridgeStatus = {
+          ...bridgeStatus,
+          flowTabOpen: true,
+          flowReady: true,
+          flowActiveUrl: asOptionalString(parsed.tabUrl) ?? bridgeStatus.flowActiveUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        broadcastBridgeStatus();
+        pending.resolve({
+          imagesBase64,
+          openedOnly: parsed.openedOnly === true,
+          tabUrl: asOptionalString(parsed.tabUrl),
+          message: asOptionalString(parsed.message),
+        });
+      }
+    }
+    return;
+  }
+
+  if (msgType === 'bridge:flow_video_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingFlowVideoRpcs.get(requestId) : undefined;
+    if (pending) {
+      clearPromptRpcTimers(pending);
+      pendingFlowVideoRpcs.delete(requestId);
+      const errMsg = asOptionalString(parsed.error);
+      if (parsed.ok === false && errMsg) {
+        const formatted = formatBridgeError(errMsg);
+        if (pending.jobId) {
+          updateConnectorJob(pending.jobId, {
+            status: 'failed',
+            progressText: formatted,
+            errorMessage: formatted,
+          });
+        }
+        pending.reject(new Error(formatted));
+      } else {
+        const videosBase64 = parseBinariesArray(parsed.videosBase64, 'video/mp4');
+        bridgeStatus = {
+          ...bridgeStatus,
+          flowTabOpen: true,
+          flowReady: true,
+          flowActiveUrl: asOptionalString(parsed.tabUrl) ?? bridgeStatus.flowActiveUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        broadcastBridgeStatus();
+        pending.resolve({
+          videosBase64,
+          openedOnly: parsed.openedOnly === true,
+          tabUrl: asOptionalString(parsed.tabUrl),
+          message: asOptionalString(parsed.message),
+        });
+      }
+    }
+    return;
+  }
+
+  if (msgType === 'bridge:flow_music_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingFlowMusicRpcs.get(requestId) : undefined;
+    if (pending) {
+      clearPromptRpcTimers(pending);
+      pendingFlowMusicRpcs.delete(requestId);
+      const errMsg = asOptionalString(parsed.error);
+      if (parsed.ok === false && errMsg) {
+        const formatted = formatBridgeError(errMsg);
+        if (pending.jobId) {
+          updateConnectorJob(pending.jobId, {
+            status: 'failed',
+            progressText: formatted,
+            errorMessage: formatted,
+          });
+        }
+        pending.reject(new Error(formatted));
+      } else {
+        const tracksBase64 = parseBinariesArray(parsed.tracksBase64, 'audio/mpeg');
+        bridgeStatus = {
+          ...bridgeStatus,
+          flowMusicTabOpen: true,
+          flowMusicReady: true,
+          flowMusicActiveUrl: asOptionalString(parsed.tabUrl) ?? bridgeStatus.flowMusicActiveUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        broadcastBridgeStatus();
+        pending.resolve({
+          tracksBase64,
+          openedOnly: parsed.openedOnly === true,
+          tabUrl: asOptionalString(parsed.tabUrl),
+          message: asOptionalString(parsed.message),
+        });
+      }
+    }
+    return;
+  }
+
+  if (msgType === 'bridge:pull_assets_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingPullRpcs.get(requestId) : undefined;
+    if (pending) {
+      clearPromptRpcTimers(pending);
+      pendingPullRpcs.delete(requestId);
+      const errMsg = asOptionalString(parsed.error);
+      if (parsed.ok === false && errMsg) {
+        pending.reject(new Error(formatBridgeError(errMsg)));
+      } else {
+        const connector: ExternalConnectorId = isConnectorId(parsed.connector)
+          ? parsed.connector
+          : pending.connector;
+        const colabRaw = asOptionalString(parsed.colabState);
+        const colabState =
+          colabRaw === 'running' || colabRaw === 'completed' || colabRaw === 'error'
+            ? colabRaw
+            : colabRaw === 'idle'
+              ? 'idle'
+              : undefined;
+        pending.resolve({
+          connector,
+          markdown: typeof parsed.markdown === 'string' ? parsed.markdown : undefined,
+          tabUrl: asOptionalString(parsed.tabUrl),
+          imagesBase64: parseImagesArray(parsed.imagesBase64),
+          videosBase64: parseBinariesArray(parsed.videosBase64, 'video/mp4'),
+          tracksBase64: parseBinariesArray(parsed.tracksBase64, 'audio/mpeg'),
+          colabState,
+          message: asOptionalString(parsed.message),
+        });
+      }
+    }
+    return;
+  }
+
+  if (msgType === 'bridge:passive_media_captured') {
+    const connector: ExternalConnectorId = isConnectorId(parsed.connector)
+      ? parsed.connector
+      : 'flow';
+    const imagesBase64 = parseImagesArray(parsed.imagesBase64);
+    const videosBase64 = parseBinariesArray(parsed.videosBase64, 'video/mp4');
+    const tracksBase64 = parseBinariesArray(parsed.tracksBase64, 'audio/mpeg');
+    if (
+      passiveMediaHandler &&
+      (imagesBase64.length > 0 || videosBase64.length > 0 || tracksBase64.length > 0)
+    ) {
+      void Promise.resolve(
+        passiveMediaHandler({
+          connector,
+          tabUrl: asOptionalString(parsed.tabUrl),
+          imagesBase64,
+          videosBase64,
+          tracksBase64,
+        }),
+      ).catch(() => undefined);
     }
     return;
   }
@@ -418,6 +1038,28 @@ function handleBridgeMessage(rawData: RawData): void {
     return;
   }
 
+  if (msgType === 'bridge:open_connector_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingOpenConnectorRpcs.get(requestId) : undefined;
+    const connector: ExternalConnectorId = isConnectorId(parsed.connector)
+      ? parsed.connector
+      : 'flow';
+    const tabUrl = asOptionalString(parsed.tabUrl) ?? CONNECTOR_DEFAULT_URLS[connector];
+    applyIncomingBridgeStateFields(parsed);
+    broadcastBridgeStatus();
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingOpenConnectorRpcs.delete(requestId);
+      pending.resolve({
+        ok: parsed.ok !== false,
+        connector,
+        tabUrl,
+        message: asOptionalString(parsed.message),
+      });
+    }
+    return;
+  }
+
   if (msgType === 'bridge:flow_done') {
     const requestId = asOptionalString(parsed.requestId) ?? '';
     const pending = requestId ? pendingFlowRpcs.get(requestId) : undefined;
@@ -427,10 +1069,10 @@ function handleBridgeMessage(rawData: RawData): void {
     const message =
       asOptionalString(parsed.message) ??
       (rawErr
-        ? `已打开 Google Flow，但自动填入未完成：${rawErr}`
+        ? `已打开 Google Flow (flow.google.com)，但自动填入未完成：${rawErr}`
         : injected
-          ? '已切换至 Google Flow 并自动填入运镜 Prompt。'
-          : '已打开 Google Flow 页面，请直接在输入框按 Ctrl+V 粘贴运镜 Prompt。');
+          ? '已切换至 Google Flow (flow.google.com) 并自动填入提示词。'
+          : '已打开 Google Flow (flow.google.com)，可直接粘贴提示词生成。');
 
     if (pending) {
       clearTimeout(pending.timer);
@@ -458,9 +1100,13 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
 
     const previousSocket = activeBridgeSocket;
     activeBridgeSocket = socket;
-    if (previousSocket && previousSocket !== socket && previousSocket.readyState === WebSocket.OPEN) {
+    if (
+      previousSocket &&
+      previousSocket !== socket &&
+      previousSocket.readyState === WebSocket.OPEN
+    ) {
       try {
-        previousSocket.close(1000, 'Replaced by newer Gemini bridge connection');
+        previousSocket.close(1000, 'Replaced by newer StageCut connector socket');
       } catch {
         // ignore close failure on superseded socket
       }
@@ -486,10 +1132,11 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
       bridgeStatus = {
         ...bridgeStatus,
         connected: false,
+        geminiThinking: false,
         busy: false,
         updatedAt: new Date().toISOString(),
       };
-      rejectAllPendingRpcs('Gemini 浏览器桥接扩展已断开连接，请检查扩展后台是否正常运行。');
+      rejectAllPendingRpcs('浏览器外联扩展已断开连接，请确认 Chrome/Edge 扩展处于启用状态。');
       broadcastBridgeStatus();
     });
 
@@ -511,7 +1158,7 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
     if (activeBridgeSocket && activeBridgeSocket.readyState === WebSocket.OPEN) {
       sendRawToBridge({ type: 'server:ping', timestamp: new Date().toISOString() });
     }
-  }, 25_000);
+  }, 20_000);
   pingIntervalTimer.unref?.();
 
   ctx.httpServer.once('close', () => {
@@ -542,17 +1189,18 @@ export async function sendPromptToGeminiWeb(
 ): Promise<GeminiWebTurnResult> {
   if (!isBridgeConnected()) {
     throw new Error(
-      'Chrome/Edge Gemini 桥接扩展尚未连接。请先加载 extensions/stagecut-gemini-bridge 并确保扩展状态为已连接。',
+      '浏览器外联扩展尚未联机。请加载 extensions/stagecut-gemini-bridge 并确保状态绿灯。',
     );
   }
 
   if (pendingPromptRpcs.size > 0) {
-    throw new Error('网页 Gemini 正在响应上一条总导演指令，请等待当前回合完成后再发送。');
+    throw new Error('网页 Gemini 正在处理上一条指令，您可以先在工作台编辑其他卡片或直接吸取页面现成内容。');
   }
 
   const requestId = randomUUID();
-  const timeoutMs = Math.max(15_000, opts.timeoutMs ?? (opts.expectImage ? 150_000 : 120_000));
-  const hardTimeoutMs = Math.max(timeoutMs * 2, 240_000);
+  // Generous default window + refreshed continuously by Thinking heartbeats
+  const timeoutMs = Math.max(20_000, opts.timeoutMs ?? (opts.expectImage ? 180_000 : 150_000));
+  const hardTimeoutMs = Math.max(timeoutMs * 2.5, 360_000);
 
   return new Promise<GeminiWebTurnResult>((resolve, reject) => {
     const hardTimer = setTimeout(() => {
@@ -562,8 +1210,9 @@ export async function sendPromptToGeminiWeb(
       pendingPromptRpcs.delete(requestId);
       bridgeStatus = {
         ...bridgeStatus,
+        geminiThinking: false,
         busy: pendingPromptRpcs.size > 0,
-        lastError: '网页 Gemini 响应超过最大时长限制，请重试或检查页面标签状态。',
+        lastError: '网页 Gemini 思考时间超过上限，可点击「吸取当前页结果」拉回已生成内容。',
         updatedAt: new Date().toISOString(),
       };
       broadcastBridgeStatus();
@@ -624,10 +1273,79 @@ export async function sendPromptToGeminiWeb(
   });
 }
 
+export async function openConnectorTab(
+  connector: ExternalConnectorId,
+  targetUrl?: string,
+): Promise<{ ok: boolean; connector: ExternalConnectorId; tabUrl: string; openedViaBridge: boolean }> {
+  const resolvedUrl = targetUrl?.trim() || CONNECTOR_DEFAULT_URLS[connector];
+  if (connector === 'gemini') {
+    const gemRes = await openGeminiWebTab(resolvedUrl);
+    return {
+      ok: gemRes.ok,
+      connector: 'gemini',
+      tabUrl: gemRes.tabUrl ?? resolvedUrl,
+      openedViaBridge: gemRes.ok,
+    };
+  }
+
+  if (!isBridgeConnected()) {
+    return {
+      ok: true,
+      connector,
+      tabUrl: resolvedUrl,
+      openedViaBridge: false,
+    };
+  }
+
+  const requestId = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingOpenConnectorRpcs.delete(requestId);
+      resolve({
+        ok: true,
+        connector,
+        tabUrl: resolvedUrl,
+        openedViaBridge: false,
+      });
+    }, 10_000);
+    timer.unref?.();
+
+    pendingOpenConnectorRpcs.set(requestId, {
+      requestId,
+      resolve: (res) =>
+        resolve({
+          ok: res.ok,
+          connector: res.connector,
+          tabUrl: res.tabUrl ?? resolvedUrl,
+          openedViaBridge: res.ok,
+        }),
+      reject,
+      timer,
+    });
+
+    const sent = sendRawToBridge({
+      type: 'server:open_connector',
+      requestId,
+      connector,
+      targetUrl: resolvedUrl,
+    });
+    if (!sent) {
+      clearTimeout(timer);
+      pendingOpenConnectorRpcs.delete(requestId);
+      resolve({
+        ok: true,
+        connector,
+        tabUrl: resolvedUrl,
+        openedViaBridge: false,
+      });
+    }
+  });
+}
+
 export async function openGeminiWebTab(
   conversationUrl?: string,
 ): Promise<{ ok: boolean; tabUrl?: string }> {
-  const targetUrl = conversationUrl?.trim() || 'https://gemini.google.com/app';
+  const targetUrl = conversationUrl?.trim() || CONNECTOR_DEFAULT_URLS.gemini;
   if (!isBridgeConnected()) {
     return {
       ok: false,
@@ -665,7 +1383,7 @@ export async function openFlowWithPrompt(
     return {
       ok: true,
       openedViaBridge: false,
-      message: '桥接扩展未连接，请在新窗口打开 Google Flow (labs.google/fx/tools/flow) 并粘贴运镜 Prompt。',
+      message: '桥接扩展未连接，请打开 https://flow.google.com/ 并粘贴提示词。',
     };
   }
 
@@ -676,7 +1394,7 @@ export async function openFlowWithPrompt(
       resolve({
         ok: true,
         openedViaBridge: false,
-        message: 'Google Flow 标签页响应超时，可手动打开 Flow 并粘贴运镜 Prompt。',
+        message: 'Google Flow 标签页正在加载，可在 https://flow.google.com/ 直接粘贴提示词。',
       });
     }, 12_000);
     timer.unref?.();
@@ -686,10 +1404,14 @@ export async function openFlowWithPrompt(
     const sent = sendRawToBridge({
       type: 'server:open_flow',
       requestId,
+      targetUrl: CONNECTOR_DEFAULT_URLS.flow,
       projectId: opts.projectId,
       episodeId: opts.episodeId,
       shotId: opts.shotId,
       prompt: opts.prompt,
+      aspectRatio: opts.aspectRatio,
+      attachments: opts.attachments ?? [],
+      mode: opts.mode ?? 'video',
     });
 
     if (!sent) {
@@ -698,8 +1420,269 @@ export async function openFlowWithPrompt(
       resolve({
         ok: true,
         openedViaBridge: false,
-        message: '扩展连接中断，请手动打开 Google Flow 粘贴运镜 Prompt。',
+        message: '扩展连接中断，请打开 https://flow.google.com/ 粘贴提示词。',
       });
+    }
+  });
+}
+
+export async function sendFlowGenerateImages(params: {
+  projectId: string;
+  episodeId: string;
+  prompt: string;
+  aspectRatio: string;
+  attachments?: GeminiAttachmentPayload[];
+  candidateCount?: number;
+  jobId?: string;
+  timeoutMs?: number;
+}): Promise<FlowImageTurnResult> {
+  if (!isBridgeConnected()) {
+    throw new Error(
+      '浏览器外联扩展尚未联机。请确认 Chrome/Edge 已开启 StageCut 外联扩展并登录 https://flow.google.com/。',
+    );
+  }
+
+  const requestId = randomUUID();
+  const timeoutMs = Math.max(30_000, params.timeoutMs ?? 180_000);
+  const hardTimeoutMs = Math.max(timeoutMs * 2, 360_000);
+
+  return new Promise<FlowImageTurnResult>((resolve, reject) => {
+    const hardTimer = setTimeout(() => {
+      const active = pendingFlowImageRpcs.get(requestId);
+      if (!active) return;
+      clearPromptRpcTimers(active);
+      pendingFlowImageRpcs.delete(requestId);
+      reject(new Error('Flow 生图超过最大等待时长，可点击「吸取 Flow 页面新图」直接拉回已渲染图片。'));
+    }, hardTimeoutMs);
+    hardTimer.unref?.();
+
+    const entry: PendingGenericRpc<FlowImageTurnResult> = {
+      requestId,
+      connector: 'flow',
+      timeoutMs,
+      resolve,
+      reject,
+      inactivityTimer: setTimeout(() => undefined, timeoutMs),
+      hardTimer,
+      jobId: params.jobId,
+    };
+    clearTimeout(entry.inactivityTimer);
+    entry.inactivityTimer = scheduleGenericInactivityTimer(
+      pendingFlowImageRpcs,
+      entry,
+      'Flow 生图等待超时，可点击「吸取 Flow 页面新图」直接拉回',
+    );
+    pendingFlowImageRpcs.set(requestId, entry);
+    broadcastBridgeStatus();
+
+    const sent = sendRawToBridge({
+      type: 'server:flow_generate_images',
+      requestId,
+      targetUrl: CONNECTOR_DEFAULT_URLS.flow,
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      attachments: params.attachments ?? [],
+      candidateCount: Math.max(1, Math.min(4, params.candidateCount ?? 4)),
+    });
+
+    if (!sent) {
+      clearPromptRpcTimers(entry);
+      pendingFlowImageRpcs.delete(requestId);
+      broadcastBridgeStatus();
+      reject(new Error('向浏览器扩展发送 Flow 生图指令失败'));
+    }
+  });
+}
+
+export async function sendFlowGenerateVideo(params: {
+  projectId: string;
+  episodeId: string;
+  shotId: string;
+  prompt: string;
+  aspectRatio: string;
+  attachments?: GeminiAttachmentPayload[];
+  jobId?: string;
+  timeoutMs?: number;
+}): Promise<FlowVideoTurnResult> {
+  if (!isBridgeConnected()) {
+    throw new Error(
+      '浏览器外联扩展尚未联机。请确认 Chrome/Edge 已开启 StageCut 外联扩展并登录 https://flow.google.com/。',
+    );
+  }
+
+  const requestId = randomUUID();
+  const timeoutMs = Math.max(45_000, params.timeoutMs ?? 240_000);
+  const hardTimeoutMs = Math.max(timeoutMs * 2.5, 540_000);
+
+  return new Promise<FlowVideoTurnResult>((resolve, reject) => {
+    const hardTimer = setTimeout(() => {
+      const active = pendingFlowVideoRpcs.get(requestId);
+      if (!active) return;
+      clearPromptRpcTimers(active);
+      pendingFlowVideoRpcs.delete(requestId);
+      reject(new Error('Flow 视频渲染超过等待上限，渲染完成后将自动监听入库或可点「吸取当前页视频」拉回。'));
+    }, hardTimeoutMs);
+    hardTimer.unref?.();
+
+    const entry: PendingGenericRpc<FlowVideoTurnResult> = {
+      requestId,
+      connector: 'flow',
+      timeoutMs,
+      resolve,
+      reject,
+      inactivityTimer: setTimeout(() => undefined, timeoutMs),
+      hardTimer,
+      jobId: params.jobId,
+    };
+    clearTimeout(entry.inactivityTimer);
+    entry.inactivityTimer = scheduleGenericInactivityTimer(
+      pendingFlowVideoRpcs,
+      entry,
+      'Flow 视频渲染中，完成后可点击「吸取 Flow 页面视频」或通过下载自动入库',
+    );
+    pendingFlowVideoRpcs.set(requestId, entry);
+    broadcastBridgeStatus();
+
+    const sent = sendRawToBridge({
+      type: 'server:flow_generate_video',
+      requestId,
+      targetUrl: CONNECTOR_DEFAULT_URLS.flow,
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+      shotId: params.shotId,
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      attachments: params.attachments ?? [],
+    });
+
+    if (!sent) {
+      clearPromptRpcTimers(entry);
+      pendingFlowVideoRpcs.delete(requestId);
+      broadcastBridgeStatus();
+      reject(new Error('向浏览器扩展发送 Flow 视频指令失败'));
+    }
+  });
+}
+
+export async function sendFlowMusicGenerate(params: {
+  projectId: string;
+  episodeId: string;
+  prompt: string;
+  lyrics?: string;
+  durationSec?: number;
+  jobId?: string;
+  timeoutMs?: number;
+}): Promise<FlowMusicTurnResult> {
+  if (!isBridgeConnected()) {
+    throw new Error(
+      '浏览器外联扩展尚未联机。请确认 Chrome/Edge 已开启扩展并登录 https://www.flowmusic.app/。',
+    );
+  }
+
+  const requestId = randomUUID();
+  const timeoutMs = Math.max(30_000, params.timeoutMs ?? 180_000);
+  const hardTimeoutMs = Math.max(timeoutMs * 2, 360_000);
+
+  return new Promise<FlowMusicTurnResult>((resolve, reject) => {
+    const hardTimer = setTimeout(() => {
+      const active = pendingFlowMusicRpcs.get(requestId);
+      if (!active) return;
+      clearPromptRpcTimers(active);
+      pendingFlowMusicRpcs.delete(requestId);
+      reject(new Error('Flow Music 合成等待超时，可点击「吸取 Flow Music 页面音轨」直接拉回。'));
+    }, hardTimeoutMs);
+    hardTimer.unref?.();
+
+    const entry: PendingGenericRpc<FlowMusicTurnResult> = {
+      requestId,
+      connector: 'flow_music',
+      timeoutMs,
+      resolve,
+      reject,
+      inactivityTimer: setTimeout(() => undefined, timeoutMs),
+      hardTimer,
+      jobId: params.jobId,
+    };
+    clearTimeout(entry.inactivityTimer);
+    entry.inactivityTimer = scheduleGenericInactivityTimer(
+      pendingFlowMusicRpcs,
+      entry,
+      'Flow Music 正在合成，完成后可点击「吸取 Flow Music 页面音轨」拉回',
+    );
+    pendingFlowMusicRpcs.set(requestId, entry);
+    broadcastBridgeStatus();
+
+    const sent = sendRawToBridge({
+      type: 'server:flow_music_generate',
+      requestId,
+      targetUrl: CONNECTOR_DEFAULT_URLS.flow_music,
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+      prompt: params.prompt,
+      lyrics: params.lyrics,
+      durationSec: params.durationSec ?? 45,
+    });
+
+    if (!sent) {
+      clearPromptRpcTimers(entry);
+      pendingFlowMusicRpcs.delete(requestId);
+      broadcastBridgeStatus();
+      reject(new Error('向浏览器扩展发送 Flow Music 指令失败'));
+    }
+  });
+}
+
+export async function pullConnectorPageAssets(params: {
+  connector: ExternalConnectorId;
+  timeoutMs?: number;
+}): Promise<PullPageAssetsResult> {
+  if (!isBridgeConnected()) {
+    throw new Error('浏览器外联扩展尚未联机，请先在 Chrome/Edge 启用 StageCut 扩展。');
+  }
+
+  const requestId = randomUUID();
+  const timeoutMs = Math.max(8_000, params.timeoutMs ?? 25_000);
+
+  return new Promise<PullPageAssetsResult>((resolve, reject) => {
+    const hardTimer = setTimeout(() => {
+      const active = pendingPullRpcs.get(requestId);
+      if (!active) return;
+      clearPromptRpcTimers(active);
+      pendingPullRpcs.delete(requestId);
+      reject(new Error(`读取 ${CONNECTOR_LABELS_ZH[params.connector]} 页面超时，请确认该标签页已打开。`));
+    }, timeoutMs + 5_000);
+    hardTimer.unref?.();
+
+    const entry: PendingGenericRpc<PullPageAssetsResult> = {
+      requestId,
+      connector: params.connector,
+      timeoutMs,
+      resolve,
+      reject,
+      inactivityTimer: setTimeout(() => undefined, timeoutMs),
+      hardTimer,
+    };
+    clearTimeout(entry.inactivityTimer);
+    entry.inactivityTimer = scheduleGenericInactivityTimer(
+      pendingPullRpcs,
+      entry,
+      `从 ${CONNECTOR_LABELS_ZH[params.connector]} 吸取内容超时`,
+    );
+    pendingPullRpcs.set(requestId, entry);
+
+    const sent = sendRawToBridge({
+      type: 'server:pull_page_assets',
+      requestId,
+      connector: params.connector,
+      targetUrl: CONNECTOR_DEFAULT_URLS[params.connector],
+    });
+
+    if (!sent) {
+      clearPromptRpcTimers(entry);
+      pendingPullRpcs.delete(requestId);
+      reject(new Error('向浏览器扩展发送页面吸取请求失败'));
     }
   });
 }

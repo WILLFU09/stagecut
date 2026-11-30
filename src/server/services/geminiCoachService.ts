@@ -34,6 +34,7 @@ import {
   advanceStoryPhase,
   DEFAULT_FILM_STOCK,
   generateStoryBlueprint,
+  getStoryBlueprint,
   probeOllamaStatus,
   saveStoryBlueprint,
 } from './storyDirectorService';
@@ -51,12 +52,15 @@ export interface AskCoachOptions {
   episodeId?: string;
   stepNumber?: number;
   question: string;
+  async?: boolean;
 }
 
 export interface AdvanceCoachStepOptions {
   episodeId?: string;
   currentStepNumber?: number;
   userNote?: string;
+  skipGemini?: boolean;
+  asyncGemini?: boolean;
 }
 
 export interface SelectCoachStepOptions {
@@ -424,7 +428,7 @@ function buildDirectorGuideMarkdown(session: GeminiCoachSession): string {
   return `${lines.join('\n')}\n`;
 }
 
-async function saveCoachSession(session: GeminiCoachSession): Promise<GeminiCoachSession> {
+export async function saveCoachSession(session: GeminiCoachSession): Promise<GeminiCoachSession> {
   const projectDir = projectStore.getProjectDir(session.projectId);
   const colabDrivePath = await resolveExpectedColabDrivePath(session.projectId, projectDir);
   const normalized = normalizeGeminiCoachSession(
@@ -1164,7 +1168,7 @@ function buildTailoredStepsFromProductionAssets(params: {
       stageGroup: '四、Flow 实拍与音画交付',
       lessonMarkdown: [
         `### Step 10：Google Flow (Veo 3.1) 动态表演与运镜实拍`,
-        `点击下方卡片即可直接唤醒浏览器打开 \`labs.google/fx/tools/flow\` 并自动填入 5 层结构化英文运镜 Prompt。在 Flow 生成并点击下载后，StageCut 的下载焦点自动入库会把 MP4 直接挂载到对应镜头！`,
+        `点击下方卡片即可直接唤醒浏览器打开 \`https://flow.google.com/\` 并自动挂载首尾关键帧与 5 层结构化英文运镜 Prompt。视频渲染完成或点击下载后，将自动回传挂载到对应镜头候选槽！`,
       ].join('\n'),
       acceptanceCriteria: [
         '所有镜头均在 Google Flow 完成 Veo 3.1 动态生成',
@@ -1987,101 +1991,134 @@ export async function askCoachInCurrentStep(
       question,
     });
 
-    let webResult: geminiBridgeHub.GeminiWebTurnResult;
-    try {
-      webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+    const runGeminiTurn = async (): Promise<GeminiCoachSession> => {
+      const job = geminiBridgeHub.createConnectorJob({
+        connector: 'gemini',
+        kind: 'gemini_prompt',
         projectId: project.id,
         episodeId,
         stepNumber: step.stepNumber,
-        conversationUrl: savedBeforeStream.conversationUrl,
-        prompt,
-        expectImage: false,
+        title: `Step ${step.stepNumber} 追问：${question.slice(0, 28)}`,
+        progressText: '正在等待 Gemini 推演回复…',
       });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      savedBeforeStream.streamingStepNumber = undefined;
-      savedBeforeStream.streamingMarkdown = undefined;
-      await saveCoachSession(savedBeforeStream);
-      geminiBridgeHub.broadcastServerWs({
-        type: 'gemini:turn_error',
-        projectId: project.id,
-        episodeId,
-        message,
-        payload: { stepNumber: step.stepNumber, error: message },
+      let webResult: geminiBridgeHub.GeminiWebTurnResult;
+      try {
+        webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+          projectId: project.id,
+          episodeId,
+          stepNumber: step.stepNumber,
+          conversationUrl: savedBeforeStream.conversationUrl,
+          prompt,
+          expectImage: false,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        geminiBridgeHub.updateConnectorJob(job.id, {
+          status: 'failed',
+          progressText: message,
+          errorMessage: message,
+        });
+        const latest = (await getCoachSession(project.id, episodeId)) ?? savedBeforeStream;
+        latest.streamingStepNumber = undefined;
+        latest.streamingMarkdown = undefined;
+        await saveCoachSession(latest);
+        geminiBridgeHub.broadcastServerWs({
+          type: 'gemini:turn_error',
+          projectId: project.id,
+          episodeId,
+          message,
+          payload: { stepNumber: step.stepNumber, error: message },
+        });
+        geminiBridgeHub.broadcastServerWs({
+          type: 'coach:updated',
+          projectId: project.id,
+          episodeId,
+        });
+        throw err;
+      }
+
+      const latest = (await getCoachSession(project.id, episodeId)) ?? savedBeforeStream;
+      const targetIdx = latest.steps.findIndex((s) => s.stepNumber === step.stepNumber);
+      const targetStep = targetIdx >= 0 ? latest.steps[targetIdx]! : step;
+
+      const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
+        webResult.markdown || '网页 Gemini 已完成本轮回复。',
+        targetStep.stepNumber,
+      );
+
+      targetStep.turns.push({
+        id: `turn_${randomUUID().slice(0, 8)}`,
+        role: 'gemini',
+        content: cleanMarkdown,
+        createdAt: new Date().toISOString(),
+      });
+
+      if (/^(?:#{1,4}\s*)?(?:Step|第)/i.test(cleanMarkdown)) {
+        targetStep.lessonMarkdown = cleanMarkdown;
+      } else if (cleanMarkdown.length > 40) {
+        targetStep.lessonMarkdown = `${targetStep.lessonMarkdown}\n\n---\n### 导演追问修订与补充\n${cleanMarkdown}`;
+      }
+
+      if (parsedActions.length > 0) {
+        const [bible, storyboard] = await Promise.all([
+          projectStore.getBible(project.id),
+          projectStore.getStoryboard(project.id, episodeId),
+        ]);
+        const completedById = new Map(
+          targetStep.actions
+            .filter((a) => a.status === 'done' && a.resultRelativePath)
+            .map((a) => [a.id, a.resultRelativePath]),
+        );
+        const mergedActions = parsedActions.map((act) => {
+          const donePath = completedById.get(act.id);
+          return donePath ? { ...act, status: 'done' as const, resultRelativePath: donePath } : act;
+        });
+        const keptPrevious = targetStep.actions.filter(
+          (prev) => !mergedActions.some((na) => na.id === prev.id || na.title === prev.title),
+        );
+        targetStep.actions = reconcileActionsWithMaterializedAssets(
+          [{ ...targetStep, actions: [...keptPrevious, ...mergedActions] }],
+          bible,
+          storyboard,
+        )[0]!.actions;
+      }
+
+      latest.conversationUrl = webResult.conversationUrl ?? latest.conversationUrl;
+      latest.sourceMode = 'gemini_web';
+      latest.streamingStepNumber = undefined;
+      latest.streamingMarkdown = undefined;
+      if (targetIdx >= 0) {
+        latest.steps[targetIdx] = targetStep;
+      }
+
+      const updated = await saveCoachSession(latest);
+      geminiBridgeHub.updateConnectorJob(job.id, {
+        status: 'completed',
+        progressText: `Step ${targetStep.stepNumber} 回复已同步`,
       });
       geminiBridgeHub.broadcastServerWs({
         type: 'coach:updated',
         projectId: project.id,
         episodeId,
       });
-      throw err;
-    }
-
-    const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
-      webResult.markdown || '网页 Gemini 已完成本轮回复。',
-      step.stepNumber,
-    );
-
-    step.turns.push({
-      id: `turn_${randomUUID().slice(0, 8)}`,
-      role: 'gemini',
-      content: cleanMarkdown,
-      createdAt: new Date().toISOString(),
-    });
-
-    if (/^(?:#{1,4}\s*)?(?:Step|第)/i.test(cleanMarkdown)) {
-      step.lessonMarkdown = cleanMarkdown;
-    } else if (cleanMarkdown.length > 40) {
-      step.lessonMarkdown = `${step.lessonMarkdown}\n\n---\n### 导演追问修订与补充\n${cleanMarkdown}`;
-    }
-
-    if (parsedActions.length > 0) {
-      const [bible, storyboard] = await Promise.all([
-        projectStore.getBible(project.id),
-        projectStore.getStoryboard(project.id, episodeId),
-      ]);
-      const completedById = new Map(
-        step.actions
-          .filter((a) => a.status === 'done' && a.resultRelativePath)
-          .map((a) => [a.id, a.resultRelativePath]),
-      );
-      const mergedActions = parsedActions.map((act) => {
-        const donePath = completedById.get(act.id);
-        return donePath ? { ...act, status: 'done' as const, resultRelativePath: donePath } : act;
+      geminiBridgeHub.broadcastServerWs({
+        type: 'gemini:turn_done',
+        projectId: project.id,
+        episodeId,
+        payload: {
+          stepNumber: targetStep.stepNumber,
+          conversationUrl: updated.conversationUrl,
+        },
       });
-      // Keep previously completed actions not replaced, plus newly returned actions
-      const keptPrevious = step.actions.filter(
-        (prev) => !mergedActions.some((na) => na.id === prev.id || na.title === prev.title),
-      );
-      step.actions = reconcileActionsWithMaterializedAssets(
-        [{ ...step, actions: [...keptPrevious, ...mergedActions] }],
-        bible,
-        storyboard,
-      )[0]!.actions;
+      return updated;
+    };
+
+    if (opts.async === true) {
+      void runGeminiTurn().catch(() => undefined);
+      return savedBeforeStream;
     }
 
-    session.conversationUrl = webResult.conversationUrl ?? session.conversationUrl;
-    session.sourceMode = 'gemini_web';
-    session.streamingStepNumber = undefined;
-    session.streamingMarkdown = undefined;
-    session.steps[stepIdx] = step;
-
-    const updated = await saveCoachSession(session);
-    geminiBridgeHub.broadcastServerWs({
-      type: 'coach:updated',
-      projectId: project.id,
-      episodeId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'gemini:turn_done',
-      projectId: project.id,
-      episodeId,
-      payload: {
-        stepNumber: step.stepNumber,
-        conversationUrl: updated.conversationUrl,
-      },
-    });
-    return updated;
+    return await runGeminiTurn();
   }
 
   // Offline / Local Ollama Fallback
@@ -2167,7 +2204,7 @@ export async function advanceToNextCoachStep(
   nextStep.status = 'active';
   session.activeStepNumber = nextStep.stepNumber;
 
-  if (geminiBridgeHub.isBridgeConnected()) {
+  if (!opts.skipGemini && geminiBridgeHub.isBridgeConnected()) {
     session.streamingStepNumber = nextStep.stepNumber;
     session.streamingMarkdown = '';
     const unlockedSnapshot = await saveCoachSession(session);
@@ -2184,84 +2221,100 @@ export async function advanceToNextCoachStep(
       userNote: opts.userNote,
     });
 
-    let webResult: geminiBridgeHub.GeminiWebTurnResult;
-    try {
-      webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
-        projectId: project.id,
-        episodeId,
-        stepNumber: nextStep.stepNumber,
-        conversationUrl: unlockedSnapshot.conversationUrl,
-        prompt,
-        expectImage: false,
+    const runNextStepGemini = async (): Promise<GeminiCoachSession> => {
+      let webResult: geminiBridgeHub.GeminiWebTurnResult;
+      try {
+        webResult = await geminiBridgeHub.sendPromptToGeminiWeb({
+          projectId: project.id,
+          episodeId,
+          stepNumber: nextStep.stepNumber,
+          conversationUrl: unlockedSnapshot.conversationUrl,
+          prompt,
+          expectImage: false,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const latest = (await getCoachSession(project.id, episodeId)) ?? unlockedSnapshot;
+        latest.streamingStepNumber = undefined;
+        latest.streamingMarkdown = undefined;
+        await saveCoachSession(latest);
+        geminiBridgeHub.broadcastServerWs({
+          type: 'gemini:turn_error',
+          projectId: project.id,
+          episodeId,
+          message,
+          payload: { stepNumber: nextStep.stepNumber, error: message },
+        });
+        geminiBridgeHub.broadcastServerWs({
+          type: 'coach:updated',
+          projectId: project.id,
+          episodeId,
+        });
+        throw err;
+      }
+
+      const latest = (await getCoachSession(project.id, episodeId)) ?? unlockedSnapshot;
+      const targetIdx = latest.steps.findIndex((s) => s.stepNumber === nextStep.stepNumber);
+      const targetNext = targetIdx >= 0 ? latest.steps[targetIdx]! : nextStep;
+
+      const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
+        webResult.markdown || targetNext.lessonMarkdown,
+        targetNext.stepNumber,
+      );
+
+      targetNext.lessonMarkdown = cleanMarkdown || targetNext.lessonMarkdown;
+      targetNext.turns.push({
+        id: `turn_${randomUUID().slice(0, 8)}`,
+        role: 'gemini',
+        content: cleanMarkdown || targetNext.lessonMarkdown,
+        createdAt: new Date().toISOString(),
       });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      unlockedSnapshot.streamingStepNumber = undefined;
-      unlockedSnapshot.streamingMarkdown = undefined;
-      await saveCoachSession(unlockedSnapshot);
-      geminiBridgeHub.broadcastServerWs({
-        type: 'gemini:turn_error',
-        projectId: project.id,
-        episodeId,
-        message,
-        payload: { stepNumber: nextStep.stepNumber, error: message },
-      });
+
+      if (parsedActions.length > 0) {
+        const [bible, storyboard] = await Promise.all([
+          projectStore.getBible(project.id),
+          projectStore.getStoryboard(project.id, episodeId),
+        ]);
+        const reconciled = reconcileActionsWithMaterializedAssets(
+          [{ ...targetNext, actions: parsedActions }],
+          bible,
+          storyboard,
+        );
+        targetNext.actions = reconciled[0]!.actions;
+      }
+
+      latest.conversationUrl = webResult.conversationUrl ?? latest.conversationUrl;
+      latest.sourceMode = 'gemini_web';
+      latest.streamingStepNumber = undefined;
+      latest.streamingMarkdown = undefined;
+      if (targetIdx >= 0) {
+        latest.steps[targetIdx] = targetNext;
+      }
+
+      const updated = await saveCoachSession(latest);
       geminiBridgeHub.broadcastServerWs({
         type: 'coach:updated',
         projectId: project.id,
         episodeId,
       });
-      throw err;
+      geminiBridgeHub.broadcastServerWs({
+        type: 'gemini:turn_done',
+        projectId: project.id,
+        episodeId,
+        payload: {
+          stepNumber: targetNext.stepNumber,
+          conversationUrl: updated.conversationUrl,
+        },
+      });
+      return updated;
+    };
+
+    if (opts.asyncGemini === true) {
+      void runNextStepGemini().catch(() => undefined);
+      return unlockedSnapshot;
     }
 
-    const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
-      webResult.markdown || nextStep.lessonMarkdown,
-      nextStep.stepNumber,
-    );
-
-    nextStep.lessonMarkdown = cleanMarkdown || nextStep.lessonMarkdown;
-    nextStep.turns.push({
-      id: `turn_${randomUUID().slice(0, 8)}`,
-      role: 'gemini',
-      content: cleanMarkdown || nextStep.lessonMarkdown,
-      createdAt: new Date().toISOString(),
-    });
-
-    if (parsedActions.length > 0) {
-      const [bible, storyboard] = await Promise.all([
-        projectStore.getBible(project.id),
-        projectStore.getStoryboard(project.id, episodeId),
-      ]);
-      const reconciled = reconcileActionsWithMaterializedAssets(
-        [{ ...nextStep, actions: parsedActions }],
-        bible,
-        storyboard,
-      );
-      nextStep.actions = reconciled[0]!.actions;
-    }
-
-    session.conversationUrl = webResult.conversationUrl ?? session.conversationUrl;
-    session.sourceMode = 'gemini_web';
-    session.streamingStepNumber = undefined;
-    session.streamingMarkdown = undefined;
-    session.steps[nextIdx] = nextStep;
-
-    const updated = await saveCoachSession(session);
-    geminiBridgeHub.broadcastServerWs({
-      type: 'coach:updated',
-      projectId: project.id,
-      episodeId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'gemini:turn_done',
-      projectId: project.id,
-      episodeId,
-      payload: {
-        stepNumber: nextStep.stepNumber,
-        conversationUrl: updated.conversationUrl,
-      },
-    });
-    return updated;
+    return await runNextStepGemini();
   }
 
   // Offline / Local guide mode: nextStep already contains rich tailored lessonMarkdown & actions
@@ -2314,8 +2367,9 @@ export async function selectCoachStep(
   if (!target) {
     throw new Error(`Step ${opts.stepNumber} not found`);
   }
+  // Free non-blocking station jump: never trap the director behind locked steps
   if (target.status === 'locked') {
-    throw new Error(`Step ${opts.stepNumber} 尚未解锁，请先完成前序步骤`);
+    target.status = 'active';
   }
 
   session.activeStepNumber = target.stepNumber;
@@ -2403,7 +2457,7 @@ export async function importManualStepReply(
 // Reference Auto-Gathering & Automatic Image Generation + Bible/Storyboard Backfill
 // ============================================================================
 
-async function collectAutoReferencePaths(params: {
+export async function collectAutoReferencePaths(params: {
   projectDir: string;
   bible: SeriesBible;
   storyboard: Storyboard;
@@ -2479,7 +2533,7 @@ async function collectAutoReferencePaths(params: {
   return Array.from(refs).slice(0, 6);
 }
 
-function findMatchingShotForAction(
+export function findMatchingShotForAction(
   storyboard: Storyboard,
   action: CoachStepActionCard,
 ): ShotItem | undefined {
@@ -2498,7 +2552,7 @@ function findMatchingShotForAction(
   return storyboard.shots[0];
 }
 
-async function readAttachmentsFromRelativePaths(
+export async function readAttachmentsFromRelativePaths(
   projectDir: string,
   relPaths: readonly string[],
 ): Promise<GeminiAttachmentPayload[]> {
@@ -2872,4 +2926,106 @@ export async function executeCoachImageAction(
     session: savedSession,
     savedRelativePath,
   };
+}
+
+export async function refreshCoachStepsFromWorkspace(
+  projectId: string,
+  episodeId = 'ep01',
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const safeEp = projectStore.sanitizeSlug(
+    episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const directorySpec = await ensureIndustrialDirectories(project.id);
+  const [blueprint, bible, storyboard, existingSession, colabDrivePath] = await Promise.all([
+    getStoryBlueprint(project.id, safeEp),
+    projectStore.getBible(project.id),
+    projectStore.getStoryboard(project.id, safeEp),
+    getCoachSession(project.id, safeEp),
+    resolveExpectedColabDrivePath(project.id),
+  ]);
+
+  const filmStockPrompt =
+    blueprint.filmStockPrompt || existingSession?.filmStockPrompt || project.stylePrompt || DEFAULT_FILM_STOCK;
+
+  const rebuiltSteps = buildTailoredStepsFromProductionAssets({
+    projectId: project.id,
+    episodeId: safeEp,
+    aspectRatio: project.aspectRatio,
+    fps: project.fps || 24,
+    filmStockPrompt,
+    blueprint,
+    bible,
+    storyboard,
+    directorySpec,
+    colabDrivePath,
+  });
+
+  // Merge preserved turns, status, and generated candidatePaths from previous session
+  const prevByNum = new Map((existingSession?.steps ?? []).map((s) => [s.stepNumber, s]));
+  const mergedSteps: CoachStepNode[] = rebuiltSteps.map((step) => {
+    const prev = prevByNum.get(step.stepNumber);
+    const prevActMap = new Map((prev?.actions ?? []).map((a) => [a.id, a]));
+    const mergedActions = step.actions.map((act) => {
+      const oldAct = prevActMap.get(act.id);
+      if (!oldAct) return act;
+      return {
+        ...act,
+        resultRelativePath: act.resultRelativePath ?? oldAct.resultRelativePath,
+        candidatePaths: oldAct.candidatePaths ?? act.candidatePaths,
+        status: act.resultRelativePath || oldAct.resultRelativePath ? ('done' as const) : act.status,
+      };
+    });
+    return {
+      ...step,
+      status: prev?.status === 'completed' ? 'completed' : 'active',
+      actions: mergedActions,
+      turns: prev?.turns && prev.turns.length > 0 ? prev.turns : step.turns,
+    };
+  });
+
+  const reconciled = reconcileActionsWithMaterializedAssets(mergedSteps, bible, storyboard);
+  const spec = ASPECT_SPECS[project.aspectRatio];
+  const overviewMarkdown = [
+    `## 《${project.title}》 · StageCut 全链路制片总览`,
+    ``,
+    `> **全片规格锁死**：画幅 \`${project.aspectRatio}\` (${spec.width}×${spec.height}) · 帧率 \`${project.fps || 24}fps\` · 胶片与影调 \`${filmStockPrompt}\``,
+    ``,
+    `- **一句话故事核 (Logline)**：${blueprint.logline}`,
+    `- **黄金前 3 秒钩子**：${blueprint.openingHook3s}`,
+    ...(blueprint.lightingArcNotes ? [`- **物理光影闭环**：${blueprint.lightingArcNotes}`] : []),
+    ...(blueprint.soundDesignNotes ? [`- **声画对位总纲**：${blueprint.soundDesignNotes}`] : []),
+    `- **核心人物**：${bible.characters.map((c) => `${c.name}（${c.role ?? '主演'}）`).join('、')}`,
+    `- **主拍摄空间**：${bible.locations.map((l) => l.name).join('、')}`,
+  ].join('\n');
+
+  const saved = await saveCoachSession({
+    schemaVersion: SCHEMA_VERSION,
+    projectId: project.id,
+    episodeId: safeEp,
+    conversationUrl: existingSession?.conversationUrl,
+    sourceMode: existingSession?.sourceMode ?? 'offline_guide',
+    aspectRatio: project.aspectRatio,
+    fps: project.fps || 24,
+    filmStockPrompt,
+    rawPremise: blueprint.rawPremise || existingSession?.rawPremise || '',
+    genre: blueprint.genre || existingSession?.genre || '电影感短片',
+    overviewMarkdown,
+    directorySpec,
+    activeStepNumber: existingSession?.activeStepNumber ?? 1,
+    steps: reconciled,
+    updatedAt: new Date().toISOString(),
+  });
+
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId: safeEp,
+  });
+
+  return saved;
 }

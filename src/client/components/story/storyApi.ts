@@ -1,6 +1,13 @@
 import {
   normalizeGeminiCoachSession,
   normalizeStoryBlueprint,
+  normalizeStoryboard,
+  type BgmCandidate,
+  type CoachTargetRole,
+  type ConnectorServiceStatus,
+  type EpisodeBgmSettings,
+  type ExternalConnectorId,
+  type ExternalConnectorJob,
   type GeminiBridgeStatus,
   type GeminiCoachSession,
   type GoogleDriveSyncResult,
@@ -19,6 +26,14 @@ function isObjectRecord(val: unknown): val is Record<string, unknown> {
 
 export function normalizeBridgeStatus(raw: unknown): GeminiBridgeStatus {
   const rec = isObjectRecord(raw) ? raw : {};
+  const colabStateRaw = typeof rec.colabRuntimeState === 'string' ? rec.colabRuntimeState : undefined;
+  const colabRuntimeState: GeminiBridgeStatus['colabRuntimeState'] =
+    colabStateRaw === 'running' || colabStateRaw === 'completed' || colabStateRaw === 'error'
+      ? colabStateRaw
+      : colabStateRaw === 'idle'
+        ? 'idle'
+        : undefined;
+
   return {
     connected: rec.connected === true,
     extensionVersion:
@@ -27,10 +42,36 @@ export function normalizeBridgeStatus(raw: unknown): GeminiBridgeStatus {
         : undefined,
     geminiTabOpen: rec.geminiTabOpen === true,
     geminiLoggedIn: rec.geminiLoggedIn === true,
+    geminiThinking: rec.geminiThinking === true,
     activeConversationUrl:
       typeof rec.activeConversationUrl === 'string' && rec.activeConversationUrl.trim()
         ? rec.activeConversationUrl.trim()
         : undefined,
+    flowTabOpen: rec.flowTabOpen === true,
+    flowReady: rec.flowReady === true,
+    flowActiveUrl:
+      typeof rec.flowActiveUrl === 'string' && rec.flowActiveUrl.trim()
+        ? rec.flowActiveUrl.trim()
+        : undefined,
+    flowMusicTabOpen: rec.flowMusicTabOpen === true,
+    flowMusicReady: rec.flowMusicReady === true,
+    flowMusicActiveUrl:
+      typeof rec.flowMusicActiveUrl === 'string' && rec.flowMusicActiveUrl.trim()
+        ? rec.flowMusicActiveUrl.trim()
+        : undefined,
+    colabTabOpen: rec.colabTabOpen === true,
+    colabReady: rec.colabReady === true,
+    colabActiveUrl:
+      typeof rec.colabActiveUrl === 'string' && rec.colabActiveUrl.trim()
+        ? rec.colabActiveUrl.trim()
+        : undefined,
+    colabRuntimeState,
+    connectors: isObjectRecord(rec.connectors)
+      ? (rec.connectors as unknown as Record<ExternalConnectorId, ConnectorServiceStatus>)
+      : undefined,
+    activeJobs: Array.isArray(rec.activeJobs)
+      ? (rec.activeJobs as ExternalConnectorJob[])
+      : undefined,
     extensionDirPath:
       typeof rec.extensionDirPath === 'string' && rec.extensionDirPath.trim()
         ? rec.extensionDirPath
@@ -293,6 +334,7 @@ export async function askCoachInStepApi(
     episodeId?: string;
     stepNumber?: number;
     question: string;
+    async?: boolean;
   },
 ): Promise<GeminiCoachSession> {
   const epId = payload.episodeId ?? 'ep01';
@@ -312,6 +354,8 @@ export async function advanceCoachStepApi(
     episodeId?: string;
     currentStepNumber?: number;
     userNote?: string;
+    skipGemini?: boolean;
+    asyncGemini?: boolean;
   },
 ): Promise<GeminiCoachSession> {
   const epId = payload.episodeId ?? 'ep01';
@@ -323,6 +367,20 @@ export async function advanceCoachStepApi(
     },
   );
   return normalizeGeminiCoachSession(raw, projectId, epId);
+}
+
+export async function refreshCoachStepsApi(
+  projectId: string,
+  episodeId = 'ep01',
+): Promise<GeminiCoachSession> {
+  const raw = await requestJson<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/coach/refresh`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ episodeId }),
+    },
+  );
+  return normalizeGeminiCoachSession(raw, projectId, episodeId);
 }
 
 export async function selectCoachStepApi(
@@ -449,4 +507,282 @@ export async function openProjectDriveFolderApi(
       body: JSON.stringify({}),
     },
   );
+}
+
+// ============================================================================
+// Universal Four-Connector & Candidate Picker APIs + Antigravity Host Bridge
+// ============================================================================
+
+export async function openConnectorTabApi(
+  connector: ExternalConnectorId,
+  targetUrl?: string,
+): Promise<{ ok: boolean; connector: ExternalConnectorId; tabUrl: string; openedViaBridge: boolean }> {
+  return requestJson('/api/connectors/open', {
+    method: 'POST',
+    body: JSON.stringify({ connector, targetUrl }),
+  });
+}
+
+export async function dispatchFlowImageApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    stepNumber?: number;
+    actionId?: string;
+    targetRole: CoachTargetRole;
+    targetEntityId?: string;
+    variantId?: string;
+    shotId?: string;
+    targetFileNameHint?: string;
+    title?: string;
+    prompt: string;
+    referencePaths?: string[];
+    candidateCount?: number;
+    async?: boolean;
+  },
+): Promise<{
+  job: ExternalConnectorJob;
+  savedPaths?: string[];
+  activePath?: string;
+  openedOnly?: boolean;
+  message?: string;
+}> {
+  return requestDriveJson(`/api/projects/${encodeURIComponent(projectId)}/connectors/flow-image`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function dispatchFlowVideoApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    shotId: string;
+    prompt?: string;
+    async?: boolean;
+  },
+): Promise<{
+  job: ExternalConnectorJob;
+  savedPaths?: string[];
+  openedOnly?: boolean;
+  message: string;
+}> {
+  return requestDriveJson(`/api/projects/${encodeURIComponent(projectId)}/connectors/flow-video`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function dispatchFlowMusicApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    prompt: string;
+    lyrics?: string;
+    durationSec?: number;
+    async?: boolean;
+  },
+): Promise<{
+  job: ExternalConnectorJob;
+  savedCandidates?: BgmCandidate[];
+  openedOnly?: boolean;
+  message: string;
+}> {
+  return requestDriveJson(`/api/projects/${encodeURIComponent(projectId)}/connectors/flow-music`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function pullConnectorPageApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    connector: ExternalConnectorId;
+    targetRole?: CoachTargetRole;
+    targetEntityId?: string;
+    variantId?: string;
+    shotId?: string;
+    stepNumber?: number;
+    actionId?: string;
+  },
+): Promise<{
+  connector: ExternalConnectorId;
+  pulledImagesCount: number;
+  pulledVideosCount: number;
+  pulledTracksCount: number;
+  pulledMarkdownLength: number;
+  savedPaths: string[];
+  message: string;
+}> {
+  return requestDriveJson(`/api/projects/${encodeURIComponent(projectId)}/connectors/pull`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function selectAssetCandidateApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    role: CoachTargetRole | 'shot_video' | 'episode_bgm';
+    targetEntityId?: string;
+    variantId?: string;
+    shotId?: string;
+    stepNumber?: number;
+    actionId?: string;
+    candidatePath?: string;
+    candidateId?: string;
+  },
+): Promise<{
+  ok: boolean;
+  selectedPath?: string;
+  bible: SeriesBible;
+  storyboard: Storyboard;
+  coachSession: GeminiCoachSession | null;
+}> {
+  const epId = payload.episodeId ?? 'ep01';
+  const raw = await requestDriveJson<{
+    ok: boolean;
+    selectedPath?: string;
+    bible: SeriesBible;
+    storyboard: unknown;
+    coachSession: unknown;
+  }>(`/api/projects/${encodeURIComponent(projectId)}/candidates/select`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return {
+    ok: raw.ok,
+    selectedPath: raw.selectedPath,
+    bible: raw.bible,
+    storyboard: normalizeStoryboard(raw.storyboard, epId),
+    coachSession: raw.coachSession
+      ? normalizeGeminiCoachSession(raw.coachSession, projectId, epId)
+      : null,
+  };
+}
+
+export async function deleteAssetCandidateApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    role: CoachTargetRole | 'shot_video' | 'episode_bgm';
+    targetEntityId?: string;
+    variantId?: string;
+    shotId?: string;
+    stepNumber?: number;
+    actionId?: string;
+    candidateId?: string;
+    candidatePath?: string;
+  },
+): Promise<{
+  ok: boolean;
+  deletedPath?: string;
+  activePath?: string;
+  bible: SeriesBible;
+  storyboard: Storyboard;
+  coachSession: GeminiCoachSession | null;
+}> {
+  const epId = payload.episodeId ?? 'ep01';
+  const raw = await requestDriveJson<{
+    ok: boolean;
+    deletedPath?: string;
+    activePath?: string;
+    bible: SeriesBible;
+    storyboard: unknown;
+    coachSession: unknown;
+  }>(`/api/projects/${encodeURIComponent(projectId)}/candidates/delete`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return {
+    ok: raw.ok,
+    deletedPath: raw.deletedPath,
+    activePath: raw.activePath,
+    bible: raw.bible,
+    storyboard: normalizeStoryboard(raw.storyboard, epId),
+    coachSession: raw.coachSession
+      ? normalizeGeminiCoachSession(raw.coachSession, projectId, epId)
+      : null,
+  };
+}
+
+export async function resetCoachActionApi(
+  projectId: string,
+  payload: { episodeId?: string; actionId?: string },
+): Promise<GeminiCoachSession | null> {
+  const epId = payload.episodeId ?? 'ep01';
+  const raw = await requestDriveJson<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/coach/reset-action`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!raw) return null;
+  return normalizeGeminiCoachSession(raw, projectId, epId);
+}
+
+export async function updateEpisodeBgmSettingsApi(
+  projectId: string,
+  episodeId: string,
+  payload: Partial<EpisodeBgmSettings>,
+): Promise<Storyboard> {
+  const raw = await requestDriveJson<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(episodeId)}/bgm-settings`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+  return normalizeStoryboard(raw, episodeId);
+}
+
+export function isEmbeddedInAntigravity(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('embed') === 'antigravity' || window.parent !== window;
+  } catch {
+    return false;
+  }
+}
+
+export function sendInstructionToAntigravityHost(text: string, openNewConversation = false): boolean {
+  if (typeof window === 'undefined' || window.parent === window) {
+    return false;
+  }
+  try {
+    window.parent.postMessage(
+      {
+        type: 'stagecut:agy_send_message',
+        text,
+        openNewConversation,
+      },
+      '*',
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function attachContextToAntigravityHost(label: string, text: string): boolean {
+  if (typeof window === 'undefined' || window.parent === window) {
+    return false;
+  }
+  try {
+    window.parent.postMessage(
+      {
+        type: 'stagecut:agy_update_context',
+        label,
+        text,
+      },
+      '*',
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }

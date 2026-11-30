@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>StageCut Gemini Bridge</title>
+    <title>StageCut 全能外联连接器</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -12,8 +12,8 @@
         <div class="brand-row">
           <img class="brand-icon" src="../icons/icon-48.png" width="24" height="24" alt="StageCut" />
           <div class="brand-copy">
-            <h1>StageCut Bridge</h1>
-            <p class="subtitle">Gemini Web &amp; Flow 零 API 密钥直连</p>
+            <h1>StageCut 全能连接器</h1>
+            <p class="subtitle">Flow · Flow Music · Gemini · Colab 四端直连</p>
           </div>
         </div>
         <span id="overall-badge" class="status-pill status-pill--offline">检测中</span>
@@ -22,20 +22,38 @@
       <section class="status-grid" aria-label="连接状态">
         <div class="status-card">
           <div class="status-card__top">
-            <span class="status-card__label">StageCut 服务端</span>
+            <span class="status-card__label">StageCut 导演台</span>
             <span id="ws-dot" class="dot dot--offline" aria-hidden="true"></span>
           </div>
           <div id="ws-status-text" class="status-card__value">未连接</div>
-          <div id="ws-endpoint-text" class="status-card__meta mono">ws://127.0.0.1:3210</div>
+          <div id="ws-endpoint-text" class="status-card__meta mono">127.0.0.1:3210</div>
         </div>
 
         <div class="status-card">
           <div class="status-card__top">
-            <span class="status-card__label">Gemini 网页端</span>
+            <span class="status-card__label">Google Flow 生图/视频</span>
+            <span id="flow-dot" class="dot dot--offline" aria-hidden="true"></span>
+          </div>
+          <div id="flow-status-text" class="status-card__value">未打开</div>
+          <div id="flow-meta-text" class="status-card__meta mono">flow.google.com</div>
+        </div>
+
+        <div class="status-card">
+          <div class="status-card__top">
+            <span class="status-card__label">Flow Music 配乐台</span>
+            <span id="music-dot" class="dot dot--offline" aria-hidden="true"></span>
+          </div>
+          <div id="music-status-text" class="status-card__value">未打开</div>
+          <div id="music-meta-text" class="status-card__meta mono">flowmusic.app</div>
+        </div>
+
+        <div class="status-card">
+          <div class="status-card__top">
+            <span class="status-card__label">Gemini &amp; Colab</span>
             <span id="gemini-dot" class="dot dot--offline" aria-hidden="true"></span>
           </div>
           <div id="gemini-status-text" class="status-card__value">未打开</div>
-          <div id="gemini-login-text" class="status-card__meta">等待检测登录状态</div>
+          <div id="gemini-login-text" class="status-card__meta">Colab: 待机</div>
         </div>
       </section>
 
@@ -50,14 +68,22 @@
 
       <section class="actions-panel">
         <button id="btn-open-stagecut" type="button" class="btn btn--primary">
-          打开 StageCut 导演台
+          打开 StageCut 导演工作台
         </button>
         <div class="actions-row">
-          <button id="btn-open-gemini" type="button" class="btn btn--secondary">
-            打开 / 登录 Gemini
-          </button>
           <button id="btn-open-flow" type="button" class="btn btn--secondary">
             打开 Google Flow
+          </button>
+          <button id="btn-open-music" type="button" class="btn btn--secondary">
+            打开 Flow Music
+          </button>
+        </div>
+        <div class="actions-row">
+          <button id="btn-open-gemini" type="button" class="btn btn--secondary">
+            打开 Gemini
+          </button>
+          <button id="btn-open-colab" type="button" class="btn btn--secondary">
+            打开 Google Colab
           </button>
         </div>
         <button id="btn-reconnect" type="button" class="btn btn--ghost">

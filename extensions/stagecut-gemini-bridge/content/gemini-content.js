@@ -359,6 +359,34 @@
     return false;
   }
 
+  function isThinkingIndicatorActive() {
+    const thoughtSelectors = [
+      'model-thoughts',
+      '[data-test-id*="thought" i]',
+      '[class*="thought-process" i]',
+      '[class*="thinking-indicator" i]',
+      'mat-progress-spinner',
+      '.thinking-spinner'
+    ];
+    for (const selector of thoughtSelectors) {
+      const nodes = document.querySelectorAll(selector);
+      for (const el of nodes) {
+        if (!isElementVisible(el)) continue;
+        const txt = (el.textContent || '').trim();
+        if (
+          selector === 'mat-progress-spinner' ||
+          selector === '.thinking-spinner' ||
+          /思考中|正在思考|thinking|show\s*thinking/i.test(txt)
+        ) {
+          if (isStopIndicatorActive()) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   function getResponseContainers() {
     const primary = document.querySelectorAll('model-response');
     if (primary.length > 0) return Array.from(primary);
@@ -703,9 +731,10 @@
       let lastSignature = '';
       let lastChangedAt = Date.now();
       let lastStreamSentAt = 0;
+      let lastHeartbeatSentAt = 0;
       let imageWaitStartedAt = null;
       const turnStartedAt = Date.now();
-      const maxTurnDurationMs = expectImage ? 210000 : 165000;
+      const maxTurnDurationMs = expectImage ? 360000 : 300000;
 
       let mutationDirty = true;
       const observer = new MutationObserver(() => {
@@ -761,9 +790,21 @@
           }
 
           const generating = isStopIndicatorActive();
-          if (generating) {
+          const thinking = isThinkingIndicatorActive();
+          if (generating || thinking) {
             lastChangedAt = now;
             imageWaitStartedAt = null;
+            if (now - lastHeartbeatSentAt >= 3000) {
+              lastHeartbeatSentAt = now;
+              safeSendRuntimeMessage({
+                type: 'ext:thinking_heartbeat',
+                requestId,
+                thinking: Boolean(thinking || currentMarkdown.length === 0),
+                statusText: thinking
+                  ? 'Gemini 正在深度思考…'
+                  : 'Gemini 正在流式生成…'
+              });
+            }
           } else if (activeResponseEl && now - lastChangedAt >= 1400) {
             // Text and images stopped mutating for >= 1400ms and stop button is gone
             const hasContent = currentMarkdown.length > 0 || currentImages.length > 0;
@@ -864,6 +905,50 @@
       sendResponse({ accepted: true, requestId: message.requestId });
       void executePromptTurn(message);
       return false;
+    }
+
+    if (message.type === 'ext:pull_assets') {
+      void (async () => {
+        try {
+          const containers = getResponseContainers();
+          const latest = containers.length > 0 ? containers[containers.length - 1] : null;
+          const markdown = latest ? responseNodeToMarkdown(latest) : '';
+          const foundImgs = latest ? collectResponseImages(latest, 200) : [];
+          const inlineImages = [];
+          const imageUrls = [];
+          for (const item of foundImgs) {
+            if (item.src.startsWith('blob:') || item.src.startsWith('data:image/')) {
+              try {
+                const decoded = await readDataOrBlobAsBase64(item.src);
+                if (decoded) {
+                  inlineImages.push(decoded);
+                  continue;
+                }
+              } catch {
+                // ignore blob decode error
+              }
+            }
+            imageUrls.push(item.src);
+          }
+          sendResponse({
+            ok: true,
+            connector: 'gemini',
+            tabUrl: location.href,
+            markdown,
+            inlineImages,
+            imageUrls,
+            message: markdown || foundImgs.length > 0
+              ? `已吸取 Gemini 最新回复（图片 ${foundImgs.length} 张）`
+              : '当前 Gemini 页面尚无可吸取的模型回复'
+          });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
     }
 
     return false;

@@ -13,6 +13,7 @@ import type {
 import { encodeMediaUrl, sanitizeFileName, sanitizeSlug } from '../services/projectStore';
 import {
   buildSrtFromTimeline,
+  computeUnmutedBgmIntervals,
   getEpisodeExportDir,
   resolveEpisodeTimeline,
 } from './exportHelpers';
@@ -292,7 +293,7 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
     warnings,
   });
 
-  const { aspectSpec, items, totalDurationSec } = timeline;
+  const { aspectSpec, items, totalDurationSec, activeBgm } = timeline;
   const totalDurationUs = toUs(totalDurationSec);
   const nowUs = Date.now() * 1000;
   const draftId = makeUuid();
@@ -521,6 +522,51 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
       segments: ambienceSegments,
     },
   ];
+
+  if (activeBgm && totalDurationSec > 0.2) {
+    const bgmFileName = await stageAssetCopy(activeBgm.absPath, 'ep_bgm');
+    const bgmMatId = makeUuid();
+    const bgmSpeedId = makeUuid();
+    audioMaterials.push({
+      id: bgmMatId,
+      type: 'music',
+      assetFileName: bgmFileName,
+      name: activeBgm.title || bgmFileName,
+      duration: Math.max(totalDurationUs, 180_000_000),
+      music_id: '',
+      category_name: 'local',
+      check_flag: 1,
+    });
+    speedMaterials.push({ id: bgmSpeedId, type: 'speed', speed: 1.0, mode: 0 });
+
+    const bgmIntervals = computeUnmutedBgmIntervals(totalDurationSec, activeBgm.muteWindows);
+    const bgmSegments: JianyingSegment[] = bgmIntervals.map((seg) => {
+      const segStartUs = toUs(seg.startSec);
+      const segDurUs = Math.max(100_000, toUs(seg.durationSec));
+      return {
+        id: makeUuid(),
+        material_id: bgmMatId,
+        target_timerange: { start: segStartUs, duration: segDurUs },
+        source_timerange: { start: segStartUs, duration: segDurUs },
+        speed: 1.0,
+        volume: Math.max(0.05, Math.min(1.0, activeBgm.linearGain)),
+        visible: true,
+        extra_material_refs: [bgmSpeedId],
+        render_index: 0,
+      };
+    });
+
+    if (bgmSegments.length > 0) {
+      tracks.push({
+        id: makeUuid(),
+        type: 'audio',
+        name: 'A3_Flow_Music_Score',
+        attribute: 0,
+        flag: 0,
+        segments: bgmSegments,
+      });
+    }
+  }
 
   const ratioTag =
     project.aspectRatio === '9:16'

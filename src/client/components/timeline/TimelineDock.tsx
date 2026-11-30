@@ -75,6 +75,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
   const [muteA1, setMuteA1] = useState(false);
   const [muteA2, setMuteA2] = useState(false);
+  const [muteA3, setMuteA3] = useState(false);
   const [showSubtitles, setShowSubtitles] = useState(true);
 
   // Live drag-to-trim override (`shotId` -> preview `durationSec`) before pointerup saves
@@ -85,10 +86,23 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioA1Ref = useRef<HTMLAudioElement | null>(null);
   const audioA2Ref = useRef<HTMLAudioElement | null>(null);
+  const audioA3Ref = useRef<HTMLAudioElement | null>(null);
   const lastFrameTsRef = useRef<number | null>(null);
   const activeVideoSrcRef = useRef<string>('');
   const activeA1SrcRef = useRef<string>('');
   const activeA2SrcRef = useRef<string>('');
+  const activeA3SrcRef = useRef<string>('');
+
+  const activeBgmCandidate = useMemo(() => {
+    const activeId = storyboard?.bgmSettings?.activeBgmId;
+    if (!activeId || !storyboard?.bgmCandidates) return undefined;
+    return storyboard.bgmCandidates.find((c) => c.id === activeId);
+  }, [storyboard?.bgmCandidates, storyboard?.bgmSettings?.activeBgmId]);
+
+  const bgmMuteWindows = useMemo(
+    () => storyboard?.bgmSettings?.muteWindows ?? [],
+    [storyboard?.bgmSettings?.muteWindows],
+  );
 
   const effectiveShots = useMemo(() => {
     const raw = storyboard?.shots ?? [];
@@ -242,11 +256,13 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     const vidEl = videoRef.current;
     const a1El = audioA1Ref.current;
     const a2El = audioA2Ref.current;
+    const a3El = audioA3Ref.current;
 
     if (!currentSlice) {
       vidEl?.pause();
       a1El?.pause();
       a2El?.pause();
+      a3El?.pause();
       return;
     }
 
@@ -369,7 +385,61 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
         a2El.pause();
       }
     }
-  }, [currentSlice, playheadSec, isPlaying, muteA1, muteA2, projectId]);
+
+    // 4. Track A3 (Flow Music Episode BGM with Auto-Ducking + -∞ dB Silence Cut Windows)
+    const a3Url = activeBgmCandidate?.path ? toMediaUrl(projectId, activeBgmCandidate.path) : '';
+    if (a3El) {
+      a3El.muted = muteA3;
+      const inMuteWindow = bgmMuteWindows.some(
+        (mw) => playheadSec >= mw.startSec && playheadSec <= mw.endSec,
+      );
+      const baseVolDb = storyboard?.bgmSettings?.volumeDb ?? -10;
+      const baseLinear = Math.max(0, Math.min(1, Math.pow(10, baseVolDb / 20)));
+      const duckEnabled = storyboard?.bgmSettings?.duckUnderDialogue !== false;
+      const a3Vol = inMuteWindow
+        ? 0
+        : duckEnabled && a1ActivelySpeaking
+          ? Math.min(1, baseLinear * 0.28)
+          : baseLinear;
+      a3El.volume = a3Vol;
+
+      if (a3Url && !muteA3 && totalSec > 0) {
+        if (activeA3SrcRef.current !== a3Url) {
+          activeA3SrcRef.current = a3Url;
+          a3El.src = a3Url;
+        }
+        const a3Dur = Number.isFinite(a3El.duration) && a3El.duration > 0.2 ? a3El.duration : 0;
+        const targetTime = a3Dur > 0 ? playheadSec % a3Dur : playheadSec;
+        if (Math.abs(a3El.currentTime - targetTime) > 0.3) {
+          try {
+            a3El.currentTime = targetTime;
+          } catch {
+            // Ignore seek before metadata ready
+          }
+        }
+        if (isPlaying && a3El.paused) {
+          void a3El.play().catch(() => {});
+        } else if (!isPlaying && !a3El.paused) {
+          a3El.pause();
+        }
+      } else {
+        a3El.pause();
+      }
+    }
+  }, [
+    currentSlice,
+    playheadSec,
+    isPlaying,
+    muteA1,
+    muteA2,
+    muteA3,
+    projectId,
+    activeBgmCandidate,
+    bgmMuteWindows,
+    storyboard?.bgmSettings?.volumeDb,
+    storyboard?.bgmSettings?.duckUnderDialogue,
+    totalSec,
+  ]);
 
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -466,9 +536,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
       className={`sc-tl-dock${collapsed ? ' sc-tl-dock--collapsed' : ''}`}
       data-slot="m2-timeline-dock"
     >
-      {/* Hidden synchronized audio elements for A1 & A2 */}
+      {/* Hidden synchronized audio elements for A1, A2 & A3 */}
       <audio ref={audioA1Ref} preload="auto" style={{ display: 'none' }} />
       <audio ref={audioA2Ref} preload="auto" style={{ display: 'none' }} />
+      <audio ref={audioA3Ref} loop preload="auto" style={{ display: 'none' }} />
 
       {/* Top Transport & Trim Control Bar */}
       <div className="sc-tl-header">
@@ -715,6 +786,25 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                   </div>
 
                   <div className="sc-tl-track-label">
+                    <span>{lang === 'zh' ? 'A3 · 配乐 BGM' : 'A3 · Score BGM'}</span>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      style={{ padding: '2px 5px' }}
+                      aria-label={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      aria-pressed={muteA3}
+                      title={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                      onClick={() => setMuteA3((m) => !m)}
+                    >
+                      {muteA3 ? (
+                        <VolumeX size={13} strokeWidth={1.75} color="var(--danger)" aria-hidden="true" />
+                      ) : (
+                        <Volume2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="sc-tl-track-label">
                     <span>{m2t('trackS1')}</span>
                     <button
                       type="button"
@@ -837,6 +927,52 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                             }}
                           >
                             <span>{hasAmb ? m2t('clipAmbienceLabel') : '—'}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* A3 Flow Music Episode BGM & -∞ dB Silence Cut Windows */}
+                    <div
+                      className="sc-tl-lane"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const sec = Math.max(0, Math.min(totalSec, (e.clientX - rect.left) / pxPerSec));
+                        setPlayheadSec(sec);
+                      }}
+                    >
+                      <div
+                        className={`sc-tl-clip sc-tl-clip--a3${
+                          activeBgmCandidate ? '' : ' sc-tl-clip--empty'
+                        }`}
+                        style={{
+                          left: 0,
+                          width: Math.max(24, totalSec * pxPerSec - 2),
+                        }}
+                      >
+                        <span>
+                          {activeBgmCandidate
+                            ? `♪ ${activeBgmCandidate.title} (${storyboard?.bgmSettings?.volumeDb ?? -10} dB)`
+                            : lang === 'zh'
+                              ? '未挂载配乐（可在「剧情导引」使用 Flow Music 生成选曲）'
+                              : 'No BGM mounted (Generate via Flow Music in Story Studio)'}
+                        </span>
+                      </div>
+                      {bgmMuteWindows.map((mw) => {
+                        const clampedStart = Math.max(0, Math.min(totalSec, mw.startSec));
+                        const clampedEnd = Math.max(clampedStart, Math.min(totalSec, mw.endSec));
+                        const mwLeft = clampedStart * pxPerSec;
+                        const mwWidth = Math.max(28, (clampedEnd - clampedStart) * pxPerSec);
+                        return (
+                          <div
+                            key={mw.id}
+                            className="sc-tl-mute-window sc-tabular-nums"
+                            style={{ left: mwLeft, width: mwWidth }}
+                            title={`${mw.label ?? '静音断崖'} (${mw.startSec}s–${mw.endSec}s -∞ dB)`}
+                          >
+                            <span>
+                              -∞ dB {mw.label ? `· ${mw.label}` : `${mw.startSec}s–${mw.endSec}s`}
+                            </span>
                           </div>
                         );
                       })}

@@ -673,10 +673,248 @@ function detectRoomPresetFromPlot(rawPremise: string, genre = ''): {
   };
 }
 
-function extractCharactersFromPlot(rawPremise: string, genre: string): ExtractedCastPair {
-  const hasScarOrSpillTwist = /打翻|泼|咖啡|旧疤|疤痕|手腕|袖口|伤痕|血|scar|spill|wrist/i.test(
-    rawPremise,
+function stripMarkdownToPlain(text: string): string {
+  return text
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`~#>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface ParsedStructuredProposal {
+  logline?: string;
+  openingHook3s?: string;
+  coreConflict?: string;
+  midpointReversal?: string;
+  endingCliffhanger?: string;
+  lightingArcNotes?: string;
+  soundDesignNotes?: string;
+  customRoomName?: string;
+  roomPreset?: RoomPresetId;
+  casts: StoryCastDraft[];
+  props: StoryPropDraft[];
+  acts: Array<{
+    title: string;
+    durationSec?: number;
+    body: string;
+  }>;
+}
+
+function parseMarkdownCastTable(rawText: string): StoryCastDraft[] {
+  const normalizedTableText = rawText.replace(
+    /<br\s*\/?>[\s\r\n]*(?:<br\s*\/?>[\s\r\n]*)*/gi,
+    ' ',
   );
+  const lines = normalizedTableText.split(/\r?\n/);
+  const casts: StoryCastDraft[] = [];
+
+  for (let i = 0; i < lines.length - 2; i += 1) {
+    const header = lines[i]!.trim();
+    const sep = lines[i + 1]!.trim();
+    if (!header.startsWith('|') || !/^\|[\s:|-]+\|$/.test(sep)) continue;
+    if (!/角色|人物|姓名|character|name/i.test(header)) continue;
+
+    let rowIdx = i + 2;
+    while (rowIdx < lines.length) {
+      const rowLine = lines[rowIdx]!.trim();
+      if (!rowLine.startsWith('|')) break;
+      const cols = rowLine
+        .split('|')
+        .slice(1, -1)
+        .map((c) => stripMarkdownToPlain(c));
+
+      if (cols.length >= 2 && cols[0]) {
+        const rawNameCol = cols[0];
+        const ageMatch = rawNameCol.match(/(\d{1,2})\s*岁|(\d{1,2})\s*yo\b/i);
+        const age = ageMatch ? Number.parseInt(ageMatch[1] || ageMatch[2] || '30', 10) : 30;
+        const enNameMatch = rawNameCol.match(/\(([A-Za-z][A-Za-z\s.-]{2,32})[,，]/);
+        const enName = enNameMatch?.[1]?.trim();
+        const displayName = rawNameCol.replace(/\s*[（(][^）)]*[）)]\s*/g, '').trim() || rawNameCol;
+
+        const roleCol = cols[1] || '核心角色';
+        const visualCol = cols[2] || '';
+        const arcCol = cols[3] || cols[1] || '';
+
+        const idx = casts.length;
+        const slug = `char_${toAsciiCodeSlug(enName || displayName, `cast_${idx + 1}`).toLowerCase()}`;
+        const isFemale = /女儿|母亲|妻子|少女|女|玛雅|Maya|Elena|Aria/i.test(`${rawNameCol} ${roleCol}`);
+        const isChild = age <= 13 || /儿童|小学生|孩|女童|男童/.test(`${rawNameCol} ${roleCol}`);
+        const isElderly = ageMatch
+          ? age >= 65
+          : /祖父|祖母|爷爷|奶奶|老人|老者|老翁|老妇/.test(`${rawNameCol} ${roleCol}`);
+
+        const heightCm = isChild ? 128 : isElderly ? 168 : isFemale ? 167 : 178;
+        const defaultVoice = isFemale
+          ? FEMALE_VOICES[idx % FEMALE_VOICES.length]!
+          : isElderly
+            ? 'zh-CN-YunjianNeural'
+            : 'zh-CN-YunxiNeural';
+
+        const visualClauses = visualCol
+          .split(/[；;。]/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+        const primaryStateZh = visualClauses[0] || `${displayName}主场景常态造型`;
+        const secondaryStateZh = visualClauses[1] || `${displayName}戏剧高潮/光影反转状态`;
+
+        const ageEn = isChild
+          ? `${age}-year-old young child`
+          : isElderly
+            ? `${age}-year-old frail elderly man`
+            : `${age}-year-old adult`;
+
+        casts.push({
+          id: slug,
+          name: displayName,
+          role: roleCol,
+          personalityAndArc: arcCol,
+          boneStructurePrompt: `${ageEn} (${enName || displayName}, ${roleCol}), ${primaryStateZh}, realistic cinematic facial bone structure, natural skin texture, film still`,
+          wardrobeVariants: [
+            {
+              id: `${slug}_primary`,
+              name: primaryStateZh.slice(0, 24),
+              wardrobePrompt: `${primaryStateZh}, authentic lived-in texture, cinematic lighting`,
+            },
+            {
+              id: `${slug}_secondary`,
+              name: secondaryStateZh.slice(0, 24),
+              wardrobePrompt: `${secondaryStateZh}, high dramatic tension continuity state`,
+            },
+          ],
+          mannequinColor: MANNEQUIN_COLORS[idx % MANNEQUIN_COLORS.length]!,
+          heightCm,
+          defaultVoice,
+        });
+      }
+      rowIdx += 1;
+    }
+    if (casts.length > 0) break;
+  }
+
+  return casts;
+}
+
+function parseStructuredMarkdownProposal(rawText: string): ParsedStructuredProposal {
+  const casts = parseMarkdownCastTable(rawText);
+
+  const loglineMatch = rawText.match(
+    /(?:一句话故事|一句话高概念|故事核|Logline)[*_\s]*(?:[（(][^）)]*[）)][*_\s]*)?[：:]\s*([^\n]+)/i,
+  );
+  const logline = loglineMatch?.[1] ? stripMarkdownToPlain(loglineMatch[1]) : undefined;
+
+  // Parse numbered or bulleted Acts / Stages (e.g., 第一幕..第四幕 with optional 00:00–00:15 timecodes)
+  const acts: ParsedStructuredProposal['acts'] = [];
+  const actRegex =
+    /(?:^|\n)\s*(?:[*+-]|\d+\.|#{2,4})?\s*(?:\*\*)?(第[一二三四五六1-6]幕[：:｜|\s]*[^\n*]*)(?:\*\*)?\n+([\s\S]*?)(?=(?:\n\s*(?:[*+-]|\d+\.|#{2,4})?\s*(?:\*\*)?第[一二三四五六1-6]幕|\n\s*---|\n\s*#{2,3}\s)|$)/g;
+
+  for (const m of rawText.matchAll(actRegex)) {
+    const rawHead = stripMarkdownToPlain(m[1] ?? '');
+    const rawBody = stripMarkdownToPlain(m[2] ?? '');
+    if (!rawBody) continue;
+    let durationSec: number | undefined;
+    const tcMatch = rawHead.match(/(\d{1,2}):(\d{2})\s*[–—\-~至]\s*(\d{1,2}):(\d{2})/);
+    if (tcMatch) {
+      const startS = Number.parseInt(tcMatch[1]!, 10) * 60 + Number.parseInt(tcMatch[2]!, 10);
+      const endS = Number.parseInt(tcMatch[3]!, 10) * 60 + Number.parseInt(tcMatch[4]!, 10);
+      if (endS > startS) durationSec = endS - startS;
+    }
+    acts.push({
+      title: rawHead,
+      durationSec,
+      body: rawBody,
+    });
+  }
+
+  // Extract optical / lighting arc & sound-visual counterpoint sections if present
+  const opticalMatch = rawText.match(
+    /(?:光学闭环|光影设计|色彩与光影|世界观与物理光学闭环)[^\n]*\n([\s\S]*?)(?=\n\s*(?:---|\#{2,3}\s)|$)/i,
+  );
+  const lightingArcNotes = opticalMatch?.[1]
+    ? stripMarkdownToPlain(opticalMatch[1]).slice(0, 320)
+    : undefined;
+
+  const soundMatch = rawText.match(
+    /(?:声画对位|空间声学|声音设计)[^：:\n]*[：:]\s*([\s\S]*?)(?=\n\s*(?:---|\#{2,3}\s|\d+\.\s*\*\*|目前这一)|$)/i,
+  );
+  const soundDesignNotes = soundMatch?.[1]
+    ? stripMarkdownToPlain(soundMatch[1]).slice(0, 320)
+    : undefined;
+
+  // Extract concrete story props from vivid nouns if present
+  const props: StoryPropDraft[] = [];
+  if (/电焊护目镜|泳镜|氧气面罩/.test(rawText)) {
+    props.push({
+      id: 'prop_welding_goggles',
+      name: '黑胶带缠补工业电焊护目镜与涂黑儿童泳镜',
+      category: 'other',
+      anchorPrompt:
+        'heavily worn industrial dark welding goggles wrapped with black electrical tape on nose bridge beside child swim goggles blackened with permanent marker, harsh red-blue LED reflections',
+      storySignificance: '一家人在 41°C 双向工业 LED 强光污染中维持基本生存的视觉防具符号。',
+    });
+  }
+  if (/铅封|断线钳|航空插头|电控盒/.test(rawText)) {
+    props.push({
+      id: 'prop_tamper_seal_plug',
+      name: '红色 DO NOT TAMPER 防拆铅封与重型工业航空插头',
+      category: 'device',
+      anchorPrompt:
+        'wall-mounted municipal electrical control box locked with crimson DO NOT TAMPER lead wire seal and heavy-duty scorching industrial aviation power plug, insulated bolt cutters',
+      storySignificance: '制度禁令与乔纳斯剪封拔电换取十秒清凉月光的反抗引爆点。',
+    });
+  }
+  if (/无人机|探照灯/.test(rawText)) {
+    props.push({
+      id: 'prop_floodlight_drone',
+      name: '市政重型四轴复眼氙气探照灯无人机',
+      category: 'vehicle',
+      anchorPrompt:
+        'massive 3-meter wingspan municipal heavy quadcopter drone hovering outside apartment steel window, belly-mounted compound-eye 100,000-lumen xenon searchlight array blasting blinding pure white light',
+      storySignificance: '以礼貌“免费外部补光服务”将底层家庭轰成过曝白色像素的终极反讽机器。',
+    });
+  }
+
+  // Detect custom room setting
+  let customRoomName: string | undefined;
+  let roomPreset: RoomPresetId | undefined;
+  if (/筒子楼|14-04|LED\s*格栅|窄室|窄客厅/i.test(rawText)) {
+    roomPreset = 'rainy_bedroom';
+    customRoomName = '14-04 焊死工业LED格栅窄室';
+  }
+
+  return {
+    logline,
+    openingHook3s: acts[0] ? `【开篇视觉奇观】${acts[0].body.slice(0, 140)}` : undefined,
+    coreConflict: acts[1]?.body.slice(0, 160),
+    midpointReversal: acts[2] ? `【中段关键转折】${acts[2].body.slice(0, 160)}` : undefined,
+    endingCliffhanger: acts[3]
+      ? `【终幕高潮留白】${acts[3].body.slice(0, 180)}`
+      : acts.length >= 2
+        ? acts[acts.length - 1]!.body.slice(0, 180)
+        : undefined,
+    lightingArcNotes,
+    soundDesignNotes,
+    customRoomName,
+    roomPreset,
+    casts,
+    props,
+    acts,
+  };
+}
+
+function extractCharactersFromPlot(rawPremise: string, genre: string): ExtractedCastPair {
+  const hasScarOrSpillTwist =
+    /(?:打翻|泼)[^。！？\n]{0,18}(?:咖啡|茶|袖口)[^。！？\n]{0,24}(?:旧疤|疤痕|伤疤)|真假千金[^。！？\n]{0,30}(?:咖啡|旧疤)/i.test(
+      rawPremise,
+    );
+  const structuredCasts = parseMarkdownCastTable(rawPremise);
+  if (structuredCasts.length > 0) {
+    return {
+      casts: structuredCasts,
+      hasScarOrSpillTwist: false,
+    };
+  }
   const isMostlyEnglish =
     rawPremise.replace(/[\s0-9.,!?;:'"()-]/g, '').length > 0 &&
     !/[\u4e00-\u9fa5]/.test(rawPremise);
@@ -927,52 +1165,51 @@ function extractCharactersFromPlot(rawPremise: string, genre: string): Extracted
     };
   }
 
-  const firstName = detectedNames[0] ?? '沈砚';
+  const firstName = detectedNames[0] ?? '主角 A';
+  const secondName = detectedNames[1] ?? '对手角色 B';
   return {
     hasScarOrSpillTwist,
     casts: [
       {
-        id: 'char_lead_shen',
+        id: 'char_lead_a',
         name: firstName,
-        role: '设局追查主角',
-        personalityAndArc: '冷静锋利，擅长用细节证物击穿对手精心编织的谎言。',
+        role: '第一叙事主角',
+        personalityAndArc: '围绕故事核心目标展开行动，在关键冲突节点做出破局抉择。',
         boneStructurePrompt:
-          '28-year-old East Asian lead, sharp cheekbones, calm piercing dark eyes, short dark hair, realistic skin pores',
+          '28-year-old East Asian lead character, distinct facial bone structure, expressive focused eyes, natural skin texture, cinematic lighting',
         wardrobeVariants: [
           {
-            id: 'var_shen_coat',
-            name: '深灰质感风衣（主造型）',
-            wardrobePrompt: 'tailored dark slate trench coat over black crewneck, matte silver watch',
+            id: 'var_lead_a_default',
+            name: '主场景常态造型',
+            wardrobePrompt: 'authentic contemporary silhouette matching story setting, realistic fabric texture',
           },
           {
-            id: 'var_shen_press',
-            name: '卷袖施压近景态',
-            wardrobePrompt: 'dark shirt with rolled forearms, rain mist on collar, intense gaze',
+            id: 'var_lead_a_climax',
+            name: '高潮冲突状态造型',
+            wardrobePrompt: 'high-tension weathered state matching climax lighting and physical action',
           },
         ],
         mannequinColor: '#38bdf8',
-        heightCm: 180,
+        heightCm: 178,
         defaultVoice: 'zh-CN-YunxiNeural',
       },
       {
-        id: 'char_lead_su',
-        name: '苏清晏',
-        role: '秘密守持者 · 核心对手',
-        personalityAndArc: '表面滴水不漏，在中段突发动作中暴露关键破绽。',
+        id: 'char_lead_b',
+        name: secondName,
+        role: '核心对手戏 / 见证角色',
+        personalityAndArc: '与主角形成直接戏剧张力与情感对照，推动中段局势转折。',
         boneStructurePrompt:
-          '25-year-old East Asian female co-lead, high nose bridge, guarded amber-brown eyes, shoulder-length dark hair, natural skin texture',
+          '25-year-old East Asian co-lead character, expressive eyes, realistic skin pores, cinematic film lighting',
         wardrobeVariants: [
           {
-            id: 'var_su_blouse',
-            name: '冷白丝质衬衫外搭皮衣',
-            wardrobePrompt: 'ivory silk long-sleeve shirt under cropped black leather jacket',
+            id: 'var_lead_b_default',
+            name: '主场景常态造型',
+            wardrobePrompt: 'distinctive character wardrobe matching scene atmosphere, clean silhouette',
           },
           {
-            id: 'var_su_twist',
-            name: hasScarOrSpillTwist ? '污渍袖口与旧疤显露态' : '雨夜防线动摇态',
-            wardrobePrompt: hasScarOrSpillTwist
-              ? 'coffee-stained silk cuff pulled up revealing a pale crescent wrist scar'
-              : 'damp tousled hair, rain streaks on jacket shoulder, shaken expression',
+            id: 'var_lead_b_climax',
+            name: '转折后情绪状态造型',
+            wardrobePrompt: 'emotionally charged continuity state under dramatic contrast lighting',
           },
         ],
         mannequinColor: '#f472b6',
@@ -1057,25 +1294,30 @@ function buildLocalDramaturgyBlueprint(params: {
   shotCount?: number;
 }): StoryBlueprint {
   const cleanPremise = params.rawPremise.trim();
+  const plainSummary = stripMarkdownToPlain(cleanPremise);
+  const structured = parseStructuredMarkdownProposal(cleanPremise);
   const { genre, tone } = detectGenreAndTone(cleanPremise, params.genre, params.tone);
   const filmStockPrompt = params.filmStockPrompt?.trim() || DEFAULT_FILM_STOCK;
 
   const { casts, hasScarOrSpillTwist } = extractCharactersFromPlot(cleanPremise, genre);
-  const roomDetected = detectRoomPresetFromPlot(cleanPremise, genre);
-  const presetSpec = ROOM_PRESETS[roomDetected.preset];
+  const roomDetectedBase = detectRoomPresetFromPlot(cleanPremise, genre);
+  const roomPreset: RoomPresetId = structured.roomPreset ?? roomDetectedBase.preset;
+  const customRoomName = structured.customRoomName ?? roomDetectedBase.customName;
+  const presetSpec = ROOM_PRESETS[roomPreset];
 
   const locationDrafts: StoryLocationDraft[] = [
     {
-      id: `loc_${roomDetected.preset}`,
-      name: roomDetected.customName,
-      roomPreset: roomDetected.preset,
-      lightingMood: presetSpec.lightingDefaultZh,
+      id: `loc_${roomPreset}`,
+      name: customRoomName,
+      roomPreset,
+      lightingMood: structured.lightingArcNotes || presetSpec.lightingDefaultZh,
       compassNotes: presetSpec.compassSummaryZh,
-      dramaticFunction: roomDetected.dramaticFunction,
+      dramaticFunction: roomDetectedBase.dramaticFunction,
     },
   ];
 
-  const propDrafts = extractPropsFromPlot(cleanPremise);
+  const propDrafts =
+    structured.props.length > 0 ? structured.props : extractPropsFromPlot(cleanPremise);
   const leadA = casts[0]!;
   const leadB = casts[1] ?? casts[0]!;
   const nameA = cleanDisplayCharName(leadA.name);
@@ -1084,47 +1326,60 @@ function buildLocalDramaturgyBlueprint(params: {
   const secondaryProp = propDrafts[1] ?? primaryProp;
 
   const requestedBeats = Math.max(4, Math.min(10, Math.round(params.shotCount ?? 5)));
+  const totalActDur = structured.acts.reduce((acc, a) => acc + (a.durationSec ?? 0), 0);
   const targetDurationSec =
-    params.targetDurationSec ?? Math.max(16, requestedBeats * 4);
+    params.targetDurationSec ?? (totalActDur > 0 ? totalActDur : Math.max(16, requestedBeats * 4));
 
   // Extract quoted lines from rawPremise if user pasted multi-line novel text
   const userQuotes = [...cleanPremise.matchAll(/[“「"]([^”」"]{3,54})[”」"]/g)].map((m) =>
-    m[1]!.trim(),
+    stripMarkdownToPlain(m[1]!),
   );
 
-  const logline = hasScarOrSpillTwist
-    ? `${roomDetected.customName}内，${leadA.name}就“${cleanPremise.slice(0, 36)}”与${leadB.name}当面摊牌；一杯失手打翻的热咖啡浸湿袖口，意外揭开${nameB}手腕旧疤背后的惊人真相。`
-    : `在${roomDetected.customName}的高反差光影下，${leadA.name}与${leadB.name}围绕“${cleanPremise.slice(0, 42)}”展开生死一线的正反打博弈，随着「${primaryProp.name}」浮出水面，局势瞬间逆转。`;
+  const shortPremiseHook = plainSummary.slice(0, 48);
 
-  const openingHook3s = hasScarOrSpillTwist
-    ? `【0–3s 强留存视觉钩子】窗外霓虹雨水滑落玻璃，${nameA}指尖将一纸凭证推至桌心，滚烫黑咖啡杯口腾起白雾，${nameB}涂着精致甲油的指节骤然攥紧袖口！`
-    : `【0–3s 强留存视觉钩子】${roomDetected.customName}冷暖主光骤亮，${nameA}将「${primaryProp.name}」重重按在桌面中轴线上，开门见山封死${nameB}所有退路！`;
+  const logline =
+    structured.logline ||
+    (hasScarOrSpillTwist
+      ? `${customRoomName}内，${leadA.name}就“${shortPremiseHook}”与${leadB.name}当面摊牌；一杯失手打翻的热咖啡浸湿袖口，意外揭开${nameB}手腕旧疤背后的惊人真相。`
+      : `${customRoomName}内，围绕「${shortPremiseHook}」，${leadA.name}与${leadB.name}在高反差光影下直面核心冲突，随着「${primaryProp.name}」触发局势剧变，推向震撼结局。`);
 
-  const coreConflict = hasScarOrSpillTwist
-    ? `${nameA}字字诛心追问当年雨夜真相，${nameB}试图用体面名媛姿态否认到底，两人隔着不足一米的木桌展开极近距离心理压迫。`
-    : `${nameA}步步紧逼要求当场验证核心秘密，而${nameB}利用信息差试图反客为主，双方眼神在 180° 轴线上激烈交锋。`;
+  const openingHook3s =
+    structured.openingHook3s ||
+    (hasScarOrSpillTwist
+      ? `【0–3s 强留存视觉钩子】窗外霓虹雨水滑落玻璃，${nameA}指尖将一纸凭证推至桌心，滚烫黑咖啡杯口腾起白雾，${nameB}涂着精致甲油的指节骤然攥紧袖口！`
+      : `【0–3s 强留存视觉钩子】${customRoomName}强反差主光切入，${nameA}携「${primaryProp.name}」直击冲突核心，前三秒建立强烈视觉悬念！`);
 
-  const midpointReversal = hasScarOrSpillTwist
-    ? `【中段硬核物理反转】${nameB}情绪失控起身欲走，手肘猛地撞翻滚烫美式咖啡！深褐咖啡泼上米白丝绸袖口，她本能缩手挽袖的刹那——腕间那道月牙形旧疤赫然暴露在台灯下！`
-    : `【中段硬核物理反转】${nameA}突然前倾双手撑桌（A➔B 推轨），亮出「${secondaryProp.name}」上的致命破绽，${nameB}原本镇定的防线当场崩裂！`;
+  const coreConflict =
+    structured.coreConflict ||
+    (hasScarOrSpillTwist
+      ? `${nameA}字字诛心追问当年雨夜真相，${nameB}试图用体面名媛姿态否认到底，两人隔着不足一米的木桌展开极近距离心理压迫。`
+      : `${nameA}与${nameB}围绕核心生存/真相危机正面交锋，外部环境压力逐秒升级。`);
 
-  const endingCliffhanger = hasScarOrSpillTwist
-    ? `【集尾高能悬念卡点】85mm 镜头从腕间旧疤急速摇移推至${nameB}煞白瞳孔，${nameA}一把扣住她的手腕冷声低语：“这道疤，明明只有当年火灾里活下来的那个人才有——你到底是谁？！”`
-    : `【集尾高能悬念卡点】85mm 大特写推至极近景，窗外惊雷与霓虹频闪同步炸响，${nameB}反手按住「${primaryProp.name}」留下一句颠覆身份的底牌警告，画面骤然切黑！`;
+  const midpointReversal =
+    structured.midpointReversal ||
+    (hasScarOrSpillTwist
+      ? `【中段硬核物理反转】${nameB}情绪失控起身欲走，手肘猛地撞翻滚烫美式咖啡！深褐咖啡泼上米白丝绸袖口，她本能缩手挽袖的刹那——腕间那道月牙形旧疤赫然暴露在台灯下！`
+      : `【中段硬核物理反转】${nameA}果断启用「${secondaryProp.name}」打破僵局（A➔B 推轨），瞬间扭转现场光影与权力关系！`);
+
+  const endingCliffhanger =
+    structured.endingCliffhanger ||
+    (hasScarOrSpillTwist
+      ? `【集尾高能悬念卡点】85mm 镜头从腕间旧疤急速摇移推至${nameB}煞白瞳孔，${nameA}一把扣住她的手腕冷声低语：“这道疤，明明只有当年火灾里活下来的那个人才有——你到底是谁？！”`
+      : `【集尾高能悬念卡点】85mm 特写与全景反差交错推向极致，留下直击人心的终极画面余韵！`);
 
   const directorNotes = [
-    `全片采用「StageCut 本地母版中枢 + 3D 防跳轴预演 + Google Flow (Veo 3.1) 动态表演」工业化管线，画幅锁定 ${params.project.aspectRatio} @ 24fps，视觉底色锚定「${filmStockPrompt}」。`,
-    `空间调度严守 ${presetSpec.compassSummaryZh}：${nameA}固定居画面左侧，${nameB}固定居画面右侧，摄影机全程驻留 180° 安全半区，按 35mm 全景建置 ➔ 50mm 过肩正反打 ➔ 85mm 微距特写推进情绪峰值。`,
+    `全片采用「StageCut 原生工作台 + 3D 防跳轴预演 + Google Flow (flow.google.com) 生图选片与动态实拍 + Flow Music (flowmusic.app) 声画合成」闭环管线，画幅锁定 ${params.project.aspectRatio} @ 24fps，视觉锚点「${filmStockPrompt}」。`,
+    `空间调度严守 ${presetSpec.compassSummaryZh}：${casts.map((c) => cleanDisplayCharName(c.name)).join('、')} 保持 180° 安全轴线，按全景奇观建置 ➔ 中近景冲突推进 ➔ 长焦特写与反差高潮收束。`,
   ].join(' ');
 
   const baseBeats: Array<Omit<StoryBeatItem, 'id' | 'index' | 'locationDraftId' | 'characterDraftIds'>> = [
     {
       beatType: 'opening_hook',
-      sceneTitle: `第一场 · ${roomDetected.customName}`,
+      sceneTitle: `第一场 · ${customRoomName}`,
       speakerName: nameA,
       narrativeText: hasScarOrSpillTwist
         ? `窗外暴雨冲刷霓虹玻璃窗，${nameA}端坐卡座左侧，将冒着热气的美式咖啡推向桌心，目光如炬直刺对面的${nameB}。`
-        : `${roomDetected.customName}冷暖光影交界处，${nameA}将「${primaryProp.name}」推至桌面中央，目光锁死对面的${nameB}。`,
+        : `${customRoomName}冷暖光影交界处，${nameA}将「${primaryProp.name}」推至桌面中央，目光锁死对面的${nameB}。`,
       dialogue:
         userQuotes[0] ??
         (hasScarOrSpillTwist
@@ -1141,7 +1396,7 @@ function buildLocalDramaturgyBlueprint(params: {
     },
     {
       beatType: 'escalation',
-      sceneTitle: `第一场 · ${roomDetected.customName}`,
+      sceneTitle: `第一场 · ${customRoomName}`,
       speakerName: nameB,
       narrativeText: hasScarOrSpillTwist
         ? `过${nameA}左前景虚化肩廓正打${nameB}，${nameB}强作镇定冷笑抬眸，右手却不自然地向下拽了拽遮住手腕的丝绸长袖口。`
@@ -1162,7 +1417,7 @@ function buildLocalDramaturgyBlueprint(params: {
     },
     {
       beatType: 'turn',
-      sceneTitle: `第一场 · ${roomDetected.customName}`,
+      sceneTitle: `第一场 · ${customRoomName}`,
       speakerName: nameA,
       narrativeText: hasScarOrSpillTwist
         ? `同侧反打：${nameA}突然身体前倾双手撑桌逼近，${nameB}惊慌后仰时手肘猛地撞翻桌面咖啡杯，深褐热咖啡瞬间泼洒浸湿她的右腕白袖！`
@@ -1183,7 +1438,7 @@ function buildLocalDramaturgyBlueprint(params: {
     },
     {
       beatType: 'climax',
-      sceneTitle: `第一场 · ${roomDetected.customName}`,
+      sceneTitle: `第一场 · ${customRoomName}`,
       narrativeText: hasScarOrSpillTwist
         ? `85mm 极浅景深大特写：滚烫咖啡沿着白瓷杯口滴落，${nameB}吃痛缩手扯开湿透的丝绸袖口，暖黄台灯精准照亮她手腕内侧狰狞的月牙旧疤！`
         : `85mm 浅景深微距特写（A➔B）：镜头从桌面「${secondaryProp.name}」平滑摇移对焦至${nameB}骤然颤抖的指尖，关键细节纤毫毕现！`,
@@ -1199,7 +1454,7 @@ function buildLocalDramaturgyBlueprint(params: {
     },
     {
       beatType: 'cliffhanger',
-      sceneTitle: `第一场 · ${roomDetected.customName}`,
+      sceneTitle: `第一场 · ${customRoomName}`,
       speakerName: nameA,
       narrativeText: hasScarOrSpillTwist
         ? `${nameA}探身一把扣住${nameB}暴露旧疤的手腕，镜头从交握的手腕急速上摇推至两人呼吸交错的极近景，窗外一道惨白闪电劈亮全屋！`
@@ -1231,7 +1486,7 @@ function buildLocalDramaturgyBlueprint(params: {
           ...baseBeats.slice(0, baseBeats.length - 1),
           ...Array.from({ length: requestedBeats - baseBeats.length }, (_, extraIdx) => ({
             beatType: 'escalation' as StoryBeatKind,
-            sceneTitle: `第一场 · ${roomDetected.customName}`,
+            sceneTitle: `第一场 · ${customRoomName}`,
             speakerName: extraIdx % 2 === 0 ? nameB : nameA,
             narrativeText:
               extraIdx % 2 === 0
@@ -1253,16 +1508,102 @@ function buildLocalDramaturgyBlueprint(params: {
         ];
 
   const locId = locationDrafts[0]!.id;
-  const charIds = casts.slice(0, 2).map((c) => c.id);
+  const charIds = casts.map((c) => c.id);
 
-  const beats: StoryBeatItem[] = selectedTemplates.map((tpl, idx) => ({
-    ...tpl,
-    id: `beat_${String(idx + 1).padStart(2, '0')}`,
-    index: idx + 1,
-    locationDraftId: locId,
-    characterDraftIds: charIds,
-    needsSync: false,
-  }));
+  const actBeats: StoryBeatItem[] =
+    structured.acts.length >= 2
+      ? structured.acts.flatMap((act, actIdx) => {
+          const sentences = act.body
+            .split(/[；。！？]/)
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 10);
+          const pairCount = requestedBeats >= structured.acts.length * 2 && sentences.length >= 2 ? 2 : 1;
+          const chunks =
+            pairCount === 2
+              ? [
+                  sentences.slice(0, Math.ceil(sentences.length / 2)).join('；'),
+                  sentences.slice(Math.ceil(sentences.length / 2)).join('；'),
+                ]
+              : [act.body];
+          return chunks.map((chunkText, subIdx): StoryBeatItem => {
+            const globalIdx = actIdx * pairCount + subIdx + 1;
+            const quoteInChunk = chunkText.match(/[“「*]([^”」*]{3,48})[”」*]/);
+            const beatKind: StoryBeatKind =
+              actIdx === 0 && subIdx === 0
+                ? 'opening_hook'
+                : actIdx === structured.acts.length - 1 && subIdx === chunks.length - 1
+                  ? 'cliffhanger'
+                  : actIdx === structured.acts.length - 2
+                    ? 'turn'
+                    : actIdx === structured.acts.length - 1
+                      ? 'climax'
+                      : 'escalation';
+            const shotSize: ShotSize =
+              actIdx === 0 && subIdx === 0
+                ? 'EWS'
+                : beatKind === 'turn' || beatKind === 'climax'
+                  ? 'CU'
+                  : subIdx % 2 === 0
+                    ? 'MS'
+                    : 'MCU';
+            const focalLengthMm: FocalLengthMm =
+              shotSize === 'EWS' ? 16 : shotSize === 'CU' ? 85 : shotSize === 'MS' ? 35 : 50;
+            const cameraPreset: CameraPresetType =
+              shotSize === 'EWS' || shotSize === 'MS'
+                ? 'master'
+                : beatKind === 'turn'
+                  ? 'closeup_a'
+                  : beatKind === 'climax' || beatKind === 'cliffhanger'
+                    ? 'closeup_b'
+                    : subIdx % 2 === 0
+                      ? 'ots_a'
+                      : 'ots_b';
+            return {
+              id: `beat_${String(globalIdx).padStart(2, '0')}`,
+              index: globalIdx,
+              beatType: beatKind,
+              sceneTitle: act.title || `第 ${actIdx + 1} 场 · ${customRoomName}`,
+              locationDraftId: locId,
+              characterDraftIds: charIds,
+              speakerName: casts[actIdx % casts.length]?.name,
+              narrativeText: chunkText.slice(0, 220),
+              dialogue: quoteInChunk?.[1] ?? '',
+              subtextAndEmotion: `${act.title}核心戏剧动作与光影反差推进`,
+              shotSize,
+              focalLengthMm,
+              cameraPreset,
+              interpolationMode:
+                beatKind === 'opening_hook' || beatKind === 'turn' || beatKind === 'cliffhanger'
+                  ? 'start_end'
+                  : 'single',
+              durationSec: act.durationSec
+                ? Math.max(4, Math.min(12, Math.round(act.durationSec / chunks.length)))
+                : 5,
+              blockingSuggestion: `${focalLengthMm}mm ${shotSize} 严守 180° 安全轴线与同构起止帧调度`,
+              soundAndFoley:
+                structured.soundDesignNotes?.slice(0, 96) ||
+                '真实环境空间底噪与关键物理动作 Foley 声效对位',
+              needsSync: false,
+            };
+          });
+        })
+      : [];
+
+  const beats: StoryBeatItem[] =
+    actBeats.length > 0
+      ? actBeats.map((b, idx) => ({
+          ...b,
+          id: `beat_${String(idx + 1).padStart(2, '0')}`,
+          index: idx + 1,
+        }))
+      : selectedTemplates.map((tpl, idx) => ({
+          ...tpl,
+          id: `beat_${String(idx + 1).padStart(2, '0')}`,
+          index: idx + 1,
+          locationDraftId: locId,
+          characterDraftIds: charIds.slice(0, 2),
+          needsSync: false,
+        }));
 
   const sop = buildMasterProducerSop({
     projectId: params.project.id,
@@ -1297,6 +1638,8 @@ function buildLocalDramaturgyBlueprint(params: {
     midpointReversal,
     endingCliffhanger,
     directorNotes,
+    lightingArcNotes: structured.lightingArcNotes,
+    soundDesignNotes: structured.soundDesignNotes,
     sopMarkdown: sop.sopMarkdown,
     masterSopSteps: sop.masterSopSteps,
     generatedBy: 'local_dramaturgy',

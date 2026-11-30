@@ -21,16 +21,23 @@
    - **Tier 1（6G–12G 显存）**：通过 `uv` 自动托管隔离 Python 环境，按需运行本地 `Demucs` 拆离 `Veo 3.1` 原片的【纯净环境音效轨 + 对白干声轨】；
    - **Tier 2（16G+ 大显存）**：自动适配 Blackwell `cu128` 通道，并在设置中心预留标准可插拔接口（挂载本地 `ComfyUI` 与 `CosyVoice / GPT-SoVITS` 语音克隆）。
 5. **无感联动与三大后期出口**：
-   - 勾选镜头写入 `agent_queue.json` 派单 + WebSocket 实时文件热刷 + 系统下载夹 **“焦点自动吸片”**（Flow 下载 MP4 秒级自动入库并拆音轨，同时保留手动拖拽）；
-   - 一键导出：**① 达芬奇 / PR 多轨 `FCPXML`**、**② 剪映 5.9 / CapCut 明文多轨草稿目录**、**③ `FFmpeg` 硬件加速带字幕粗剪 MP4**。
+   - 无感联动：勾选镜头写入 `agent_queue.json` 派单 + WebSocket 实时文件热刷 + 系统下载夹 **“焦点自动吸片”** + Chrome/Edge **四端全能外联扩展 v2.3.0**（[extensions/stagecut-gemini-bridge](./extensions/stagecut-gemini-bridge/README.md)，内置 CDP 真鼠键操控 **Google Flow `flow.google.com`** 多选图/Veo 视频、**Flow Music `flowmusic.app`** 电影配乐、**Gemini Web** 异步心跳副驾驶、**Google Colab** 精修回传），配合单卡**多候选选片灯箱（支持拍板定稿与废片删除）**；
+   - **五轨时间轴与配乐静音断崖 (`A3 · Flow Music BGM`)**：底部预览时间轴新增第 5 轨 `A3` 背景配乐轨，支持高潮前 `-∞ dB` 静音窗口切口、对白自动闪避（Ducking）与**① 达芬奇 / PR 多轨 `FCPXML`**、**② 剪映 5.9 / CapCut 明文多轨草稿目录**、**③ `FFmpeg` 硬件加速带字幕粗剪 MP4** 三大后期出口。
 
-### 快速启动
+### 快速启动与多电脑工作台迁移
 
 - **Windows 独立无边框应用窗口（推荐）**：双击 [start_app.bat](./start_app.bat)
 - **Windows 常规浏览器**：双击 [start.bat](./start.bat)
 - **macOS / Linux**：运行 `chmod +x start.sh && ./start.sh`
-- **命令行**：`npm install && npm run dev`，访问 `http://127.0.0.1:3210`
+- **命令行 / 新电脑初始化**：
+  ```powershell
+  npm.cmd install
+  npm.cmd run build
+  npm.cmd run install:plugin   # 在本机一键安装 Antigravity「StageCut 导演台」双入口插件
+  npm.cmd run dev
+  ```
+  浏览器访问 `http://127.0.0.1:3210`，并在 `chrome://extensions` 加载（或刷新）`extensions/stagecut-gemini-bridge`（v2.3.0）。
 
 ### 多宿主 AI 编程助手开箱即用
 
-根目录内置 `GEMINI.md`（深度适配 Antigravity 内置 `image-generator`）、`AGENTS.md`、`CLAUDE.md` 及 `.agents/skills/` 下 4 大影视剧专职技能包（一句话原创、小说章节改编、美术圣经、3D 摄影场记与 AI 防穿帮审片）。
+根目录内置 `GEMINI.md`（深度适配 Antigravity 内置 `image-generator` 与原生 MCP 工作台插件 `extensions/stagecut-antigravity-plugin`）、`AGENTS.md`、`CLAUDE.md` 及 `.agents/skills/` 下专职影视剧技能包（剧情导引 Co-Director、一句话/小说剧本拆解、美术圣经、3D 摄影场记与 AI 防穿帮审片）。
