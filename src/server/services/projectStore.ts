@@ -104,6 +104,14 @@ let currentProjectsRoot = getDefaultProjectsRoot();
 export let PROJECTS_ROOT = currentProjectsRoot;
 
 export function getProjectsRoot(): string {
+  const envOverride = process.env.STAGECUT_PROJECTS_ROOT?.trim();
+  if (envOverride) {
+    const resolved = path.resolve(envOverride);
+    if (currentProjectsRoot !== resolved) {
+      currentProjectsRoot = resolved;
+      PROJECTS_ROOT = resolved;
+    }
+  }
   return currentProjectsRoot;
 }
 

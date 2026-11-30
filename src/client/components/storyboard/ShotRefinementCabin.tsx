@@ -38,6 +38,7 @@ import {
   uploadAssetApi,
 } from '../../api';
 import { useI18n } from '../../i18n';
+import { useImageZoom } from '../ImageZoomLightbox';
 import { ModalDialog } from '../ModalDialog';
 import { CandidateSlotStrip, type CandidateSlotKind } from './CandidateSlotStrip';
 import {
@@ -177,6 +178,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
 }) => {
   const { t } = useI18n();
   const { lang, m2t } = useM2I18n();
+  const { openSingleImage } = useImageZoom();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
 
   const hasStage3D = Boolean(renderStage3D);
@@ -184,6 +186,8 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
     resolveCabinSection(initialTab, hasStage3D),
   );
   const [draft, setDraft] = useState<ShotItem | null>(shot);
+  const draftRef = useRef<ShotItem | null>(shot);
+  draftRef.current = draft;
   const [localLayout, setLocalLayout] = useState<StageLayout | null>(stageLayout ?? null);
   const [ttsVoice, setTtsVoice] = useState<string>('zh-CN-YunxiNeural');
   const [stemMode, setStemMode] = useState<StemSplitRequestMode>('auto');
@@ -262,8 +266,16 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   }
 
   const persistNext = async (next: ShotItem): Promise<void> => {
+    const prev = draftRef.current;
+    draftRef.current = next;
     setDraft(next);
-    await onUpdateShot(next);
+    try {
+      await onUpdateShot(next);
+    } catch (err) {
+      draftRef.current = prev;
+      setDraft(prev);
+      throw err;
+    }
   };
 
   const handleSaveChanges = async (): Promise<void> => {
@@ -385,14 +397,16 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
   const handleActivateCandidate = async (
     slot: CandidateSlotKind,
     candidateId: string,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
+    const current = draftRef.current ?? draft;
     if (slot === 'keyframe_a') {
-      await persistNext({ ...draft, activeKeyframeAId: candidateId });
+      await persistNext({ ...current, activeKeyframeAId: candidateId });
     } else if (slot === 'keyframe_b') {
-      await persistNext({ ...draft, activeKeyframeBId: candidateId });
+      await persistNext({ ...current, activeKeyframeBId: candidateId });
     } else {
-      await persistNext({ ...draft, activeVideoId: candidateId });
+      await persistNext({ ...current, activeVideoId: candidateId });
     }
+    return true;
   };
 
   const handleRemoveCandidate = async (
@@ -713,7 +727,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               kind="video"
               candidates={draft.videoCandidates}
               activeId={draft.activeVideoId}
-              onActivate={(id) => void handleActivateCandidate('video', id)}
+              onActivate={(id) => handleActivateCandidate('video', id)}
               onRemove={(id) => void handleRemoveCandidate('video', id)}
               onUploadFile={(f) => handleUploadCandidate('video', f)}
               onQueueRedraw={() => void onQueueShotTask?.(draft, 'shot_video_veo')}
@@ -726,7 +740,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               kind="keyframe_a"
               candidates={draft.keyframeACandidates}
               activeId={draft.activeKeyframeAId}
-              onActivate={(id) => void handleActivateCandidate('keyframe_a', id)}
+              onActivate={(id) => handleActivateCandidate('keyframe_a', id)}
               onRemove={(id) => void handleRemoveCandidate('keyframe_a', id)}
               onUploadFile={(f) => handleUploadCandidate('keyframe_a', f)}
               onQueueRedraw={() => void onQueueShotTask?.(draft, 'shot_keyframe_a')}
@@ -740,7 +754,7 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 kind="keyframe_b"
                 candidates={draft.keyframeBCandidates}
                 activeId={draft.activeKeyframeBId}
-                onActivate={(id) => void handleActivateCandidate('keyframe_b', id)}
+                onActivate={(id) => handleActivateCandidate('keyframe_b', id)}
                 onRemove={(id) => void handleRemoveCandidate('keyframe_b', id)}
                 onUploadFile={(f) => handleUploadCandidate('keyframe_b', f)}
                 onQueueRedraw={() => void onQueueShotTask?.(draft, 'shot_keyframe_b')}
@@ -1209,10 +1223,34 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                       <span className="sc-field__label">{m2t('labelBlockoutRefA')}</span>
                       <div
                         className="sc-aspect-viewport"
-                        style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 150 }}
+                        style={{
+                          aspectRatio: String(aspectSpec.aspectNum),
+                          maxHeight: 150,
+                        }}
                       >
                         {blockoutAUrl ? (
-                          <img src={blockoutAUrl} alt="Blockout A" />
+                          <button
+                            type="button"
+                            aria-label={`${shot?.title ?? draft.id} · ${m2t('labelBlockoutRefA')}`}
+                            style={{
+                              cursor: 'zoom-in',
+                              width: '100%',
+                              height: '100%',
+                              padding: 0,
+                              border: 0,
+                              background: 'transparent',
+                              display: 'block',
+                            }}
+                            onClick={() =>
+                              openSingleImage({
+                                url: blockoutAUrl,
+                                title: `${shot?.title ?? draft.id} · ${m2t('labelBlockoutRefA')}`,
+                                downloadName: draft.blockoutAPath?.split('/').pop(),
+                              })
+                            }
+                          >
+                            <img src={blockoutAUrl} alt="Blockout A" />
+                          </button>
                         ) : (
                           <div className="sc-media-empty">
                             <Box size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -1227,10 +1265,34 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                         <span className="sc-field__label">{m2t('labelBlockoutRefB')}</span>
                         <div
                           className="sc-aspect-viewport"
-                          style={{ aspectRatio: String(aspectSpec.aspectNum), maxHeight: 150 }}
+                          style={{
+                            aspectRatio: String(aspectSpec.aspectNum),
+                            maxHeight: 150,
+                          }}
                         >
                           {blockoutBUrl ? (
-                            <img src={blockoutBUrl} alt="Blockout B" />
+                            <button
+                              type="button"
+                              aria-label={`${shot?.title ?? draft.id} · ${m2t('labelBlockoutRefB')}`}
+                              style={{
+                                cursor: 'zoom-in',
+                                width: '100%',
+                                height: '100%',
+                                padding: 0,
+                                border: 0,
+                                background: 'transparent',
+                                display: 'block',
+                              }}
+                              onClick={() =>
+                                openSingleImage({
+                                  url: blockoutBUrl,
+                                  title: `${shot?.title ?? draft.id} · ${m2t('labelBlockoutRefB')}`,
+                                  downloadName: draft.blockoutBPath?.split('/').pop(),
+                                })
+                              }
+                            >
+                              <img src={blockoutBUrl} alt="Blockout B" />
+                            </button>
                           ) : (
                             <div className="sc-media-empty">
                               <Box size={18} strokeWidth={1.75} aria-hidden="true" />

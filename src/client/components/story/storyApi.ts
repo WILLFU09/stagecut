@@ -509,6 +509,19 @@ export async function openProjectDriveFolderApi(
   );
 }
 
+export async function openLocalProjectFolderApi(
+  projectId: string,
+  subDir?: string,
+): Promise<{ ok: boolean; targetDir: string; suppressed?: boolean }> {
+  return requestJson<{ ok: boolean; targetDir: string; suppressed?: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/open-local-folder`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ subDir }),
+    },
+  );
+}
+
 // ============================================================================
 // Universal Four-Connector & Candidate Picker APIs + Antigravity Host Bridge
 // ============================================================================

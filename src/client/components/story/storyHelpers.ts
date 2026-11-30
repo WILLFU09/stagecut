@@ -1,4 +1,10 @@
 import { STUDIO_DIRS } from '../../../shared/presets';
+import {
+  collectAllProjectMasterReferences,
+  resolveAutoReferenceItems,
+  resolveShotForAction,
+  type ResolvedReferenceItem,
+} from '../../../shared/referenceResolver';
 import type {
   AspectRatio,
   CameraPresetType,
@@ -698,9 +704,12 @@ export function stripCoachInternalBlocks(rawMarkdown: string): {
 } {
   let cleaned = rawMarkdown
     .replace(/```stagecut-roadmap[\s\S]*?```/gi, '')
-    .replace(/```stagecut-actions[\s\S]*?```/gi, '');
+    .replace(/```stagecut-actions[\s\S]*?```/gi, '')
+    .replace(/```stagecut-blueprint-patch[\s\S]*?```/gi, '');
 
-  const trailingFenceMatch = cleaned.match(/```(?:stagecut-roadmap|stagecut-actions)[\s\S]*$/i);
+  const trailingFenceMatch = cleaned.match(
+    /```(?:stagecut-roadmap|stagecut-actions|stagecut-blueprint-patch)[\s\S]*$/i,
+  );
   const parsingHiddenTrailingBlock = Boolean(trailingFenceMatch);
   if (trailingFenceMatch && trailingFenceMatch.index !== undefined) {
     cleaned = cleaned.slice(0, trailingFenceMatch.index);
@@ -891,24 +900,17 @@ function isRasterPath(rel?: string): boolean {
   return Boolean(rel && /\.(png|jpe?g|webp)$/i.test(rel.trim()));
 }
 
+export {
+  collectAllProjectMasterReferences,
+  resolveAutoReferenceItems,
+  type ResolvedReferenceItem,
+};
+
 export function resolveShotForCoachAction(
   action: CoachStepActionCard,
   storyboard: Storyboard | null,
 ): ShotItem | null {
-  if (!storyboard || storyboard.shots.length === 0) return null;
-  if (action.targetEntityId) {
-    const byId = storyboard.shots.find((s) => s.id === action.targetEntityId);
-    if (byId) return byId;
-  }
-  const numMatch = `${action.targetEntityId ?? ''} ${action.targetFileName ?? ''} ${action.title}`.match(
-    /(?:shot|kf|raw)[_\s-]*0?(\d+)/i,
-  );
-  if (numMatch?.[1]) {
-    const idx = Number.parseInt(numMatch[1], 10);
-    const byIdx = storyboard.shots.find((s) => s.index === idx);
-    if (byIdx) return byIdx;
-  }
-  return storyboard.shots[0] ?? null;
+  return resolveShotForAction(action, storyboard);
 }
 
 export function collectAvailableStageBlockouts(
@@ -945,47 +947,12 @@ export function collectDefaultReferencesForAction(
   bible: SeriesBible,
   storyboard: Storyboard | null,
 ): string[] {
-  const refs = new Set<string>();
-  for (const p of action.referencePaths ?? []) {
-    const norm = p.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (isRasterPath(norm) && !norm.includes('/blockouts/') && !norm.startsWith(STUDIO_DIRS.blockouts)) {
-      refs.add(norm);
-    }
-  }
-
-  const role = action.targetRole ?? 'general';
-  if (role === 'character_grid' && action.targetEntityId) {
-    const ch = bible.characters.find((c) => c.id === action.targetEntityId);
-    if (ch && isRasterPath(ch.masterImage)) {
-      refs.add(ch.masterImage!);
-    }
-  }
-
-  if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
-    for (const ch of bible.characters) {
-      if (isRasterPath(ch.masterImage)) refs.add(ch.masterImage!);
-      for (const v of ch.variants) {
-        if (isRasterPath(v.gridImage2x2)) refs.add(v.gridImage2x2!);
-      }
-    }
-    for (const loc of bible.locations) {
-      if (isRasterPath(loc.conceptImage)) refs.add(loc.conceptImage!);
-    }
-    for (const prop of bible.props) {
-      if (isRasterPath(prop.referenceImage)) refs.add(prop.referenceImage!);
-    }
-    if (role === 'shot_keyframe_b') {
-      const matched = resolveShotForCoachAction(action, storyboard);
-      const activeA =
-        matched?.keyframeACandidates.find((c) => c.id === matched.activeKeyframeAId) ??
-        matched?.keyframeACandidates[0];
-      if (activeA && isRasterPath(activeA.path)) {
-        refs.add(activeA.path);
-      }
-    }
-  }
-
-  return Array.from(refs).slice(0, 6);
+  return resolveAutoReferenceItems({
+    action,
+    bible,
+    storyboard,
+    maxCount: 6,
+  }).map((item) => item.path);
 }
 
 export function formatCoachActionArchivePath(action: CoachStepActionCard): string {

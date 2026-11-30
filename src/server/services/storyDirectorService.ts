@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
+import { inferBeatCharacterIds } from '../../shared/referenceResolver';
 import {
   isFocalLengthMm,
   isRoomPresetId,
@@ -17,6 +18,7 @@ import {
   type LocationAsset,
   type MannequinPoseId,
   type MasterSopStep,
+  type MediaCandidate,
   type ProjectMeta,
   type PropAsset,
   type PropCategory,
@@ -1564,7 +1566,14 @@ function buildLocalDramaturgyBlueprint(params: {
               beatType: beatKind,
               sceneTitle: act.title || `第 ${actIdx + 1} 场 · ${customRoomName}`,
               locationDraftId: locId,
-              characterDraftIds: charIds,
+              characterDraftIds: inferBeatCharacterIds({
+                casts,
+                narrativeText: chunkText,
+                dialogue: quoteInChunk?.[1] ?? '',
+                speakerName: casts[actIdx % casts.length]?.name,
+                cameraPreset,
+                fallbackIds: charIds,
+              }),
               speakerName: casts[actIdx % casts.length]?.name,
               narrativeText: chunkText.slice(0, 220),
               dialogue: quoteInChunk?.[1] ?? '',
@@ -1601,7 +1610,15 @@ function buildLocalDramaturgyBlueprint(params: {
           id: `beat_${String(idx + 1).padStart(2, '0')}`,
           index: idx + 1,
           locationDraftId: locId,
-          characterDraftIds: charIds.slice(0, 2),
+          characterDraftIds: inferBeatCharacterIds({
+            casts,
+            narrativeText: tpl.narrativeText,
+            dialogue: tpl.dialogue,
+            speakerName: tpl.speakerName,
+            blockingSuggestion: tpl.blockingSuggestion,
+            cameraPreset: tpl.cameraPreset,
+            fallbackIds: charIds.slice(0, 2),
+          }),
           needsSync: false,
         }));
 
@@ -2021,28 +2038,80 @@ export async function generateStoryBlueprint(
 // Materialization Helpers: Bible + 180° 3D Stage + 5-Layer Veo Storyboard
 // ============================================================================
 
-async function materializeBibleFromBlueprint(
+export interface MaterializeBibleResult {
+  bible: SeriesBible;
+  invalidatedCharacterIds: string[];
+  invalidatedVariantKeys: string[];
+}
+
+function isRasterAssetPath(rel?: string): boolean {
+  return Boolean(rel && /\.(png|jpe?g|webp)$/i.test(rel.trim()));
+}
+
+function normalizeAppearanceSpec(raw?: string): string {
+  return (raw ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function archiveAssetCandidate(
+  existingList: MediaCandidate[] | undefined,
+  relPath: string,
+  notes: string,
+): MediaCandidate[] {
+  const base = existingList ? [...existingList] : [];
+  if (base.some((c) => c.path === relPath)) {
+    return base;
+  }
+  base.push({
+    id: `hist_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    path: relPath,
+    source: 'agent',
+    createdAt: new Date().toISOString(),
+    notes,
+  });
+  return base;
+}
+
+export async function materializeBibleFromBlueprintWithMeta(
   projectId: string,
   blueprint: StoryBlueprint,
-): Promise<SeriesBible> {
+): Promise<MaterializeBibleResult> {
   const projectDir = projectStore.getProjectDir(projectId);
   const existingBible = await projectStore.getBible(projectId);
 
   await projectStore.ensureProjectDirectoryTree(projectId);
 
+  const invalidatedCharacterIds: string[] = [];
+  const invalidatedVariantKeys: string[] = [];
+
   const materializedChars: CharacterAsset[] = [];
   for (let idx = 0; idx < blueprint.castDrafts.length; idx += 1) {
     const draft = blueprint.castDrafts[idx]!;
     const cleanDraftName = cleanDisplayCharName(draft.name);
-    const existing = existingBible.characters.find(
-      (c) =>
-        c.id === draft.id ||
-        cleanDisplayCharName(c.name) === cleanDraftName ||
-        c.name === draft.name,
-    );
+    const existing =
+      existingBible.characters.find((c) => c.id === draft.id) ??
+      existingBible.characters.find(
+        (c) => cleanDisplayCharName(c.name) === cleanDraftName || c.name === draft.name,
+      );
 
     const charId = existing?.id ?? draft.id;
+    const boneChanged = Boolean(
+      existing &&
+        normalizeAppearanceSpec(draft.boneStructurePrompt).length > 0 &&
+        normalizeAppearanceSpec(existing.boneStructurePrompt) !==
+          normalizeAppearanceSpec(draft.boneStructurePrompt),
+    );
+
+    let masterCandidates = existing?.masterCandidates ? [...existing.masterCandidates] : undefined;
     let masterImage = existing?.masterImage;
+    if (boneChanged && masterImage && isRasterAssetPath(masterImage)) {
+      masterCandidates = archiveAssetCandidate(
+        masterCandidates,
+        masterImage,
+        '历史定妆母版（角色骨相已更新）',
+      );
+      masterImage = undefined;
+      invalidatedCharacterIds.push(charId);
+    }
     if (!masterImage || !(await pathExists(path.join(projectDir, ...masterImage.split('/'))))) {
       const relMaster = `${STUDIO_DIRS.mastersCharacters}/${projectStore.sanitizeSlug(charId, `char_${idx + 1}`)}_master.svg`;
       await fs.writeFile(
@@ -2056,11 +2125,29 @@ async function materializeBibleFromBlueprint(
     const variants: CharacterVariant[] = [];
     for (let vIdx = 0; vIdx < draft.wardrobeVariants.length; vIdx += 1) {
       const vDraft = draft.wardrobeVariants[vIdx]!;
-      const existingVar = existing?.variants.find(
-        (ev) => ev.id === vDraft.id || ev.name === vDraft.name,
-      );
+      const existingVar =
+        existing?.variants.find((ev) => ev.id === vDraft.id) ??
+        existing?.variants.find((ev) => ev.name === vDraft.name);
       const varId = existingVar?.id ?? vDraft.id;
+      const wardrobeChanged = Boolean(
+        existingVar &&
+          normalizeAppearanceSpec(vDraft.wardrobePrompt).length > 0 &&
+          normalizeAppearanceSpec(existingVar.wardrobePrompt) !==
+            normalizeAppearanceSpec(vDraft.wardrobePrompt),
+      );
+      let gridCandidates = existingVar?.gridCandidates ? [...existingVar.gridCandidates] : undefined;
       let gridImage2x2 = existingVar?.gridImage2x2;
+      let variantStatus: CharacterVariant['status'] = existingVar?.status ?? 'ready';
+      if ((boneChanged || wardrobeChanged) && gridImage2x2 && isRasterAssetPath(gridImage2x2)) {
+        gridCandidates = archiveAssetCandidate(
+          gridCandidates,
+          gridImage2x2,
+          '历史四视图造型（角色外貌或服装已更新）',
+        );
+        gridImage2x2 = undefined;
+        variantStatus = 'draft';
+        invalidatedVariantKeys.push(`${charId}::${varId}`);
+      }
       if (
         !gridImage2x2 ||
         !(await pathExists(path.join(projectDir, ...gridImage2x2.split('/'))))
@@ -2084,7 +2171,8 @@ async function materializeBibleFromBlueprint(
         name: vDraft.name,
         wardrobePrompt: vDraft.wardrobePrompt,
         gridImage2x2,
-        status: 'ready',
+        gridCandidates,
+        status: variantStatus,
       });
     }
 
@@ -2102,6 +2190,7 @@ async function materializeBibleFromBlueprint(
       voiceCloneRefAudio: existing?.voiceCloneRefAudio,
       voiceClonePromptText: existing?.voiceClonePromptText,
       masterImage,
+      masterCandidates,
       variants,
     });
   }
@@ -2109,9 +2198,9 @@ async function materializeBibleFromBlueprint(
   const materializedLocs: LocationAsset[] = [];
   for (let idx = 0; idx < blueprint.locationDrafts.length; idx += 1) {
     const lDraft = blueprint.locationDrafts[idx]!;
-    const existingLoc = existingBible.locations.find(
-      (l) => l.id === lDraft.id || l.name === lDraft.name,
-    );
+    const existingLoc =
+      existingBible.locations.find((l) => l.id === lDraft.id) ??
+      existingBible.locations.find((l) => l.name === lDraft.name);
     const locId = existingLoc?.id ?? lDraft.id;
     let conceptImage = existingLoc?.conceptImage;
     if (
@@ -2144,17 +2233,18 @@ async function materializeBibleFromBlueprint(
         existingLoc?.environmentPrompt ??
         `${presetSpec.nameEn}, ${presetSpec.lightingDefaultEn}, ${lDraft.dramaticFunction}`,
       conceptImage,
+      conceptCandidates: existingLoc?.conceptCandidates ? [...existingLoc.conceptCandidates] : undefined,
       customFixtures: existingLoc?.customFixtures,
-      status: 'ready',
+      status: existingLoc?.status ?? 'ready',
     });
   }
 
   const materializedProps: PropAsset[] = [];
   for (let idx = 0; idx < blueprint.propDrafts.length; idx += 1) {
     const pDraft = blueprint.propDrafts[idx]!;
-    const existingProp = existingBible.props.find(
-      (p) => p.id === pDraft.id || p.name === pDraft.name,
-    );
+    const existingProp =
+      existingBible.props.find((p) => p.id === pDraft.id) ??
+      existingBible.props.find((p) => p.name === pDraft.name);
     const propId = existingProp?.id ?? pDraft.id;
     let referenceImage = existingProp?.referenceImage;
     if (
@@ -2182,17 +2272,32 @@ async function materializeBibleFromBlueprint(
       category: pDraft.category,
       anchorPrompt: pDraft.anchorPrompt,
       referenceImage,
+      refCandidates: existingProp?.refCandidates ? [...existingProp.refCandidates] : undefined,
       ownerCharacterId: existingProp?.ownerCharacterId ?? materializedChars[0]?.id,
-      status: 'ready',
+      status: existingProp?.status ?? 'ready',
     });
   }
 
-  return projectStore.saveBible(projectId, {
+  const savedBible = await projectStore.saveBible(projectId, {
     schemaVersion: SCHEMA_VERSION,
     characters: materializedChars,
     locations: materializedLocs,
     props: materializedProps,
   });
+
+  return {
+    bible: savedBible,
+    invalidatedCharacterIds,
+    invalidatedVariantKeys,
+  };
+}
+
+async function materializeBibleFromBlueprint(
+  projectId: string,
+  blueprint: StoryBlueprint,
+): Promise<SeriesBible> {
+  const res = await materializeBibleFromBlueprintWithMeta(projectId, blueprint);
+  return res.bible;
 }
 
 function computeRoomActorPlacement(

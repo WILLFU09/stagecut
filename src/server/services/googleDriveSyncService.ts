@@ -465,3 +465,48 @@ export async function openProjectGoogleDriveFolder(
 
   return { ok: true, targetDir: projectTargetDir };
 }
+
+export async function openLocalProjectFolder(
+  projectId: string,
+  subDir?: string,
+): Promise<{ ok: boolean; targetDir: string; suppressed?: boolean }> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+
+  const projectDir = projectStore.getProjectDir(project.id);
+  const cleanSub = (subDir ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  let targetDir = projectDir;
+  if (cleanSub) {
+    const candidate = path.resolve(projectDir, ...cleanSub.split('/'));
+    const rel = path.relative(projectDir, candidate);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      targetDir = candidate;
+    }
+  }
+  await fs.mkdir(targetDir, { recursive: true });
+
+  if (process.env.STAGECUT_SUPPRESS_EXPLORER === '1') {
+    return { ok: true, targetDir, suppressed: true };
+  }
+
+  const command =
+    process.platform === 'win32'
+      ? 'explorer.exe'
+      : process.platform === 'darwin'
+        ? 'open'
+        : 'xdg-open';
+
+  const child = spawn(command, [targetDir], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: false,
+  });
+  child.on('error', (err) => {
+    console.warn('[StageCut LocalFolder] Failed to launch file explorer:', err.message);
+  });
+  child.unref();
+
+  return { ok: true, targetDir };
+}

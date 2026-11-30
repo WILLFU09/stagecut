@@ -1,10 +1,18 @@
 (() => {
   'use strict';
 
-  if (globalThis.__stagecutGeminiContentInstalled) {
+  const SCRIPT_VERSION = '2.3.3';
+  if (globalThis.__stagecutGeminiScriptVersion === SCRIPT_VERSION) {
     return;
   }
-  globalThis.__stagecutGeminiContentInstalled = true;
+  if (typeof globalThis.__stagecutGeminiCleanup === 'function') {
+    try {
+      globalThis.__stagecutGeminiCleanup();
+    } catch {
+      // Ignore cleanup errors from older injected listener
+    }
+  }
+  globalThis.__stagecutGeminiScriptVersion = SCRIPT_VERSION;
 
   const EDITOR_SELECTORS = [
     'rich-textarea div.ql-editor[contenteditable="true"]',
@@ -86,6 +94,7 @@
       loggedIn,
       hasEditor: Boolean(editor),
       signInVisible,
+      scriptVersion: SCRIPT_VERSION,
       url: location.href
     };
   }
@@ -231,8 +240,49 @@
     }
   }
 
+  function normalizePromptWhitespace(raw) {
+    return String(raw || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function clearEditorContentPreservingImages(editor, hasEmbeddedImage) {
+    if (!hasEmbeddedImage) {
+      if (typeof editor.replaceChildren === 'function') {
+        editor.replaceChildren();
+      } else {
+        editor.textContent = '';
+      }
+      return;
+    }
+    const children = Array.from(editor.childNodes || []);
+    for (const child of children) {
+      if (child && child.nodeType === 1 && child.querySelector && child.querySelector('img')) {
+        continue;
+      }
+      if (child && child.nodeType === 1 && String(child.tagName).toUpperCase() === 'IMG') {
+        continue;
+      }
+      if (child && typeof child.remove === 'function') {
+        child.remove();
+      }
+    }
+  }
+
+  function placeCaretAtNode(node, collapseToEnd) {
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (!sel || typeof document.createRange !== 'function') return;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      range.collapse(Boolean(collapseToEnd));
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch {
+      // Ignore selection API limitations
+    }
+  }
+
   async function writePromptToEditor(editor, promptText) {
-    const text = String(promptText || '');
+    const text = String(promptText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     editor.focus();
     await sleep(60);
 
@@ -241,27 +291,48 @@
       editor.dispatchEvent(new InputEvent('input', {
         bubbles: true,
         cancelable: true,
-        inputType: 'insertText',
+        inputType: 'insertFromPaste',
         data: text
       }));
       editor.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
 
-    // Contenteditable / Quill editor
-    const hasEmbeddedImage = Boolean(editor.querySelector('img'));
+    // Contenteditable / Quill editor: NEVER invoke legacy insertText editing commands with newlines,
+    // because Blink emits insertParagraph on `\n` and Gemini intercepts Enter to submit mid-prompt!
+    const hasEmbeddedImage = Boolean(editor.querySelector && editor.querySelector('img'));
+    clearEditorContentPreservingImages(editor, hasEmbeddedImage);
     if (!hasEmbeddedImage) {
-      document.execCommand('selectAll', false, null);
-      document.execCommand('delete', false, null);
+      const seedP = document.createElement('p');
+      seedP.appendChild(document.createElement('br'));
+      editor.appendChild(seedP);
+      placeCaretAtNode(seedP, false);
+    } else {
+      placeCaretAtNode(editor, true);
     }
 
-    const inserted = document.execCommand('insertText', false, text);
-    const currentText = (editor.innerText || editor.textContent || '').trim();
-    if (!inserted || currentText.length === 0) {
-      if (!hasEmbeddedImage) {
-        editor.textContent = '';
+    if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        editor.dispatchEvent(new ClipboardEvent('paste', {
+          clipboardData: dt,
+          bubbles: true,
+          cancelable: true
+        }));
+        await sleep(90);
+      } catch {
+        // Fall through to structured paragraph DOM insertion
       }
-      const lines = text.split(/\r?\n/);
+    }
+
+    const expectedNorm = normalizePromptWhitespace(text);
+    const actualNorm = normalizePromptWhitespace(editor.innerText || editor.textContent || '');
+    const pasteSucceeded = expectedNorm.length === 0 || actualNorm === expectedNorm;
+
+    if (!pasteSucceeded) {
+      clearEditorContentPreservingImages(editor, hasEmbeddedImage);
+      const lines = text.split('\n');
       for (const line of lines) {
         const p = document.createElement('p');
         if (line.length > 0) {
@@ -271,13 +342,19 @@
         }
         editor.appendChild(p);
       }
+      placeCaretAtNode(editor, true);
       editor.dispatchEvent(new InputEvent('input', {
         bubbles: true,
         cancelable: true,
-        inputType: 'insertText',
+        inputType: 'insertFromPaste',
         data: text
       }));
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(100);
+      return;
     }
+
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     editor.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -352,7 +429,15 @@
     }
     const busyNodes = document.querySelectorAll('mat-progress-bar, [aria-busy="true"]');
     for (const node of busyNodes) {
-      if (isElementVisible(node)) {
+      if (!isElementVisible(node)) continue;
+      if (node.tagName && node.tagName.toLowerCase() === 'mat-progress-bar') {
+        return true;
+      }
+      const insideConversation =
+        typeof node.closest === 'function'
+          ? Boolean(node.closest('main, [role="main"], model-response, .conversation-container'))
+          : true;
+      if (insideConversation) {
         return true;
       }
     }
@@ -722,6 +807,13 @@
       await writePromptToEditor(editor, prompt);
       if (runToken.aborted) return;
 
+      const idleWaitDeadline = Date.now() + 12000;
+      while (isStopIndicatorActive() && Date.now() < idleWaitDeadline) {
+        if (runToken.aborted) return;
+        await sleep(250);
+      }
+      if (runToken.aborted) return;
+
       await submitPrompt(editor);
       if (runToken.aborted) return;
 
@@ -886,7 +978,7 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') {
       return false;
     }
@@ -952,5 +1044,19 @@
     }
 
     return false;
-  });
+  }
+
+  chrome.runtime.onMessage.addListener(onRuntimeMessage);
+
+  globalThis.__stagecutGeminiCleanup = () => {
+    if (activeRunAbort) {
+      activeRunAbort.aborted = true;
+      activeRunAbort = null;
+    }
+    try {
+      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    } catch {
+      // Ignore if context invalidated
+    }
+  };
 })();

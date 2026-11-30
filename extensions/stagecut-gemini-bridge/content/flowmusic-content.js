@@ -1,10 +1,19 @@
 (() => {
   'use strict';
 
-  if (globalThis.__stagecutFlowMusicContentInstalled) {
+  const SCRIPT_VERSION = '2.3.3';
+  if (globalThis.__stagecutFlowMusicScriptVersion === SCRIPT_VERSION) {
     return;
   }
-  globalThis.__stagecutFlowMusicContentInstalled = true;
+  if (typeof globalThis.__stagecutFlowMusicCleanup === 'function') {
+    try {
+      globalThis.__stagecutFlowMusicCleanup();
+    } catch {
+      // Ignore cleanup errors from older injected listener
+    }
+  }
+  globalThis.__stagecutFlowMusicScriptVersion = SCRIPT_VERSION;
+  let passiveObserver = null;
 
   const INPUT_SELECTORS = [
     'textarea[placeholder*="music" i]',
@@ -79,6 +88,7 @@
     return {
       ok: true,
       page: 'flow_music',
+      scriptVersion: SCRIPT_VERSION,
       ready: Boolean(input) || !signInVisible,
       hasInput: Boolean(input),
       signInVisible,
@@ -111,25 +121,72 @@
     inputEl.focus();
     await sleep(80);
 
+    const cleanText = String(fullText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     if (inputEl.tagName === 'TEXTAREA' || inputEl.tagName === 'INPUT') {
-      setNativeInputValue(inputEl, fullText);
+      setNativeInputValue(inputEl, cleanText);
       inputEl.dispatchEvent(
         new InputEvent('input', {
           bubbles: true,
           cancelable: true,
-          inputType: 'insertText',
-          data: fullText
+          inputType: 'insertFromPaste',
+          data: cleanText
         })
       );
       inputEl.dispatchEvent(new Event('change', { bubbles: true }));
     } else {
-      document.execCommand('selectAll', false, null);
-      document.execCommand('delete', false, null);
-      const ok = document.execCommand('insertText', false, fullText);
-      if (!ok || !(inputEl.textContent || '').trim()) {
-        inputEl.textContent = fullText;
-        inputEl.dispatchEvent(new InputEvent('input', { bubbles: true, data: fullText }));
+      if (typeof inputEl.replaceChildren === 'function') {
+        inputEl.replaceChildren();
+      } else {
+        inputEl.textContent = '';
       }
+
+      if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', cleanText);
+          inputEl.dispatchEvent(
+            new ClipboardEvent('paste', {
+              clipboardData: dt,
+              bubbles: true,
+              cancelable: true
+            })
+          );
+          await sleep(80);
+        } catch {
+          // Fall through to structured paragraph DOM write
+        }
+      }
+
+      const expectedNorm = cleanText.replace(/\s+/g, ' ').trim();
+      const actualNorm = (inputEl.innerText || inputEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const pasteOk = expectedNorm.length === 0 || actualNorm === expectedNorm;
+
+      if (!pasteOk) {
+        if (typeof inputEl.replaceChildren === 'function') {
+          inputEl.replaceChildren();
+        } else {
+          inputEl.textContent = '';
+        }
+        for (const line of cleanText.split('\n')) {
+          const p = document.createElement('p');
+          if (line.length > 0) {
+            p.appendChild(document.createTextNode(line));
+          } else {
+            p.appendChild(document.createElement('br'));
+          }
+          inputEl.appendChild(p);
+        }
+        inputEl.dispatchEvent(
+          new InputEvent('input', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+            data: cleanText
+          })
+        );
+      }
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
     await sleep(200);
@@ -371,7 +428,7 @@
     }, 4000);
 
     let debounceTimer = null;
-    const observer = new MutationObserver(() => {
+    passiveObserver = new MutationObserver(() => {
       if (!passiveBaselineReady || activeMusicJobCount > 0) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
@@ -392,13 +449,13 @@
     });
 
     if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] });
+      passiveObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] });
     }
   }
 
   installPassiveMusicSniffer();
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
 
     if (message.type === 'ext:ping' || message.type === 'ext:check_state') {
@@ -427,5 +484,19 @@
     }
 
     return false;
-  });
+  }
+
+  chrome.runtime.onMessage.addListener(onRuntimeMessage);
+
+  globalThis.__stagecutFlowMusicCleanup = () => {
+    if (passiveObserver) {
+      passiveObserver.disconnect();
+      passiveObserver = null;
+    }
+    try {
+      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    } catch {
+      // Ignore if context invalidated
+    }
+  };
 })();

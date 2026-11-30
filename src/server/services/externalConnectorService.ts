@@ -17,7 +17,9 @@ import type {
 import { probeMediaInfo } from './audioService';
 import * as geminiBridgeHub from './geminiBridgeHub';
 import type { GeminiGeneratedImagePayload, GeneratedBinaryPayload } from './geminiBridgeHub';
+import { filterDuplicateOrReferenceImages } from './imageFingerprint';
 import {
+  alignPromptAspectRatio,
   collectAutoReferencePaths,
   ensureIndustrialDirectories,
   findMatchingShotForAction,
@@ -96,14 +98,110 @@ export interface SaveImageCandidatesParams {
   source: MediaCandidate['source'];
   images: GeminiGeneratedImagePayload[];
   autoActivateFirst?: boolean;
+  /** Relative paths of reference masters uploaded to an external generator; bounced copies are auto-filtered. */
+  excludeReferencePaths?: string[];
+  /** When true, return `savedPaths: []` gracefully instead of throwing if all incoming images were filtered out. */
+  allowEmptyAfterFilter?: boolean;
 }
 
 export interface SaveImageCandidatesResult {
   savedPaths: string[];
   activePath: string;
+  skippedDuplicateCount?: number;
   bible: SeriesBible;
   storyboard: Storyboard;
   coachSession: GeminiCoachSession | null;
+}
+
+function isRasterPath(rel?: string): rel is string {
+  return Boolean(rel && /\.(png|jpe?g|webp)$/i.test(rel.trim()));
+}
+
+function collectProjectExistingRasterAbsPaths(params: {
+  projectDir: string;
+  bible: SeriesBible;
+  storyboard: Storyboard;
+  extraRelativePaths?: string[];
+}): string[] {
+  const { projectDir, bible, storyboard, extraRelativePaths } = params;
+  const relSet = new Set<string>();
+  const addRel = (raw?: string): void => {
+    if (!isRasterPath(raw)) return;
+    relSet.add(raw.replace(/\\/g, '/').replace(/^\/+/, '').trim());
+  };
+
+  for (const ch of bible.characters) {
+    addRel(ch.masterImage);
+    for (const c of ch.masterCandidates ?? []) addRel(c.path);
+    for (const v of ch.variants) {
+      addRel(v.gridImage2x2);
+      for (const c of v.gridCandidates ?? []) addRel(c.path);
+    }
+  }
+  for (const loc of bible.locations) {
+    addRel(loc.conceptImage);
+    for (const c of loc.conceptCandidates ?? []) addRel(c.path);
+  }
+  for (const prop of bible.props) {
+    addRel(prop.referenceImage);
+    for (const c of prop.refCandidates ?? []) addRel(c.path);
+  }
+  for (const shot of storyboard.shots) {
+    for (const c of shot.keyframeACandidates) addRel(c.path);
+    for (const c of shot.keyframeBCandidates) addRel(c.path);
+  }
+  for (const extra of extraRelativePaths ?? []) {
+    addRel(extra);
+  }
+
+  const absPaths: string[] = [];
+  for (const rel of relSet) {
+    try {
+      absPaths.push(resolveInsideProjectDir(projectDir, rel));
+    } catch {
+      // Ignore invalid paths outside project directory
+    }
+  }
+  return absPaths;
+}
+
+function isRelPathStillReferenced(
+  relPath: string,
+  bible: SeriesBible,
+  storyboard: Storyboard,
+  coachSession: GeminiCoachSession | null,
+): boolean {
+  for (const ch of bible.characters) {
+    if (ch.masterImage === relPath) return true;
+    if ((ch.masterCandidates ?? []).some((c) => c.path === relPath)) return true;
+    for (const v of ch.variants) {
+      if (v.gridImage2x2 === relPath) return true;
+      if ((v.gridCandidates ?? []).some((c) => c.path === relPath)) return true;
+    }
+  }
+  for (const loc of bible.locations) {
+    if (loc.conceptImage === relPath) return true;
+    if ((loc.conceptCandidates ?? []).some((c) => c.path === relPath)) return true;
+  }
+  for (const prop of bible.props) {
+    if (prop.referenceImage === relPath) return true;
+    if ((prop.refCandidates ?? []).some((c) => c.path === relPath)) return true;
+  }
+  for (const shot of storyboard.shots) {
+    if (shot.keyframeACandidates.some((c) => c.path === relPath)) return true;
+    if (shot.keyframeBCandidates.some((c) => c.path === relPath)) return true;
+    if (shot.videoCandidates.some((v) => v.path === relPath)) return true;
+  }
+  if ((storyboard.bgmCandidates ?? []).some((b) => b.path === relPath)) return true;
+  if (coachSession) {
+    for (const step of coachSession.steps) {
+      for (const act of step.actions) {
+        if (act.resultRelativePath === relPath) return true;
+        if ((act.candidatePaths ?? []).includes(relPath)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 export async function saveAndMountImageCandidates(
@@ -126,14 +224,69 @@ export async function saveAndMountImageCandidates(
     getCoachSession(project.id, episodeId),
   ]);
 
-  // Sort largest high-res images first, cap at 6 candidates per turn
-  const sortedImages = [...params.images]
-    .filter((img) => img.dataBase64 && img.dataBase64.length > 32)
-    .sort((a, b) => b.dataBase64.length - a.dataBase64.length)
-    .slice(0, 6);
+  const validImages = [...params.images].filter(
+    (img) => img.dataBase64 && img.dataBase64.length > 32,
+  );
+
+  if (validImages.length === 0) {
+    if (params.allowEmptyAfterFilter) {
+      return {
+        savedPaths: [],
+        activePath: '',
+        skippedDuplicateCount: 0,
+        bible,
+        storyboard,
+        coachSession,
+      };
+    }
+    throw new Error('未捕获到有效的高清候选图像');
+  }
+
+  // External browser connectors (Flow / Gemini / Colab) share a single project media library that holds
+  // uploaded reference masters and prior shots; filter visually identical bounced masters & duplicates BEFORE slicing!
+  let filteredImages = validImages;
+  let skippedDuplicateCount = 0;
+  const shouldDedupeExternal =
+    params.source === 'flow' || params.source === 'gemini' || params.source === 'colab';
+  if (shouldDedupeExternal) {
+    const excludeAbsPaths = collectProjectExistingRasterAbsPaths({
+      projectDir,
+      bible,
+      storyboard,
+      extraRelativePaths: params.excludeReferencePaths,
+    });
+    const dedupeRes = await filterDuplicateOrReferenceImages({
+      incoming: validImages,
+      excludeAbsPaths,
+    });
+    filteredImages = dedupeRes.kept;
+    skippedDuplicateCount = dedupeRes.skippedReferenceCount + dedupeRes.skippedBatchDupCount;
+  }
+
+  // Cap at 6 clean candidates per turn (preserving Flow's newest-first order when from Flow; largest-first otherwise)
+  const sortedImages =
+    params.source === 'flow'
+      ? filteredImages.slice(0, 6)
+      : [...filteredImages]
+          .sort((a, b) => b.dataBase64.length - a.dataBase64.length)
+          .slice(0, 6);
 
   if (sortedImages.length === 0) {
-    throw new Error('未捕获到有效的高清候选图像');
+    if (params.allowEmptyAfterFilter) {
+      return {
+        savedPaths: [],
+        activePath: '',
+        skippedDuplicateCount,
+        bible,
+        storyboard,
+        coachSession,
+      };
+    }
+    throw new Error(
+      skippedDuplicateCount > 0
+        ? '回传图片均与已有母版参考图或已归档镜头重复，已自动防污染拦截'
+        : '未捕获到有效的高清候选图像',
+    );
   }
 
   const batchTag = Date.now().toString(36);
@@ -297,20 +450,25 @@ export async function saveAndMountImageCandidates(
   let updatedCoach: GeminiCoachSession | null = coachSession;
   if (coachSession) {
     let coachTouched = false;
+    const resolvedEntityId = params.targetEntityId ?? params.shotId;
     for (const step of coachSession.steps) {
       if (params.stepNumber && step.stepNumber !== params.stepNumber) continue;
       for (const act of step.actions) {
         const matchesById = Boolean(params.actionId && act.id === params.actionId);
+        // CRITICAL: Never match when both actionId and resolvedEntityId are absent (prevents broadcasting across all shots!)
         const matchesByEntity = Boolean(
           !params.actionId &&
+            resolvedEntityId &&
             act.targetRole === params.role &&
-            (!params.targetEntityId || act.targetEntityId === params.targetEntityId),
+            act.targetEntityId === resolvedEntityId,
         );
         if (matchesById || matchesByEntity) {
           const prevCands = act.candidatePaths ?? (act.resultRelativePath ? [act.resultRelativePath] : []);
           const mergedPaths = Array.from(new Set([...savedPaths, ...prevCands]));
           act.candidatePaths = mergedPaths;
-          act.resultRelativePath = activePath;
+          if (autoActivate || !act.resultRelativePath) {
+            act.resultRelativePath = activePath;
+          }
           act.status = 'done';
           coachTouched = true;
         }
@@ -342,6 +500,7 @@ export async function saveAndMountImageCandidates(
   return {
     savedPaths,
     activePath,
+    skippedDuplicateCount,
     bible,
     storyboard,
     coachSession: updatedCoach,
@@ -531,14 +690,16 @@ export async function selectAssetCandidate(
   let updatedCoach: GeminiCoachSession | null = coachSession;
   if (coachSession && selectedPath) {
     let touched = false;
+    const resolvedEntityId = opts.targetEntityId ?? opts.shotId;
     for (const step of coachSession.steps) {
       if (opts.stepNumber && step.stepNumber !== opts.stepNumber) continue;
       for (const act of step.actions) {
         if (
           (opts.actionId && act.id === opts.actionId) ||
           (!opts.actionId &&
+            resolvedEntityId &&
             act.targetRole === opts.role &&
-            (!opts.targetEntityId || act.targetEntityId === opts.targetEntityId))
+            act.targetEntityId === resolvedEntityId)
         ) {
           act.resultRelativePath = selectedPath;
           act.status = 'done';
@@ -764,8 +925,12 @@ export async function deleteAssetCandidate(
     }
   }
 
-  // Safely remove unreferenced file inside project directory
-  if (deletedPath && !deletedPath.toLowerCase().endsWith('.svg')) {
+  // Safely remove file only when no other shot, Bible asset, or coach action still references it
+  if (
+    deletedPath &&
+    !deletedPath.toLowerCase().endsWith('.svg') &&
+    !isRelPathStillReferenced(deletedPath, bible, storyboard, updatedCoach)
+  ) {
     try {
       const absTarget = resolveInsideProjectDir(projectDir, deletedPath);
       await fs.rm(absTarget, { force: true });
@@ -784,6 +949,22 @@ export async function deleteAssetCandidate(
   };
 }
 
+interface PendingManualFlowTarget {
+  projectId: string;
+  episodeId: string;
+  stepNumber?: number;
+  actionId?: string;
+  targetRole: CoachTargetRole;
+  targetEntityId?: string;
+  variantId?: string;
+  shotId?: string;
+  targetFileNameHint?: string;
+  prompt: string;
+  excludeReferencePaths: string[];
+  createdAt: number;
+}
+
+let lastPendingManualFlowTarget: PendingManualFlowTarget | null = null;
 let flowSerialChain: Promise<void> = Promise.resolve();
 
 function enqueueFlowSerial<T>(work: () => Promise<T>): Promise<T> {
@@ -913,10 +1094,11 @@ export async function dispatchFlowImageGeneration(params: {
     params.episodeId || project.defaultEpisodeId || 'ep01',
     'ep01',
   );
-  const prompt = params.prompt.trim();
-  if (!prompt) {
+  const rawPrompt = params.prompt.trim();
+  if (!rawPrompt) {
     throw new Error('请输入生图提示词');
   }
+  const prompt = alignPromptAspectRatio(rawPrompt, project.aspectRatio);
 
   const projectDir = projectStore.getProjectDir(project.id);
   const [bible, storyboard, coachSession] = await Promise.all([
@@ -942,22 +1124,21 @@ export async function dispatchFlowImageGeneration(params: {
     });
   }
 
-  const resolvedRefs =
-    params.referencePaths && params.referencePaths.length > 0
-      ? params.referencePaths
-      : await collectAutoReferencePaths({
-          projectDir,
-          bible,
-          storyboard,
-          action: matchedAction ?? {
-            id: params.actionId ?? 'flow_img',
-            kind: 'flow_image',
-            title: params.title ?? 'Flow 生图',
-            targetRole: params.targetRole,
-            targetEntityId: params.targetEntityId ?? params.shotId,
-            promptOrCode: prompt,
-          },
-        });
+  const resolvedRefs = Array.isArray(params.referencePaths)
+    ? params.referencePaths.filter((p) => typeof p === 'string' && p.trim().length > 0)
+    : await collectAutoReferencePaths({
+        projectDir,
+        bible,
+        storyboard,
+        action: matchedAction ?? {
+          id: params.actionId ?? 'flow_img',
+          kind: 'flow_image',
+          title: params.title ?? 'Flow 生图',
+          targetRole: params.targetRole,
+          targetEntityId: params.targetEntityId ?? params.shotId,
+          promptOrCode: prompt,
+        },
+      });
 
   const attachments = await readAttachmentsFromRelativePaths(projectDir, resolvedRefs);
 
@@ -1007,23 +1188,74 @@ export async function dispatchFlowImageGeneration(params: {
             prompt,
             source: 'flow',
             images: res.imagesBase64,
+            excludeReferencePaths: resolvedRefs,
+            allowEmptyAfterFilter: true,
           });
+          if (saved.savedPaths.length > 0) {
+            if (lastPendingManualFlowTarget?.actionId === params.actionId) {
+              lastPendingManualFlowTarget = null;
+            }
+            const filterNote =
+              saved.skippedDuplicateCount && saved.skippedDuplicateCount > 0
+                ? `（已自动过滤 ${saved.skippedDuplicateCount} 张参考母版/重复图）`
+                : '';
+            geminiBridgeHub.updateConnectorJob(job.id, {
+              status: 'completed',
+              candidatePaths: saved.savedPaths,
+              progressText: `已从 Flow 回传 ${saved.savedPaths.length} 张候选图${filterNote}，请在选片栏点选定稿`,
+            });
+            return {
+              savedPaths: saved.savedPaths,
+              activePath: saved.activePath,
+              message: `已从 Flow 回传 ${saved.savedPaths.length} 张候选图${filterNote}！`,
+            };
+          }
+
+          await releaseCoachActionRunningState(project.id, episodeId, params.actionId);
+          lastPendingManualFlowTarget = {
+            projectId: project.id,
+            episodeId,
+            stepNumber: params.stepNumber,
+            actionId: params.actionId,
+            targetRole: params.targetRole,
+            targetEntityId: params.targetEntityId,
+            variantId: params.variantId,
+            shotId: params.shotId,
+            targetFileNameHint: params.targetFileNameHint ?? matchedAction?.targetFileName,
+            prompt,
+            excludeReferencePaths: resolvedRefs,
+            createdAt: Date.now(),
+          };
+          const filteredMsg =
+            'Flow 当前返回的均为已上传的参考母版或已归档旧图（已自动拦截防止污染选片灯箱）。请待 Flow 新图渲染完毕后点击「⚡ 吸取 Flow 新图」。';
           geminiBridgeHub.updateConnectorJob(job.id, {
             status: 'completed',
-            candidatePaths: saved.savedPaths,
-            progressText: `已从 Flow 回传 ${saved.savedPaths.length} 张候选图，请在选片栏点选定稿`,
+            progressText: filteredMsg,
           });
           return {
-            savedPaths: saved.savedPaths,
-            activePath: saved.activePath,
-            message: `已从 Flow 回传 ${saved.savedPaths.length} 张候选图！`,
+            openedOnly: true,
+            message: filteredMsg,
           };
         }
 
         await releaseCoachActionRunningState(project.id, episodeId, params.actionId);
+        lastPendingManualFlowTarget = {
+          projectId: project.id,
+          episodeId,
+          stepNumber: params.stepNumber,
+          actionId: params.actionId,
+          targetRole: params.targetRole,
+          targetEntityId: params.targetEntityId,
+          variantId: params.variantId,
+          shotId: params.shotId,
+          targetFileNameHint: params.targetFileNameHint ?? matchedAction?.targetFileName,
+          prompt,
+          excludeReferencePaths: resolvedRefs,
+          createdAt: Date.now(),
+        };
         const fallbackMsg =
           res.message ||
-          '已切至浏览器 flow.google.com 填入生图词；页面出图后会自动回传，也可点「⚡ 吸取 Flow 新图」一键拉回。';
+          '已切至浏览器 flow.google.com 填入生图词；页面出图后可点「⚡ 吸取 Flow 新图」一键纯净拉回。';
         geminiBridgeHub.updateConnectorJob(job.id, {
           status: 'completed',
           progressText: fallbackMsg,
@@ -1165,10 +1397,11 @@ export async function dispatchFlowVideoGeneration(params: {
     throw new Error(`Shot ${params.shotId} not found`);
   }
 
-  const prompt = (params.prompt?.trim() || shot.veoPrompt).trim();
-  if (!prompt) {
+  const rawPrompt = (params.prompt?.trim() || shot.veoPrompt).trim();
+  if (!rawPrompt) {
     throw new Error('当前镜头缺少 Veo 运镜提示词');
   }
+  const prompt = alignPromptAspectRatio(rawPrompt, project.aspectRatio);
 
   // Collect selected Frame A & Frame B keyframes as attachments for Flow Frames-to-Video
   const frameRefs: string[] = [];
@@ -1514,6 +1747,8 @@ export async function pullFromConnectorPageAndIngest(params: {
   });
 
   const savedPaths: string[] = [];
+  let savedImagesCount = 0;
+  let skippedImagesCount = 0;
 
   if (pulled.imagesBase64.length > 0) {
     const role: CoachTargetRole = params.targetRole ?? 'shot_keyframe_a';
@@ -1534,8 +1769,11 @@ export async function pullFromConnectorPageAndIngest(params: {
       actionId: params.actionId,
       source: sourceMap[params.connector],
       images: pulled.imagesBase64,
+      allowEmptyAfterFilter: true,
     });
     savedPaths.push(...res.savedPaths);
+    savedImagesCount = res.savedPaths.length;
+    skippedImagesCount = res.skippedDuplicateCount ?? 0;
   }
 
   if (pulled.videosBase64.length > 0) {
@@ -1574,19 +1812,24 @@ export async function pullFromConnectorPageAndIngest(params: {
   }
 
   const parts: string[] = [];
-  if (pulled.imagesBase64.length > 0) parts.push(`${pulled.imagesBase64.length} 张图像`);
+  if (savedImagesCount > 0) parts.push(`${savedImagesCount} 张新图像`);
   if (pulled.videosBase64.length > 0) parts.push(`${pulled.videosBase64.length} 条视频`);
   if (pulled.tracksBase64.length > 0) parts.push(`${pulled.tracksBase64.length} 条配乐`);
   if (mdText.length > 0 && params.connector === 'gemini') parts.push('最新文本讲义');
 
+  const skipHint =
+    skippedImagesCount > 0 ? `（已自动过滤 ${skippedImagesCount} 张参考母版或已归档旧图）` : '';
+
   const message =
     parts.length > 0
-      ? `已成功从页面吸取 ${parts.join('、')} 并归入当前工程！`
-      : pulled.message || '当前页面暂未检测到新的生成图片、视频或音频，请确认页面渲染已完成。';
+      ? `已成功从页面吸取 ${parts.join('、')} 并归入当前工程${skipHint}！`
+      : skippedImagesCount > 0
+        ? `Flow 图库当前顶部 ${skippedImagesCount} 张图均已归档或为参考母版图，未发现新的未入库成图（已自动防污染跳过）。`
+        : pulled.message || '当前页面暂未检测到新的生成图片、视频或音频，请确认页面渲染已完成。';
 
   return {
     connector: params.connector,
-    pulledImagesCount: pulled.imagesBase64.length,
+    pulledImagesCount: savedImagesCount,
     pulledVideosCount: pulled.videosBase64.length,
     pulledTracksCount: pulled.tracksBase64.length,
     pulledMarkdownLength: mdText.length,
@@ -1597,10 +1840,15 @@ export async function pullFromConnectorPageAndIngest(params: {
 
 export function attachPassiveConnectorAutoIngest(): void {
   geminiBridgeHub.setPassiveMediaIngestHandler(async (event) => {
+    const recentJobs = geminiBridgeHub.listConnectorJobs();
+    const recentMatchingJob = recentJobs.find((j) => j.connector === event.connector) ?? recentJobs[0];
     const projects = await projectStore.listProjects();
-    const targetProject = projects[0];
+    const targetProject =
+      (recentMatchingJob
+        ? projects.find((p) => p.id === recentMatchingJob.projectId)
+        : undefined) ?? projects[0];
     if (!targetProject) return;
-    const episodeId = targetProject.defaultEpisodeId || 'ep01';
+    const episodeId = recentMatchingJob?.episodeId || targetProject.defaultEpisodeId || 'ep01';
 
     if (event.tracksBase64.length > 0) {
       await saveAndMountBgmCandidates({
@@ -1612,7 +1860,12 @@ export function attachPassiveConnectorAutoIngest(): void {
     }
     if (event.videosBase64.length > 0) {
       const sb = await projectStore.getStoryboard(targetProject.id, episodeId);
-      const targetShot = sb.shots.find((s) => !s.activeVideoId) ?? sb.shots[0];
+      const targetShot =
+        (recentMatchingJob?.shotId
+          ? sb.shots.find((s) => s.id === recentMatchingJob.shotId)
+          : undefined) ??
+        sb.shots.find((s) => !s.activeVideoId) ??
+        sb.shots[0];
       if (targetShot) {
         await saveAndMountVideoCandidates({
           projectId: targetProject.id,
@@ -1624,18 +1877,52 @@ export function attachPassiveConnectorAutoIngest(): void {
       }
     }
     if (event.imagesBase64.length > 0) {
+      // NEVER blindly dump unsolicited Google Flow gallery images into arbitrary future shots!
+      // Only route passive Flow images when a recent manual-submit Flow image target (< 5 min) explicitly requested them.
+      if (event.connector === 'flow') {
+        const pending = lastPendingManualFlowTarget;
+        if (!pending || Date.now() - pending.createdAt > 5 * 60_000) {
+          return;
+        }
+        const saved = await saveAndMountImageCandidates({
+          projectId: pending.projectId,
+          episodeId: pending.episodeId,
+          role: pending.targetRole,
+          targetEntityId: pending.targetEntityId,
+          variantId: pending.variantId,
+          shotId: pending.shotId,
+          stepNumber: pending.stepNumber,
+          actionId: pending.actionId,
+          targetFileNameHint: pending.targetFileNameHint,
+          prompt: pending.prompt,
+          source: 'flow',
+          images: event.imagesBase64,
+          autoActivateFirst: false,
+          excludeReferencePaths: pending.excludeReferencePaths,
+          allowEmptyAfterFilter: true,
+        });
+        if (saved.savedPaths.length > 0) {
+          lastPendingManualFlowTarget = null;
+        }
+        return;
+      }
+
       const sb = await projectStore.getStoryboard(targetProject.id, episodeId);
       const targetShot =
         sb.shots.find((s) => s.keyframeACandidates.length === 0) ?? sb.shots[0];
-      await saveAndMountImageCandidates({
-        projectId: targetProject.id,
-        episodeId,
-        role: 'shot_keyframe_a',
-        shotId: targetShot?.id,
-        source: event.connector === 'colab' ? 'colab' : 'flow',
-        images: event.imagesBase64,
-        autoActivateFirst: false,
-      });
+      if (targetShot) {
+        await saveAndMountImageCandidates({
+          projectId: targetProject.id,
+          episodeId,
+          role: 'shot_keyframe_a',
+          targetEntityId: targetShot.id,
+          shotId: targetShot.id,
+          source: event.connector === 'colab' ? 'colab' : 'flow',
+          images: event.imagesBase64,
+          autoActivateFirst: false,
+          allowEmptyAfterFilter: true,
+        });
+      }
     }
   });
 }

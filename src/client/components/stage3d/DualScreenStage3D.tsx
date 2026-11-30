@@ -57,6 +57,7 @@ import {
 } from '../../../shared/types';
 import { saveBlockoutApi, toMediaUrl } from '../../api';
 import { useI18n } from '../../i18n';
+import { useImageZoom } from '../ImageZoomLightbox';
 import { ArticulatedMannequin } from './ArticulatedMannequin';
 import { CameraFrustumGizmo } from './CameraFrustumGizmo';
 import {
@@ -281,6 +282,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   onNotify,
 }) => {
   const { lang } = useI18n();
+  const { openSingleImage } = useImageZoom();
   const txt = getStage3DText(lang);
   const aspectSpec = ASPECT_SPECS[aspectRatio] ?? ASPECT_SPECS['16:9'];
 
@@ -2018,7 +2020,20 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
             {shot.blockoutAPath || (localMode === 'start_end' && shot.blockoutBPath) ? (
               <div className="sc-stage3d-thumbs">
                 {shot.blockoutAPath ? (
-                  <div className="sc-stage3d-thumb-card">
+                  <button
+                    type="button"
+                    className="sc-stage3d-thumb-card"
+                    style={{ cursor: 'zoom-in', textAlign: 'left', font: 'inherit', color: 'inherit' }}
+                    aria-label={`${shot.title ?? shot.id} · ${txt.savedBadgeA}`}
+                    onClick={() =>
+                      shot.blockoutAPath &&
+                      openSingleImage({
+                        url: toMediaUrl(projectId, shot.blockoutAPath),
+                        title: `${shot.title ?? shot.id} · ${txt.savedBadgeA}`,
+                        downloadName: shot.blockoutAPath.split('/').pop(),
+                      })
+                    }
+                  >
                     <img
                       src={toMediaUrl(projectId, shot.blockoutAPath)}
                       alt={txt.savedBadgeA}
@@ -2027,11 +2042,24 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                       <Check size={11} strokeWidth={1.75} aria-hidden="true" />
                       {txt.savedBadgeA}
                     </span>
-                  </div>
+                  </button>
                 ) : null}
 
                 {localMode === 'start_end' && shot.blockoutBPath ? (
-                  <div className="sc-stage3d-thumb-card">
+                  <button
+                    type="button"
+                    className="sc-stage3d-thumb-card"
+                    style={{ cursor: 'zoom-in', textAlign: 'left', font: 'inherit', color: 'inherit' }}
+                    aria-label={`${shot.title ?? shot.id} · ${txt.savedBadgeB}`}
+                    onClick={() =>
+                      shot.blockoutBPath &&
+                      openSingleImage({
+                        url: toMediaUrl(projectId, shot.blockoutBPath),
+                        title: `${shot.title ?? shot.id} · ${txt.savedBadgeB}`,
+                        downloadName: shot.blockoutBPath.split('/').pop(),
+                      })
+                    }
+                  >
                     <img
                       src={toMediaUrl(projectId, shot.blockoutBPath)}
                       alt={txt.savedBadgeB}
@@ -2040,7 +2068,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                       <Check size={11} strokeWidth={1.75} aria-hidden="true" />
                       {txt.savedBadgeB}
                     </span>
-                  </div>
+                  </button>
                 ) : null}
               </div>
             ) : null}

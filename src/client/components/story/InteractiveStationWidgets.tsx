@@ -32,6 +32,7 @@ import type {
   Storyboard,
 } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
+import { useImageZoom, type ZoomGalleryItem } from '../ImageZoomLightbox';
 import {
   advanceStoryPhaseApi,
   deleteAssetCandidateApi,
@@ -295,6 +296,7 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
   onSelected,
   onNotify,
 }) => {
+  const { openImageZoom } = useImageZoom();
   const [selectingPath, setSelectingPath] = useState<string | null>(null);
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
@@ -383,12 +385,19 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
     };
   }, [action, bible, role, storyboard]);
 
+  const activePathRef = React.useRef<string>(activePath);
+  activePathRef.current = activePath;
+  const selectingPathRef = React.useRef<string | null>(selectingPath);
+  selectingPathRef.current = selectingPath;
+
   if (items.length === 0) {
     return null;
   }
 
-  const handlePick = async (item: { id?: string; path: string }): Promise<void> => {
-    if (item.path === activePath || selectingPath !== null) return;
+  const handlePick = async (item: { id?: string; path: string }): Promise<boolean> => {
+    if (item.path === activePathRef.current) return true;
+    if (selectingPathRef.current !== null) return false;
+    selectingPathRef.current = item.path;
     setSelectingPath(item.path);
     try {
       const res = await selectAssetCandidateApi(projectId, {
@@ -404,15 +413,19 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
         candidateId: item.id,
         candidatePath: item.path,
       });
+      activePathRef.current = item.path;
       onSelected(res.coachSession);
       onNotify(isZh ? '★ 已切换为当前定稿资产，下游镜头已自动同步' : '★ Selected active take');
+      return true;
     } catch (err) {
       onNotify(
         isZh
           ? `选片切换失败：${err instanceof Error ? err.message : String(err)}`
           : `Selection failed: ${err instanceof Error ? err.message : String(err)}`,
       );
+      return false;
     } finally {
+      selectingPathRef.current = null;
       setSelectingPath(null);
     }
   };
@@ -455,6 +468,16 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
     }
   };
 
+  const buildZoomGallery = (): ZoomGalleryItem[] =>
+    items.map((item, idx) => ({
+      url: toMediaUrl(projectId, item.path),
+      title: `${action.title} · #${idx + 1}`,
+      subtitle: item.source.toUpperCase(),
+      downloadName: item.path.split('/').pop(),
+      isActiveTake: item.path === activePath,
+      onSelectAsActive: () => handlePick(item),
+    }));
+
   return (
     <div className="sc-cand-lightbox">
       <div className="sc-cand-lightbox__head">
@@ -462,8 +485,8 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
           <ImageIcon size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>
             {isZh
-              ? `候选选片灯箱（共 ${items.length} 张，点击任意候选即刻切换定稿）`
-              : `Candidate Contact Sheet (${items.length} — click any to set active)`}
+              ? `候选选片灯箱（共 ${items.length} 张，点击候选项切换定稿，点「看原图」或已定稿图可放大）`
+              : `Candidate Contact Sheet (${items.length} — click to set active, or zoom active/full view)`}
           </span>
         </span>
       </div>
@@ -481,8 +504,22 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
                 type="button"
                 className="sc-cand-tile__img-btn"
                 disabled={isSwitching}
-                onClick={() => void handlePick(item)}
-                title={isZh ? '点击设为当前定稿' : 'Set as active'}
+                onClick={() => {
+                  if (isPicked) {
+                    openImageZoom({ items: buildZoomGallery(), initialIndex: idx });
+                  } else {
+                    void handlePick(item);
+                  }
+                }}
+                title={
+                  isPicked
+                    ? isZh
+                      ? '点击全屏放大查看原图与局部细节'
+                      : 'Click to zoom full-resolution preview'
+                    : isZh
+                      ? '点击设为当前定稿'
+                      : 'Set as active'
+                }
               >
                 <img
                   src={toMediaUrl(projectId, item.path)}
@@ -503,14 +540,15 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
               <div className="sc-cand-tile__meta">
                 <span className="sc-cand-tile__src">{item.source.toUpperCase()}</span>
                 <div className="sc-cand-tile__actions">
-                  <a
-                    href={toMediaUrl(projectId, item.path)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
                     className="sc-cand-tile__zoom"
+                    onClick={() =>
+                      openImageZoom({ items: buildZoomGallery(), initialIndex: idx })
+                    }
                   >
-                    {isZh ? '看原图' : 'Open'}
-                  </a>
+                    {isZh ? '看原图' : 'Zoom'}
+                  </button>
                   <button
                     type="button"
                     className={`sc-cand-tile__del${

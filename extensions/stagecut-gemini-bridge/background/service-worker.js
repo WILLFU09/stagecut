@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.3.0';
+const EXTENSION_VERSION = '2.3.7';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -20,6 +20,116 @@ let ws = null;
 let connectPromise = null;
 let reconnectTimerId = null;
 let activeTurn = null; // { requestId, tabId, startedAt }
+const activeFlowRefFingerprints = new Map(); // requestId -> Array<{ dhash: bigint, rgb: Uint8Array }>
+const urlSwFingerprintCache = new Map(); // url -> { dhash: bigint, rgb: Uint8Array } | null
+
+function computeSwImageFingerprintFromRgba(rgba) {
+  if (!rgba || rgba.length < 9 * 8 * 4) return null;
+  const rgb = new Uint8Array(9 * 8 * 3);
+  const luma = new Uint8Array(9 * 8);
+  for (let i = 0; i < 9 * 8; i += 1) {
+    const r = rgba[i * 4];
+    const g = rgba[i * 4 + 1];
+    const b = rgba[i * 4 + 2];
+    rgb[i * 3] = r;
+    rgb[i * 3 + 1] = g;
+    rgb[i * 3 + 2] = b;
+    luma[i] = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
+  }
+  let bits = 0n;
+  let bitIdx = 0n;
+  for (let y = 0; y < 8; y += 1) {
+    for (let x = 0; x < 8; x += 1) {
+      if (luma[y * 9 + x] > luma[y * 9 + x + 1]) {
+        bits |= 1n << bitIdx;
+      }
+      bitIdx += 1n;
+    }
+  }
+  return { dhash: bits, rgb };
+}
+
+async function computeSwImageFingerprintFromBlob(blob) {
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function' || !blob) {
+    return null;
+  }
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(blob);
+    const canvas = new OffscreenCanvas(9, 8);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, 9, 8);
+    const imgData = ctx.getImageData(0, 0, 9, 8);
+    return computeSwImageFingerprintFromRgba(imgData.data);
+  } catch {
+    return null;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try {
+        bitmap.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function computeSwImageFingerprintFromBase64(dataBase64, mimeType = 'image/png') {
+  if (!dataBase64 || typeof atob !== 'function' || typeof Blob !== 'function') return null;
+  try {
+    const clean = String(dataBase64).replace(/^data:[^;]+;base64,/, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return await computeSwImageFingerprintFromBlob(new Blob([bytes], { type: mimeType || 'image/png' }));
+  } catch {
+    return null;
+  }
+}
+
+async function computeSwImageFingerprintFromUrl(url) {
+  if (!url) return null;
+  if (urlSwFingerprintCache.has(url)) {
+    return urlSwFingerprintCache.get(url);
+  }
+  let fp = null;
+  try {
+    const res = await fetch(url, { credentials: 'include' });
+    if (res.ok) {
+      const blob = await res.blob();
+      fp = await computeSwImageFingerprintFromBlob(blob);
+    }
+  } catch {
+    fp = null;
+  }
+  if (urlSwFingerprintCache.size >= 256) {
+    const firstKey = urlSwFingerprintCache.keys().next().value;
+    if (firstKey) urlSwFingerprintCache.delete(firstKey);
+  }
+  urlSwFingerprintCache.set(url, fp);
+  return fp;
+}
+
+function isSwVisualDuplicate(a, b, maxHamming = 6, maxRgbMad = 8.5) {
+  if (!a || !b) return false;
+  let diff = a.dhash ^ b.dhash;
+  let ham = 0;
+  while (diff !== 0n) {
+    ham += Number(diff & 1n);
+    diff >>= 1n;
+  }
+  if (ham > maxHamming) return false;
+  const len = Math.min(a.rgb.length, b.rgb.length);
+  if (len === 0) return false;
+  let sum = 0;
+  for (let i = 0; i < len; i += 1) {
+    sum += Math.abs(a.rgb[i] - b.rgb[i]);
+  }
+  return sum / len <= maxRgbMad;
+}
 
 function sleep(ms) {
   return new Promise((resolve) => {
@@ -131,15 +241,15 @@ async function ensureScriptInjected(tabId, scriptFile, requiredScriptVersion = '
 }
 
 function ensureGeminiScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/gemini-content.js');
+  return ensureScriptInjected(tabId, 'content/gemini-content.js', '2.3.3');
 }
 
 function ensureFlowScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.3.0');
+  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.3.7');
 }
 
 function ensureFlowMusicScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/flowmusic-content.js');
+  return ensureScriptInjected(tabId, 'content/flowmusic-content.js', '2.3.3');
 }
 
 function ensureColabScriptInjected(tabId) {
@@ -213,7 +323,7 @@ async function inspectAllConnectors() {
     flowActiveUrl = primaryFlow.url || CONNECTOR_DEFAULTS.flow;
     if (typeof primaryFlow.id === 'number') {
       let fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
-      if (!fState && primaryFlow.status === 'complete') {
+      if ((!fState || fState.scriptVersion !== '2.3.7') && primaryFlow.status === 'complete') {
         await ensureFlowScriptInjected(primaryFlow.id);
         fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
       }
@@ -779,6 +889,270 @@ async function cdpPressEnter(tabId) {
   });
 }
 
+async function cdpPressEscape(tabId) {
+  await cdpSendSafe(tabId, 'Input.dispatchKeyEvent', {
+    type: 'rawKeyDown',
+    key: 'Escape',
+    code: 'Escape',
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27
+  });
+  await sleep(35);
+  await cdpSendSafe(tabId, 'Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Escape',
+    code: 'Escape',
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27
+  });
+}
+
+async function waitFlowComposerUploadsSettled(tabId, baselineCount, targetTotal, maxWaitMs = 5500) {
+  const started = Date.now();
+  let deadline = started + maxWaitMs;
+  const expectMultiple = targetTotal > baselineCount + 1;
+  let lastAttachedCount = baselineCount;
+  let lastGalleryCount = -1;
+  let lastChangeAt = started;
+  let latest = { attachedCount: baselineCount, uploadingCount: 0, galleryCount: 0 };
+  while (Date.now() < deadline) {
+    const trig = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_upload_trigger' });
+    if (trig && trig.confirmPoint) {
+      await cdpRealMouseClick(tabId, trig.confirmPoint.x, trig.confirmPoint.y);
+      await sleep(320);
+    }
+    const snap = await sendTabMessageAsync(tabId, { type: 'ext:count_flow_composer_refs' });
+    if (!snap || typeof snap.attachedCount !== 'number') {
+      break;
+    }
+    const now = Date.now();
+    const galleryCount = Number(snap.galleryCount || 0);
+    latest = {
+      attachedCount: snap.attachedCount,
+      uploadingCount: Number(snap.uploadingCount || 0),
+      galleryCount
+    };
+    if (latest.attachedCount !== lastAttachedCount) {
+      lastAttachedCount = latest.attachedCount;
+      lastChangeAt = now;
+      if (latest.attachedCount < targetTotal) {
+        deadline = Math.max(deadline, Math.min(started + 16000, now + 3400));
+      }
+    }
+    if (lastGalleryCount < 0) {
+      lastGalleryCount = galleryCount;
+    } else if (galleryCount > lastGalleryCount) {
+      lastGalleryCount = galleryCount;
+      lastChangeAt = now;
+      deadline = Math.max(deadline, Math.min(started + 16000, now + 3400));
+    }
+    if (latest.uploadingCount > 0) {
+      deadline = Math.max(deadline, Math.min(started + 16000, now + 3000));
+    } else if (latest.attachedCount >= targetTotal) {
+      return latest;
+    } else if (
+      latest.attachedCount > baselineCount &&
+      now - lastChangeAt >= (expectMultiple ? 3200 : 1200)
+    ) {
+      return latest;
+    }
+    await sleep(220);
+  }
+  return latest;
+}
+
+/**
+ * Multi-strategy verified reference attachment for Google Flow:
+ * 1. Content-script Paste -> DOM file input -> Drop directly onto composer
+ * 2. CDP click `+` -> `Upload` with `Page.setInterceptFileChooserDialog` + `DOM.setFileInputFiles` using local paths
+ * 3. Strictly verifies added thumbnail count inside composer before allowing submit!
+ */
+async function attachFlowReferencesVerified(tabId, attachments, uiSnap) {
+  const requestedCount = Array.isArray(attachments) ? attachments.length : 0;
+  if (requestedCount === 0) {
+    return {
+      requestedCount: 0,
+      baselineRefCount: 0,
+      afterRefCount: 0,
+      addedCount: 0,
+      method: 'none'
+    };
+  }
+
+  // Phase 1: Paste -> existing DOM input[type=file] -> Drop onto composer
+  const domRes = await sendTabMessageAsync(tabId, {
+    type: 'ext:attach_flow_files',
+    attachments
+  });
+
+  const baselineRefCount =
+    domRes && typeof domRes.baselineCount === 'number'
+      ? domRes.baselineCount
+      : Number((uiSnap && uiSnap.composerRefCount) || 0);
+  let afterRefCount =
+    domRes && typeof domRes.afterCount === 'number' ? domRes.afterCount : baselineRefCount;
+  let addedCount =
+    domRes && typeof domRes.addedCount === 'number'
+      ? domRes.addedCount
+      : Math.max(0, afterRefCount - baselineRefCount);
+  let method = (domRes && domRes.method) || 'none';
+  const flowAcceptedUpload = Boolean(domRes && domRes.flowAcceptedUpload);
+
+  // Phase 2: CDP `+` -> Upload button with native FileChooser interception (`DOM.setFileInputFiles`)
+  // Only trigger if Phase 1 did NOT already upload files into Flow (prevents duplicate uploads!)
+  const plusPoint = (uiSnap && uiSnap.plusPoint) || null;
+  if (!flowAcceptedUpload && addedCount < requestedCount && plusPoint) {
+    const hasOnEvent = Boolean(chrome.debugger && chrome.debugger.onEvent);
+    let interceptorArmed = false;
+    let pendingLocalPaths = [];
+    let chooserTriggeredCount = 0;
+    let lastChooserMode = 'selectMultiple';
+    let chooserHandledPromise = Promise.resolve();
+
+    const onDebuggerEvent = (source, eventMethod, eventParams) => {
+      if (!source || source.tabId !== tabId || eventMethod !== 'Page.fileChooserOpened') return;
+      chooserTriggeredCount += 1;
+      lastChooserMode = (eventParams && eventParams.mode) || 'selectMultiple';
+      const backendNodeId = eventParams && eventParams.backendNodeId;
+      if (typeof backendNodeId === 'number' && pendingLocalPaths.length > 0) {
+        const filesToSend =
+          lastChooserMode === 'selectSingle' ? [pendingLocalPaths[0]] : pendingLocalPaths.slice();
+        chooserHandledPromise = cdpSendSafe(tabId, 'DOM.setFileInputFiles', {
+          backendNodeId,
+          files: filesToSend
+        }).catch(() => {});
+      }
+    };
+
+    try {
+      await cdpSendSafe(tabId, 'Page.enable').catch(() => {});
+      await cdpSendSafe(tabId, 'DOM.enable').catch(() => {});
+      if (hasOnEvent) {
+        chrome.debugger.onEvent.addListener(onDebuggerEvent);
+        await cdpSendSafe(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true })
+          .then(() => {
+            interceptorArmed = true;
+          })
+          .catch(() => {});
+      }
+
+      const maxAttempts = Math.min(requestedCount, 6);
+      for (let attempt = 0; attempt < maxAttempts && addedCount < requestedCount; attempt += 1) {
+        const remaining = attachments.slice(addedCount);
+        pendingLocalPaths = remaining
+          .map((a) => (a && typeof a.localPath === 'string' && a.localPath.trim() ? a.localPath.trim() : ''))
+          .filter(Boolean);
+
+        const prevTriggers = chooserTriggeredCount;
+        const prevCount = afterRefCount;
+        const targetTotal = baselineRefCount + requestedCount;
+
+        // Refresh `+` location in case composer shifted vertically after previous attach
+        const freshUi = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+        const curPlus = (freshUi && freshUi.plusPoint) || plusPoint;
+        if (!curPlus) break;
+
+        await cdpRealMouseClick(tabId, curPlus.x, curPlus.y);
+        await sleep(480);
+
+        if (chooserTriggeredCount > prevTriggers) {
+          await chooserHandledPromise;
+          const settled = await waitFlowComposerUploadsSettled(
+            tabId,
+            prevCount,
+            lastChooserMode === 'selectSingle' ? prevCount + 1 : targetTotal,
+            4500
+          );
+          if (settled.attachedCount > afterRefCount) {
+            afterRefCount = settled.attachedCount;
+            addedCount = Math.max(0, afterRefCount - baselineRefCount);
+            method = method === 'none' ? 'cdp_file_chooser' : `${method}+cdp_file_chooser`;
+            continue;
+          }
+        }
+
+        // `+` opened a popover menu: look for an Upload button or newly revealed file input
+        const trig = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_upload_trigger' });
+        let progressed = false;
+
+        if (trig && trig.uploadPoint && interceptorArmed && pendingLocalPaths.length > 0) {
+          const preUploadTriggers = chooserTriggeredCount;
+          await cdpRealMouseClick(tabId, trig.uploadPoint.x, trig.uploadPoint.y);
+          await sleep(480);
+          if (chooserTriggeredCount > preUploadTriggers) {
+            await chooserHandledPromise;
+            const settled = await waitFlowComposerUploadsSettled(
+              tabId,
+              prevCount,
+              lastChooserMode === 'selectSingle' ? prevCount + 1 : targetTotal,
+              5000
+            );
+            if (settled.attachedCount > afterRefCount) {
+              afterRefCount = settled.attachedCount;
+              addedCount = Math.max(0, afterRefCount - baselineRefCount);
+              method = method === 'none' ? 'cdp_plus_upload' : `${method}+cdp_plus_upload`;
+              progressed = true;
+            }
+          }
+        }
+
+        if (!progressed && trig && trig.hasFileInput) {
+          const inpRes = await sendTabMessageAsync(tabId, {
+            type: 'ext:inject_flow_file_input_only',
+            attachments: remaining
+          });
+          if (inpRes && typeof inpRes.attachedCount === 'number' && inpRes.attachedCount > afterRefCount) {
+            afterRefCount = inpRes.attachedCount;
+            addedCount = Math.max(0, afterRefCount - baselineRefCount);
+            method = method === 'none' ? 'plus_file_input' : `${method}+plus_file_input`;
+            progressed = true;
+          }
+        }
+
+        if (!progressed) {
+          // Close popover cleanly and stop looping if no upload mechanism responded
+          await cdpPressEscape(tabId).catch(() => {});
+          await sleep(180);
+          break;
+        }
+      }
+    } finally {
+      if (hasOnEvent) {
+        try {
+          chrome.debugger.onEvent.removeListener(onDebuggerEvent);
+        } catch {
+          // ignore
+        }
+      }
+      if (interceptorArmed) {
+        await cdpSendSafe(tabId, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+      }
+    }
+  }
+
+  // Phase 3: Final settle check while any upload progress spinner is active in the composer
+  const finalSettled = await waitFlowComposerUploadsSettled(
+    tabId,
+    baselineRefCount,
+    baselineRefCount + requestedCount,
+    1200
+  );
+  if (finalSettled.attachedCount > afterRefCount) {
+    afterRefCount = finalSettled.attachedCount;
+    addedCount = Math.max(0, afterRefCount - baselineRefCount);
+  }
+
+  return {
+    requestedCount,
+    baselineRefCount,
+    afterRefCount,
+    addedCount,
+    galleryDelta: Number((domRes && domRes.galleryDelta) || 0),
+    flowAcceptedUpload,
+    method
+  };
+}
+
 /**
  * Drives Google Flow (`flow.google.com/project/...`) via Chrome DevTools Protocol (Computer-Use mode):
  * 1. Opens spec pill (`视频 · 720p · 8 秒 x4`) and switches to `图片` (`image`) or `视频` (`video`) + `9:16` / `16:9`
@@ -802,8 +1176,11 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
     }
   }
 
+  let driveSuppressActive = false;
   try {
     await cdpSendSafe(tabId, 'Page.bringToFront').catch(() => {});
+    await sendTabMessageAsync(tabId, { type: 'ext:flow_drive_start' }).catch(() => {});
+    driveSuppressActive = true;
 
     // 1. If on Flow root page instead of `/project/<id>`, click "新建项目 / New project"
     const projEntry = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry' });
@@ -834,23 +1211,30 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
       };
     }
 
-    const baselineImageUrls = ui.baselineImageUrls || [];
-    const baselineVideoUrls = ui.baselineVideoUrls || [];
+    let baselineImageUrls = ui.baselineImageUrls || [];
+    let baselineVideoUrls = ui.baselineVideoUrls || [];
 
-    // 3. Open combined parameter pill (`视频 · 720p · 8 秒 x4`) and verify mode + aspect ratio switch!
+    // 3. Open combined parameter pill (`视频 · 720p · 8 秒 x4` / `🍌 Nano Banana Pro 📱 x4`) and verify mode + aspect ratio switch!
+    const targetFlowAspect = aspectRatio === '9:16' ? '9:16' : '16:9';
     if (ui.specPillPoint) {
       const pillTxt = ui.specPillText || '';
-      const needSwitchToImage = mode === 'image' && /(视频|video)/i.test(pillTxt);
-      const needSwitchToVideo = mode === 'video' && /(图片|图像|image)/i.test(pillTxt);
+      const pillMode = ui.specPillMode || '';
+      const pillAspect = ui.specPillAspect || '';
+      const needSwitchToImage =
+        mode === 'image' && (pillMode === 'video' || (/(视频|video|\bveo\b)/i.test(pillTxt) && pillMode !== 'image'));
+      const needSwitchToVideo =
+        mode === 'video' &&
+        (pillMode === 'image' || (/(图片|图像|image|nano\s*banana|\bimagen\b)/i.test(pillTxt) && pillMode !== 'video'));
+      const needSwitchAspect = Boolean(aspectRatio) && pillAspect !== targetFlowAspect;
 
-      if (needSwitchToImage || needSwitchToVideo || aspectRatio) {
+      if (needSwitchToImage || needSwitchToVideo || needSwitchAspect) {
         await cdpRealMouseClick(tabId, ui.specPillPoint.x, ui.specPillPoint.y);
         await sleep(480);
 
         const pop1 = await sendTabMessageAsync(tabId, {
           type: 'ext:locate_flow_popover',
           mode,
-          aspectRatio,
+          aspectRatio: targetFlowAspect,
           alsoClickDom: false
         });
         if (pop1 && pop1.modePoint) {
@@ -864,7 +1248,7 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
         const pop2 = await sendTabMessageAsync(tabId, {
           type: 'ext:locate_flow_popover',
           mode,
-          aspectRatio,
+          aspectRatio: targetFlowAspect,
           alsoClickDom: false
         });
         if (pop2 && pop2.ratioPoint) {
@@ -878,20 +1262,30 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
 
         const uiVerify = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
         const verifiedText = (uiVerify && uiVerify.specPillText) || '';
+        const verifiedMode = (uiVerify && uiVerify.specPillMode) || '';
+        const verifiedAspect = (uiVerify && uiVerify.specPillAspect) || '';
+        const modeMismatch =
+          (mode === 'image' && (verifiedMode === 'video' || /(视频|video|\bveo\b)/i.test(verifiedText))) ||
+          (mode === 'video' && (verifiedMode === 'image' || /(图片|图像|image|nano\s*banana|\bimagen\b)/i.test(verifiedText)));
+        const aspectMismatch = Boolean(verifiedAspect) && verifiedAspect !== targetFlowAspect;
 
-        // Second-chance fallback using DOM `.click()` if popover stayed in Video when Image was requested
-        if (mode === 'image' && /(视频|video)/i.test(verifiedText) && uiVerify && uiVerify.specPillPoint) {
+        // Second-chance fallback using DOM `.click()` if popover stayed in wrong mode or wrong aspect ratio
+        if ((modeMismatch || aspectMismatch) && uiVerify && uiVerify.specPillPoint) {
           await cdpRealMouseClick(tabId, uiVerify.specPillPoint.x, uiVerify.specPillPoint.y);
           await sleep(480);
           const popRetry = await sendTabMessageAsync(tabId, {
             type: 'ext:locate_flow_popover',
-            mode: 'image',
-            aspectRatio,
+            mode,
+            aspectRatio: targetFlowAspect,
             alsoClickDom: true
           });
-          if (popRetry && popRetry.modePoint) {
+          if (modeMismatch && popRetry && popRetry.modePoint) {
             await cdpRealMouseClick(tabId, popRetry.modePoint.x, popRetry.modePoint.y);
-            await sleep(360);
+            await sleep(320);
+          }
+          if (popRetry && popRetry.ratioPoint) {
+            await cdpRealMouseClick(tabId, popRetry.ratioPoint.x, popRetry.ratioPoint.y);
+            await sleep(260);
           }
           await cdpRealMouseClick(tabId, ui.promptPoint.x, ui.promptPoint.y);
           await sleep(240);
@@ -899,35 +1293,120 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
       }
     }
 
-    // Hard credit-protection guard: NEVER click Generate in Video mode if the user requested Image mode!
+    // Hard credit- & spec-protection guards: NEVER submit if mode OR confirmed aspect ratio mismatches!
     const uiGuard = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
-    if (mode === 'image' && uiGuard && /(视频|video)/i.test(uiGuard.specPillText || '')) {
-      const ptGuard = (uiGuard && uiGuard.promptPoint) || ui.promptPoint;
+    const guardIsVideoMode =
+      Boolean(uiGuard) &&
+      (uiGuard.specPillMode === 'video' || /(视频|video|\bveo\b)/i.test(uiGuard.specPillText || ''));
+    const guardIsImageMode =
+      Boolean(uiGuard) &&
+      (uiGuard.specPillMode === 'image' ||
+        /(图片|图像|image|nano\s*banana|\bimagen\b)/i.test(uiGuard.specPillText || ''));
+    const guardAspectMismatch =
+      Boolean(aspectRatio) &&
+      Boolean(uiGuard && uiGuard.specPillAspect) &&
+      uiGuard.specPillAspect !== targetFlowAspect;
+
+    const fillPromptOnlyAndGuard = async (guardMessage) => {
+      const focusedGuard = await sendTabMessageAsync(tabId, { type: 'ext:focus_flow_prompt' });
+      const ptGuard =
+        (focusedGuard && focusedGuard.promptPoint) ||
+        (uiGuard && uiGuard.promptPoint) ||
+        ui.promptPoint;
       await cdpSelectAllAndInsertText(tabId, ptGuard.x, ptGuard.y, prompt);
+      await sleep(200);
+      const ensuredGuard = await sendTabMessageAsync(tabId, {
+        type: 'ext:ensure_flow_prompt_filled',
+        prompt
+      });
       return {
         ok: true,
         submitted: false,
-        injected: true,
+        injected: Boolean(ensuredGuard && ensuredGuard.filled),
         baselineImageUrls,
         baselineVideoUrls,
-        message: `提示词已填入输入框！为保护您的视频点数，检测到胶囊仍停在「${uiGuard.specPillText}」，请手动切一次「图片」后再点 →（切过一次后后续会自动保持图片档位）。`
+        message: guardMessage
       };
+    };
+
+    if (mode === 'image' && guardIsVideoMode) {
+      return await fillPromptOnlyAndGuard(
+        `提示词已填入输入框！为保护您的视频点数，检测到胶囊仍停在「${uiGuard.specPillText}」，请手动切一次「图片」后再点 →（切过一次后后续会自动保持图片档位）。`
+      );
+    }
+    if (mode === 'video' && guardIsImageMode) {
+      return await fillPromptOnlyAndGuard(
+        `提示词已填入输入框！检测到胶囊仍停在图片档「${uiGuard.specPillText}」，为避免误出静图已暂停自动提交，请切至「视频」后再点 →。`
+      );
+    }
+    if (guardAspectMismatch) {
+      return await fillPromptOnlyAndGuard(
+        `提示词已填入输入框！检测到 Flow 当前画幅仍为 ${uiGuard.specPillAspect}（目标 ${targetFlowAspect}），为避免浪费点数已暂停提交，请在 Flow 胶囊切好画幅后点 →。`
+      );
     }
 
-    // 4. Attach reference files if any
-    if (Array.isArray(attachments) && attachments.length > 0) {
-      await sendTabMessageAsync(tabId, {
-        type: 'ext:attach_flow_files',
-        attachments
-      });
-      await sleep(450);
+    // 4. Attach reference files via multi-strategy cascade AND strictly verify thumbnails mounted in Flow composer!
+    let attachedRefCount = 0;
+    const requestedRefCount = Array.isArray(attachments) ? attachments.length : 0;
+    if (requestedRefCount > 0) {
+      const attachOutcome = await attachFlowReferencesVerified(tabId, attachments, uiGuard || ui);
+      attachedRefCount = attachOutcome.addedCount;
+      if (attachedRefCount < requestedRefCount) {
+        await appendActivity(
+          `Flow 参考图仅挂入 ${attachedRefCount}/${requestedRefCount} 张 (${attachOutcome.method}, base=${attachOutcome.baselineRefCount}, after=${attachOutcome.afterRefCount}, gal+${attachOutcome.galleryDelta || 0})，已暂停提交保护点数`,
+          'warn'
+        );
+        const guardMsg =
+          attachedRefCount === 0
+            ? `提示词已填入 Flow！但未能自动将 ${requestedRefCount} 张母版参考图挂入 Flow 输入框，为避免纯文生图浪费点数已暂停提交。请点 StageCut「打开母版夹」把母版图拖进 Flow 输入框（或点 Flow 左下角 + 上传）后，再手动点 → 生成。`
+            : `提示词已填入 Flow！仅检测到 ${attachedRefCount}/${requestedRefCount} 张母版参考图挂入 Flow，为避免漏参考已暂停自动提交。请在 Flow 核对补齐参考图后点 → 生成。`;
+        const guarded = await fillPromptOnlyAndGuard(guardMsg);
+        return {
+          ...guarded,
+          attachedRefCount,
+          requestedRefCount
+        };
+      }
+      await appendActivity(
+        `Flow 已确认挂入 ${attachedRefCount}/${requestedRefCount} 张母版参考图 (${attachOutcome.method})`
+      );
+      await sleep(300);
+      // CRITICAL: Refresh gallery baseline AFTER attaching reference masters so newly uploaded masters
+      // in Flow's `所有媒体` grid are NEVER mistaken for newly generated Shot candidates!
+      const postAttachUi = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+      if (postAttachUi) {
+        if (Array.isArray(postAttachUi.baselineImageUrls)) {
+          baselineImageUrls = postAttachUi.baselineImageUrls;
+        }
+        if (Array.isArray(postAttachUi.baselineVideoUrls)) {
+          baselineVideoUrls = postAttachUi.baselineVideoUrls;
+        }
+      }
     }
 
-    // 5. Re-measure prompt box coordinates & type prompt via hardware-level `Input.insertText`
-    const uiBeforeType = (await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' })) || ui;
+    // 5. Explicitly focus composer (clearing blurred Trash toast focus), insert via CDP, and verify full text via DOM!
+    const focusedUi = await sendTabMessageAsync(tabId, { type: 'ext:focus_flow_prompt' });
+    await sleep(100);
+    const uiBeforeType = focusedUi || (await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' })) || ui;
     const pt = uiBeforeType.promptPoint || ui.promptPoint;
     await cdpSelectAllAndInsertText(tabId, pt.x, pt.y, prompt);
-    await sleep(360);
+    await sleep(220);
+
+    const ensured = await sendTabMessageAsync(tabId, {
+      type: 'ext:ensure_flow_prompt_filled',
+      prompt
+    });
+    if (!ensured || !ensured.filled) {
+      return {
+        ok: true,
+        submitted: false,
+        injected: false,
+        baselineImageUrls,
+        baselineVideoUrls,
+        message: '未能自动完整写入 Google Flow 输入框，请点一下 Flow 底部输入框后重试或直接粘贴提示词。'
+      };
+    }
+    await sleep(180);
 
     if (!autoSubmit) {
       return {
@@ -939,23 +1418,88 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
       };
     }
 
-    // 6. Re-measure `→` submit button and click via hardware mouse event!
-    const uiAfterType = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
-    if (uiAfterType && uiAfterType.submitPoint && !uiAfterType.submitDisabled) {
+    // 6. Wait up to 2000ms for submit button to become enabled. If still disabled, NEVER claim submitted=true!
+    let uiAfterType = ensured;
+    const enableWaitStart = Date.now();
+    while ((!uiAfterType || uiAfterType.submitDisabled) && Date.now() - enableWaitStart < 2000) {
+      await sleep(160);
+      uiAfterType = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+    }
+
+    if (!uiAfterType || uiAfterType.submitDisabled) {
+      return {
+        ok: true,
+        submitted: false,
+        injected: true,
+        baselineImageUrls,
+        baselineVideoUrls,
+        message: '提示词已完整填入 Flow，但生成按钮仍处于禁用态（可能页面正在处理或缺少素材），未执行提交，请检查 Flow 页面后点 →。'
+      };
+    }
+
+    // Refresh gallery baseline right before clicking `→` so any delayed reference master appearing
+    // during prompt typing is NEVER mistaken for a newly generated output!
+    const preSubmitUi = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+    if (preSubmitUi) {
+      if (Array.isArray(preSubmitUi.baselineImageUrls)) {
+        baselineImageUrls = Array.from(new Set([...baselineImageUrls, ...preSubmitUi.baselineImageUrls]));
+      }
+      if (Array.isArray(preSubmitUi.baselineVideoUrls)) {
+        baselineVideoUrls = Array.from(new Set([...baselineVideoUrls, ...preSubmitUi.baselineVideoUrls]));
+      }
+    }
+
+    // Execute AT MOST ONE submit action so we never double-charge generation credits!
+    if (uiAfterType.submitPoint) {
       await cdpRealMouseClick(tabId, uiAfterType.submitPoint.x, uiAfterType.submitPoint.y);
     } else {
-      await cdpPressEnter(tabId);
+      await sendTabMessageAsync(tabId, { type: 'ext:click_flow_submit_dom' });
     }
-    await sleep(450);
+
+    const isSubmissionConfirmed = (snap) => {
+      if (!snap) return false;
+      if (!snap.promptCurrentText) return true;
+      if (snap.submitDisabled) return true;
+      if (snap.generatingIndicatorVisible) return true;
+      if (attachedRefCount > 0 && typeof snap.composerRefCount === 'number' && snap.composerRefCount === 0) {
+        return true;
+      }
+      if ((snap.baselineImageCount || 0) > baselineImageUrls.length) return true;
+      if ((snap.baselineVideoCount || 0) > baselineVideoUrls.length) return true;
+      return false;
+    };
+
+    let uiCheck = null;
+    for (const waitMs of [450, 450, 500, 500]) {
+      await sleep(waitMs);
+      uiCheck = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+      if (isSubmissionConfirmed(uiCheck)) break;
+    }
+
+    if (!isSubmissionConfirmed(uiCheck)) {
+      return {
+        ok: true,
+        submitted: false,
+        injected: true,
+        baselineImageUrls,
+        baselineVideoUrls,
+        message: '已向 Flow 发起一次提交但暂未检测到启动信号（为防止重复扣点数不会二次点击），请查看 Flow 标签页确认，未启动直接点 → 即可。'
+      };
+    }
 
     return {
       ok: true,
       submitted: true,
       injected: true,
+      attachedRefCount,
+      requestedRefCount,
       baselineImageUrls,
       baselineVideoUrls
     };
   } finally {
+    if (driveSuppressActive) {
+      await sendTabMessageAsync(tabId, { type: 'ext:flow_drive_end' }).catch(() => {});
+    }
     if (attachedDebugger) {
       await chrome.debugger.detach({ tabId }).catch(() => {});
     }
@@ -1042,6 +1586,21 @@ async function handleFlowGenerateImagesCommand(cmd) {
       return;
     }
 
+    // Compute perceptual fingerprints of uploaded reference images so waitAndCollectGeneratedImages
+    // ignores any bounced / delayed reference master in Flow's `所有媒体` gallery!
+    const refFps = [];
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      for (const att of attachments) {
+        if (att && att.dataBase64) {
+          const fp = await computeSwImageFingerprintFromBase64(att.dataBase64, att.mimeType || 'image/png');
+          if (fp) refFps.push(fp);
+        }
+      }
+    }
+    if (refFps.length > 0) {
+      activeFlowRefFingerprints.set(requestId, refFps);
+    }
+
     await sendTabMessageAsync(tab.id, {
       type: 'ext:wait_flow_images',
       requestId,
@@ -1049,6 +1608,7 @@ async function handleFlowGenerateImagesCommand(cmd) {
       candidateCount: candidateCount || 4
     });
   } catch (err) {
+    activeFlowRefFingerprints.delete(requestId);
     const msg = err instanceof Error ? err.message : String(err);
     await appendActivity(`Flow 生图异常: ${msg}`, 'error');
     await ensureWebSocketConnected();
@@ -1096,7 +1656,9 @@ async function handleFlowGenerateVideoCommand(cmd) {
         openedOnly: true,
         tabUrl: tab.url,
         videosBase64: [],
-        message: '已打开 Google Flow，请先进入项目画布再触发视频生成。'
+        message:
+          driven.message ||
+          '已打开 Google Flow，请先进入项目画布再触发视频生成。'
       });
       return;
     }
@@ -1587,8 +2149,42 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'ext:filter_flow_candidate_urls') {
+    void (async () => {
+      const refFps = activeFlowRefFingerprints.get(message.requestId) || [];
+      const items = Array.isArray(message.items) ? message.items : [];
+      if (refFps.length === 0 || items.length === 0) {
+        sendResponse({
+          ok: true,
+          rejectedUrls: [],
+          acceptedUrls: items.map((it) => it && it.url).filter(Boolean)
+        });
+        return;
+      }
+      const rejectedUrls = [];
+      const acceptedUrls = [];
+      for (const item of items) {
+        if (!item || !item.url) continue;
+        const fp = item.dataBase64
+          ? await computeSwImageFingerprintFromBase64(item.dataBase64, item.mimeType || 'image/png')
+          : await computeSwImageFingerprintFromUrl(item.url);
+        if (fp && refFps.some((rf) => isSwVisualDuplicate(fp, rf))) {
+          rejectedUrls.push(item.url);
+        } else {
+          acceptedUrls.push(item.url);
+        }
+      }
+      if (rejectedUrls.length > 0) {
+        await appendActivity(`Flow 采集已自动忽略 ${rejectedUrls.length} 张上传参考母版图`);
+      }
+      sendResponse({ ok: true, rejectedUrls, acceptedUrls });
+    })();
+    return true;
+  }
+
   if (message.type === 'ext:flow_images_done') {
     void (async () => {
+      activeFlowRefFingerprints.delete(message.requestId);
       if (message.ok === false) {
         await appendActivity(`Flow 生图异常: ${message.error || 'unknown'}`, 'error');
         await ensureWebSocketConnected();
@@ -1791,4 +2387,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
-void bootstrapServiceWorker();
+globalThis.__stagecutSwExports = {
+  driveFlowTabViaComputerUse
+};
+
+if (!globalThis.__STAGECUT_TEST_NO_BOOTSTRAP) {
+  void bootstrapServiceWorker();
+}

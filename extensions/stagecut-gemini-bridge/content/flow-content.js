@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const FLOW_SCRIPT_VERSION = '2.3.0';
+  const FLOW_SCRIPT_VERSION = '2.3.7';
   if (globalThis.__stagecutFlowContentVersion === FLOW_SCRIPT_VERSION) {
     return;
   }
@@ -15,9 +15,29 @@
   globalThis.__stagecutFlowContentVersion = FLOW_SCRIPT_VERSION;
 
   let activeFlowJobCount = 0;
+  let activeDriveSuppressCount = 0;
   const seenPassiveMediaUrls = new Set();
+  const knownReferenceMediaUrls = new Set();
   let passiveBaselineReady = false;
   let passiveObserver = null;
+
+  function sendRuntimeMessageWithReply(payload) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(payload, (resp) => {
+          void chrome.runtime.lastError;
+          resolve(resp || null);
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function markCurrentFlowMediaAsSeen() {
+    for (const item of collectPageImages(140)) seenPassiveMediaUrls.add(item.src);
+    for (const item of collectPageVideos()) seenPassiveMediaUrls.add(item.src);
+  }
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,19 +87,132 @@
     return results;
   }
 
+  function getElementLayoutRect(el, minW = 18, minH = 12, allowPointerEventsNone = false) {
+    if (!el || !el.isConnected) return null;
+    const style = window.getComputedStyle(el);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number(style.opacity) === 0 ||
+      (!allowPointerEventsNone && style.pointerEvents === 'none')
+    ) {
+      return null;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width >= minW && rect.height >= minH) {
+      return rect;
+    }
+    if (el.parentElement) {
+      const pStyle = window.getComputedStyle(el.parentElement);
+      if (
+        pStyle.display !== 'none' &&
+        pStyle.visibility !== 'hidden' &&
+        Number(pStyle.opacity) !== 0
+      ) {
+        const pRect = el.parentElement.getBoundingClientRect();
+        if (pRect.width >= Math.max(minW, 40) && pRect.height >= Math.max(minH, 16)) {
+          return pRect;
+        }
+      }
+    }
+    return null;
+  }
+
   function isElementVisible(el, minW = 18, minH = 12) {
+    return Boolean(getElementLayoutRect(el, minW, minH, false));
+  }
+
+  /**
+   * Checks whether a visual element (such as an `<img>`, `<canvas>`, thumbnail wrapper, or spinner)
+   * is visibly rendered on screen — explicitly allowing `pointer-events: none` (standard on Tailwind/Radix
+   * thumbnails inside clickable chips) and never falling back to a parent's bounding box.
+   */
+  function isElementVisuallyRendered(el, minW = 18, minH = 18) {
     if (!el || !el.isConnected) return false;
     const style = window.getComputedStyle(el);
     if (
       style.display === 'none' ||
       style.visibility === 'hidden' ||
-      style.pointerEvents === 'none' ||
       Number(style.opacity) === 0
     ) {
       return false;
     }
     const rect = el.getBoundingClientRect();
     return rect.width >= minW && rect.height >= minH;
+  }
+
+  function clickElementDom(el) {
+    if (!el || !el.isConnected) return;
+    try {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    } catch {
+      // fallback if PointerEvent unavailable
+    }
+    try {
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+    } catch {
+      // ignore synthetic mouse fallback error
+    }
+    try {
+      if (typeof el.click === 'function') {
+        el.click();
+      } else {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+    } catch {
+      // ignore click failure
+    }
+  }
+
+  function detectSvgAspectHint(el) {
+    if (!el || typeof el.querySelectorAll !== 'function') return '';
+    const svgs = Array.from(el.querySelectorAll('svg'));
+    for (const svg of svgs) {
+      const rects = Array.from(svg.querySelectorAll('rect'));
+      for (const rect of rects) {
+        const rw = parseFloat(rect.getAttribute('width') || '');
+        const rh = parseFloat(rect.getAttribute('height') || '');
+        if (Number.isFinite(rw) && Number.isFinite(rh) && rw > 0 && rh > 0) {
+          if (rh > rw * 1.15) return '9:16';
+          if (rw > rh * 1.15) return '16:9';
+        }
+      }
+      const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
+      if (vb.length === 4) {
+        const vw = parseFloat(vb[2]);
+        const vh = parseFloat(vb[3]);
+        if (Number.isFinite(vw) && Number.isFinite(vh) && vw > 0 && vh > 0) {
+          if (vh > vw * 1.2) return '9:16';
+          if (vw > vh * 1.2) return '16:9';
+        }
+      }
+    }
+    return '';
+  }
+
+  function inferFlowPillMode(probeText, rawText) {
+    const combined = `${probeText || ''} ${rawText || ''}`;
+    if (/(视频|\bvideos?\b|\bveo\b|720p|1080p|[458]\s*秒)/i.test(combined)) {
+      return 'video';
+    }
+    if (/(图片|图像|\bimages?\b|nano\s*banana|\bimagen\b)/i.test(combined)) {
+      return 'image';
+    }
+    return '';
+  }
+
+  function inferFlowPillAspect(el, rawText, ariaText) {
+    const combined = `${rawText || ''} ${ariaText || ''}`;
+    const hasPortrait = /(9\s*:\s*16|竖屏|纵向|竖向|竖版|portrait|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i.test(
+      combined
+    );
+    const hasLandscape = /(16\s*:\s*9|横屏|横向|横版|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i.test(
+      combined
+    );
+    if (hasPortrait && !hasLandscape) return '9:16';
+    if (hasLandscape && !hasPortrait) return '16:9';
+    return detectSvgAspectHint(el);
   }
 
   function centerOfRect(rect, offsetXRatio = 0.5) {
@@ -148,17 +281,21 @@
     return false;
   }
 
-  /**
-   * Locates Google Flow's bottom floating composer bar & controls in both Chinese & English UIs:
-   * `[ + ]  您希望创作什么？ / What do you want to create?  [ 视频 · 720p · 8 秒 x4 ]  [🍌]  [ → ]`
-   */
-  function locateFlowComposerTargets() {
+  const FLOW_PLACEHOLDER_RE =
+    /^(?:您希望创作什么|你想创作什么|输入提示词|what\s*do\s*you\s*want\s*to\s*create|type\s*a\s*prompt|describe\s*what)[？?.…\s]*$/i;
+
+  function readPromptElementText(el) {
+    if (!el) return '';
+    const raw = (el.value !== undefined ? el.value : el.innerText || el.textContent || '').trim();
+    return FLOW_PLACEHOLDER_RE.test(raw) ? '' : raw;
+  }
+
+  function resolveFlowPromptElement() {
     const vh = window.innerHeight || 800;
     const vw = window.innerWidth || 1280;
     const bottomThreshold = vh * 0.55;
+    const minLeft = vw > 900 ? 180 : 60;
 
-    // 1. Find bottom prompt input or placeholder ("您希望创作什么？" / "What do you want to create?" / textarea / contenteditable)
-    let promptEl = null;
     const editableSelectors = [
       'textarea[placeholder*="创作"]',
       'textarea[placeholder*="提示词"]',
@@ -177,118 +314,250 @@
     ];
 
     for (const sel of editableSelectors) {
-      const candidates = queryAllDeep(sel).filter((el) => {
-        if (!isElementVisible(el, 40, 12)) return false;
-        const r = el.getBoundingClientRect();
-        // STRICTLY bottom half of viewport — never match the top 🔍 search bar!
-        return r.bottom >= bottomThreshold && r.left >= 80 && r.right <= vw - 40;
-      });
+      const candidates = [];
+      for (const el of queryAllDeep(sel)) {
+        if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') continue;
+        if (typeof el.closest === 'function' && el.closest('nav, aside, [role="navigation"]')) continue;
+        const r = getElementLayoutRect(el, 2, 10, false);
+        if (!r) continue;
+        if (r.bottom >= bottomThreshold && r.left >= minLeft && r.right <= vw - 40) {
+          candidates.push({ el, rect: r });
+        }
+      }
       if (candidates.length > 0) {
-        candidates.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
-        promptEl = candidates[0];
-        break;
+        candidates.sort((a, b) => b.rect.bottom - a.rect.bottom);
+        return { el: candidates[0].el, rect: candidates[0].rect, isPlaceholderWrapper: false };
       }
     }
 
     // Fallback: locate by visible placeholder text node ("您希望创作什么？" / "What do you want to create?")
-    if (!promptEl) {
-      const allBottomEls = queryAllDeep('div, span, p, textarea, input').filter((el) => {
-        if (!isElementVisible(el, 40, 12)) return false;
-        const r = el.getBoundingClientRect();
-        if (r.bottom < bottomThreshold) return false;
-        const txt = `${el.getAttribute('placeholder') || ''} ${el.textContent || ''}`.trim();
-        return /^(您希望创作什么|你想创作什么|输入提示词|what\s*do\s*you\s*want\s*to\s*create|type\s*a\s*prompt|describe\s*what)/i.test(
-          txt
-        );
-      });
-      if (allBottomEls.length > 0) {
-        allBottomEls.sort((a, b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width);
-        promptEl = allBottomEls[0];
+    const placeholderMatches = [];
+    for (const el of queryAllDeep('div, span, p, textarea, input')) {
+      if (typeof el.closest === 'function' && el.closest('nav, aside, [role="navigation"]')) continue;
+      const r = getElementLayoutRect(el, 40, 12, true);
+      if (!r || r.bottom < bottomThreshold || r.left < minLeft || r.right > vw - 40) continue;
+      const txt = `${el.getAttribute('placeholder') || ''} ${el.textContent || ''}`.trim();
+      if (FLOW_PLACEHOLDER_RE.test(txt)) {
+        placeholderMatches.push({ el, rect: r });
       }
     }
 
-    // 2. Locate the combined mode/spec pill button ("视频 · 720p · 8 秒 x4" / "图片 · x4" / "图像 · x4")
+    if (placeholderMatches.length > 0) {
+      placeholderMatches.sort((a, b) => a.rect.width - b.rect.width);
+      const base = placeholderMatches[0];
+      let scope = base.el;
+      for (let depth = 0; depth < 3 && scope; depth += 1) {
+        const nestedEditable = queryAllDeep(
+          'textarea:not([readonly]), [contenteditable="true"], [contenteditable=""], [role="textbox"]',
+          scope
+        ).find((node) => !node.disabled && node.getAttribute('aria-disabled') !== 'true');
+        if (nestedEditable) {
+          const nr = getElementLayoutRect(nestedEditable, 2, 10, false) || base.rect;
+          return { el: nestedEditable, rect: nr, isPlaceholderWrapper: false };
+        }
+        scope = scope.parentElement;
+      }
+      return { el: base.el, rect: base.rect, isPlaceholderWrapper: true };
+    }
+
+    return null;
+  }
+
+  /**
+   * Locates Google Flow's bottom floating composer bar & controls in both Chinese & English UIs:
+   * `[ + ]  您希望创作什么？ / What do you want to create?  [ 🍌 Nano Banana Pro 📱 x4 | 视频 · 720p · 8 秒 x4 ]  [ → ]`
+   */
+  function locateFlowComposerTargets(includeRefs = false, skipRefCount = false) {
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1280;
+    const bottomThreshold = vh * 0.55;
+    const minLeft = vw > 900 ? 180 : 60;
+
+    // 1. Find bottom prompt input or placeholder
+    const resolvedPrompt = resolveFlowPromptElement();
+    const promptEl = resolvedPrompt ? resolvedPrompt.el : null;
+    const promptRect = resolvedPrompt ? resolvedPrompt.rect : null;
+
+    // 2. Locate the combined mode/spec pill button ("视频 · 720p · 8 秒 x4" / "Nano Banana Pro 📱 x4" / "图片 · x4")
     const bottomClickables = queryAllDeep(
       'button, [role="button"], [aria-haspopup], [data-state], div[tabindex], span[tabindex]'
     ).filter((el) => {
+      if (typeof el.closest === 'function' && el.closest('nav, aside, [role="navigation"]')) return false;
       if (!isElementVisible(el, 22, 18)) return false;
       const r = el.getBoundingClientRect();
-      return r.bottom >= bottomThreshold && r.width <= 360 && r.height <= 64;
+      return r.bottom >= bottomThreshold && r.left >= minLeft && r.width <= 380 && r.height <= 64;
     });
 
     const bottomButtons = queryAllDeep('button, [role="button"]').filter((el) => {
+      if (typeof el.closest === 'function' && el.closest('nav, aside, [role="navigation"]')) return false;
       if (!isElementVisible(el, 22, 20)) return false;
       const r = el.getBoundingClientRect();
-      return r.bottom >= bottomThreshold;
+      return r.bottom >= bottomThreshold && r.left >= minLeft;
     });
 
     let specPillEl = null;
     let specPillText = '';
+    let specPillMode = '';
+    let specPillAspect = '';
     const pillCandidates = [];
     for (const el of bottomClickables) {
+      if (el.getAttribute('role') === 'switch') continue;
       const cleanTxt = getCleanHumanText(el);
+      const ariaTxt = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      const probe = cleanTxt || rawTxt;
+      const probe = cleanTxt || ariaTxt || rawTxt;
+      const hasModelOrMode =
+        /(视频|图片|图像|\bvideos?\b|\bimages?\b|nano\s*banana|\bimagen\b|\bveo\b)/i.test(probe) ||
+        /(视频|图片|图像|\bvideos?\b|\bimages?\b|nano\s*banana|\bimagen\b|\bveo\b)/i.test(rawTxt);
+      const hasCount = /\bx\s*[1-4]\b|×\s*[1-4]/i.test(rawTxt) || /\bx\s*[1-4]\b|×\s*[1-4]/i.test(cleanTxt);
+      const hasSpecMeta =
+        /(·|720p|1080p|4k|秒|portrait|landscape|9:16|16:9|crop_|nano\s*banana|\bimagen\b|\bveo\b)/i.test(rawTxt) ||
+        hasCount;
+      const detectedAspect = inferFlowPillAspect(el, rawTxt, ariaTxt);
+
       if (
         probe.length >= 2 &&
-        probe.length <= 48 &&
-        /(视频|图片|图像|video|image)/i.test(probe) &&
-        /(·|720p|1080p|4k|秒|\bx[1-4]\b|portrait|landscape|9:16|16:9|crop_)/i.test(rawTxt)
+        probe.length <= 64 &&
+        ((hasModelOrMode && hasSpecMeta) || (hasCount && detectedAspect && el.getBoundingClientRect().width >= 48))
       ) {
         const r = el.getBoundingClientRect();
-        pillCandidates.push({ el, text: cleanTxt || probe, area: r.width * r.height });
+        pillCandidates.push({
+          el,
+          text: cleanTxt || probe,
+          rawTxt,
+          ariaTxt,
+          aspect: detectedAspect,
+          mode: inferFlowPillMode(probe, rawTxt),
+          hasModelOrMode,
+          area: r.width * r.height
+        });
       }
     }
     if (pillCandidates.length > 0) {
-      pillCandidates.sort((a, b) => a.area - b.area);
+      pillCandidates.sort((a, b) => {
+        if (a.hasModelOrMode !== b.hasModelOrMode) return a.hasModelOrMode ? -1 : 1;
+        return a.area - b.area;
+      });
       specPillEl = pillCandidates[0].el;
       specPillText = pillCandidates[0].text;
+      specPillMode = pillCandidates[0].mode;
+      specPillAspect = pillCandidates[0].aspect;
     } else {
       for (const el of bottomClickables) {
+        if (el.getAttribute('role') === 'switch') continue;
         const cleanTxt = getCleanHumanText(el);
+        const ariaTxt = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+        const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
         if (/^(视频|图片|图像|video|images?)$/i.test(cleanTxt)) {
           specPillEl = el;
           specPillText = cleanTxt;
+          specPillMode = inferFlowPillMode(cleanTxt, rawTxt);
+          specPillAspect = inferFlowPillAspect(el, rawTxt, ariaTxt);
           break;
         }
       }
     }
 
-    // 3. Locate the rightmost circular submit arrow button (`→` / Generate / Send) on the composer bar
+    // 3. Locate the submit button (`→` / Generate / Send) scoped to the composer panel, excluding Toasts ("撤销"/"关闭")
+    const TOAST_ANCESTOR_SEL =
+      '[role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-viewport]';
+    const NON_SUBMIT_LABEL_RE =
+      /^(撤销|撤回|关闭|取消|回收站|在回收站中查看|undo|dismiss|close|cancel|trash|delete|view\s+in\s+trash)$/i;
+    const SUBMIT_SEMANTIC_RE =
+      /^(?:→|->|arrow_forward|arrow_upward|(?:发送|生成|创建|提交)(?:图片|图像|视频)?|(?:send|generate|create|submit)(?:\s+(?:image|images|video|videos|prompt))?)$/i;
+
+    // Locate the FULL floating composer card wrapping ref chips + promptEl + specPillEl/toolbar
+    const composerContainer = resolveComposerContainer(promptEl, specPillEl, promptRect);
+
+    const isToastOrNonSubmitBtn = (btn) => {
+      if (typeof btn.closest === 'function' && btn.closest(TOAST_ANCESTOR_SEL)) return true;
+      const clean = getCleanHumanText(btn);
+      const aria = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
+      const raw = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      return (
+        NON_SUBMIT_LABEL_RE.test(clean) ||
+        NON_SUBMIT_LABEL_RE.test(aria) ||
+        NON_SUBMIT_LABEL_RE.test(raw)
+      );
+    };
+
+    const hasSubmitSemantics = (btn) => {
+      const clean = getCleanHumanText(btn);
+      const aria = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
+      const raw = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      return (
+        SUBMIT_SEMANTIC_RE.test(clean) ||
+        SUBMIT_SEMANTIC_RE.test(aria) ||
+        SUBMIT_SEMANTIC_RE.test(raw) ||
+        btn.getAttribute('type') === 'submit'
+      );
+    };
+
     let submitBtnEl = null;
-    const composerRefRect = promptEl
-      ? promptEl.getBoundingClientRect()
+    const composerRefRect = promptRect
+      ? promptRect
       : specPillEl
         ? specPillEl.getBoundingClientRect()
         : null;
+    const specPillRect = specPillEl ? specPillEl.getBoundingClientRect() : null;
+    const composerCardRect = composerContainer ? composerContainer.getBoundingClientRect() : null;
+    // Align toolbar buttons (`+` and `→`) against the bottom toolbar row (`specPillRect`), NOT mid-height of a tall expanded prompt!
+    const toolbarCenterY = specPillRect
+      ? (specPillRect.top + specPillRect.bottom) / 2
+      : composerCardRect
+        ? composerCardRect.bottom - 28
+        : composerRefRect
+          ? (composerRefRect.top + composerRefRect.bottom) / 2
+          : vh - 40;
+    const toolbarLeftBound = composerCardRect
+      ? composerCardRect.left
+      : composerRefRect
+        ? composerRefRect.left
+        : 0;
 
-    if (composerRefRect) {
-      const refCenterY = (composerRefRect.top + composerRefRect.bottom) / 2;
-      const rightSideBtns = bottomButtons
+    if (composerRefRect || specPillRect) {
+      const scopedButtons = composerContainer
+        ? queryAllDeep('button, [role="button"]', composerContainer).filter((el) =>
+            isElementVisible(el, 22, 20),
+          )
+        : [];
+      const searchPool = scopedButtons.length > 0 ? scopedButtons : bottomButtons;
+      const rightSideBtns = searchPool
         .filter((btn) => {
-          if (btn === specPillEl) return false;
+          if (btn === specPillEl || (specPillEl && specPillEl.contains(btn))) return false;
+          if (btn.getAttribute('role') === 'switch') return false;
+          if (isToastOrNonSubmitBtn(btn)) return false;
           const r = btn.getBoundingClientRect();
           const cy = (r.top + r.bottom) / 2;
-          // Exclude toggle switch `[role="switch"]` (`🍌` switch)
-          if (btn.getAttribute('role') === 'switch') return false;
-          return Math.abs(cy - refCenterY) < 52 && r.left > composerRefRect.left + 40;
+          return Math.abs(cy - toolbarCenterY) < 60 && r.left > toolbarLeftBound + 60;
         })
-        .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+        .sort((a, b) => {
+          const aSem = hasSubmitSemantics(a) ? 1 : 0;
+          const bSem = hasSubmitSemantics(b) ? 1 : 0;
+          if (aSem !== bSem) return bSem - aSem;
+          return b.getBoundingClientRect().right - a.getBoundingClientRect().right;
+        });
 
       if (rightSideBtns.length > 0) {
         submitBtnEl = rightSideBtns[0];
       }
     }
 
-    // 4. Locate `+` add-ingredient button on the left of the composer bar
+    // 4. Locate `+` add-ingredient button on the left of the bottom composer toolbar
     let plusBtnEl = null;
-    if (composerRefRect) {
-      const refCenterY = (composerRefRect.top + composerRefRect.bottom) / 2;
-      const leftSideBtns = bottomButtons
+    if (composerRefRect || specPillRect) {
+      const leftPool = composerContainer
+        ? queryAllDeep('button, [role="button"]', composerContainer).filter((el) =>
+            isElementVisible(el, 22, 20),
+          )
+        : bottomButtons;
+      const leftSideBtns = leftPool
         .filter((btn) => {
+          if (btn === specPillEl || btn === submitBtnEl) return false;
+          if (isToastOrNonSubmitBtn(btn)) return false;
           const r = btn.getBoundingClientRect();
           const cy = (r.top + r.bottom) / 2;
-          return Math.abs(cy - refCenterY) < 52 && r.right <= composerRefRect.left + 48 && r.width <= 56;
+          return Math.abs(cy - toolbarCenterY) < 60 && r.left <= toolbarLeftBound + 72 && r.width <= 60;
         })
         .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
       if (leftSideBtns.length > 0) {
@@ -296,12 +565,14 @@
       }
     }
 
-    const currentText = promptEl
-      ? (promptEl.value !== undefined ? promptEl.value : promptEl.innerText || promptEl.textContent || '').trim()
-      : '';
-    const isPlaceholderOnly = /^(您希望创作什么[？?]?|你想创作什么[？?]?|what\s*do\s*you\s*want\s*to\s*create\??)$/i.test(
-      currentText
-    );
+    const generatingIndicatorVisible = queryAllDeep(
+      '[role="progressbar"], mat-progress-spinner, mat-progress-bar, [aria-busy="true"]',
+    ).some((el) => {
+      if (typeof el.closest === 'function' && el.closest(TOAST_ANCESTOR_SEL)) return false;
+      return isElementVisuallyRendered(el, 12, 12);
+    });
+
+    const currentText = readPromptElementText(promptEl);
 
     const submitDisabled = submitBtnEl
       ? Boolean(
@@ -311,21 +582,43 @@
         )
       : true;
 
-    return {
+    const composerRefs = skipRefCount
+      ? { attachedCount: 0, uploadingCount: 0 }
+      : countComposerAttachedRefs(composerContainer, composerRefRect, {
+          promptEl,
+          specPillEl,
+          submitBtnEl,
+          plusBtnEl
+        });
+
+    const payload = {
       ok: true,
       url: location.href,
       inProject: location.pathname.includes('/project/'),
       signInVisible: hasSignInGate(),
-      promptPoint: promptEl ? centerOfRect(promptEl.getBoundingClientRect(), 0.25) : null,
-      promptCurrentText: isPlaceholderOnly ? '' : currentText,
+      promptPoint: promptRect ? centerOfRect(promptRect, 0.25) : null,
+      promptCurrentText: currentText,
       specPillPoint: specPillEl ? centerOfRect(specPillEl.getBoundingClientRect(), 0.5) : null,
       specPillText,
+      specPillMode,
+      specPillAspect,
       submitPoint: submitBtnEl ? centerOfRect(submitBtnEl.getBoundingClientRect(), 0.5) : null,
       submitDisabled,
+      generatingIndicatorVisible,
+      composerRefCount: composerRefs.attachedCount,
+      composerUploadingCount: composerRefs.uploadingCount,
       plusPoint: plusBtnEl ? centerOfRect(plusBtnEl.getBoundingClientRect(), 0.5) : null,
       baselineImageCount: collectPageImages(180).length,
       baselineVideoCount: collectPageVideos().length
     };
+    if (includeRefs) {
+      payload._promptEl = promptEl;
+      payload._specPillEl = specPillEl;
+      payload._submitBtnEl = submitBtnEl;
+      payload._plusBtnEl = plusBtnEl;
+      payload._composerContainer = composerContainer;
+    }
+    return payload;
   }
 
   /**
@@ -400,7 +693,8 @@
         ? /^(图片|图像|生图|生成图片|创建图片|文生图|image|images|create\s*images?)$/i
         : /^(视频|生视频|生成视频|创建视频|文生视频|video|videos|create\s*videos?)$/i;
       const containRe = wantImg ? /(图片|图像|\bimages?\b)/i : /(视频|\bvideos?\b)/i;
-      const forbidRe = wantImg ? /(视频|\bvideos?\b|720p|1080p|秒)/i : /(图片|图像|\bimages?\b)/i;
+      const modelContainRe = wantImg ? /(nano\s*banana|\bimagen\b)/i : /(\bveo\b)/i;
+      const forbidRe = wantImg ? /(视频|\bvideos?\b|720p|1080p|秒|\bveo\b)/i : /(图片|图像|\bimages?\b|nano\s*banana|\bimagen\b)/i;
 
       modeItem =
         candidates.find((c) => exactRe.test(c.cleanTxt) || exactRe.test(c.ariaTxt)) ||
@@ -410,14 +704,17 @@
             (containRe.test(c.cleanTxt) || containRe.test(c.ariaTxt)) &&
             !forbidRe.test(c.cleanTxt) &&
             !forbidRe.test(c.ariaTxt)
+        ) ||
+        candidates.find(
+          (c) =>
+            c.cleanTxt.length <= 24 &&
+            (modelContainRe.test(c.cleanTxt) || modelContainRe.test(c.ariaTxt)) &&
+            !forbidRe.test(c.cleanTxt) &&
+            !forbidRe.test(c.ariaTxt)
         );
 
       if (modeItem && alsoClickDom) {
-        try {
-          modeItem.el.click();
-        } catch {
-          // ignore
-        }
+        clickElementDom(modeItem.el);
       }
     }
 
@@ -428,11 +725,12 @@
         ? /^(9\s*:\s*16|竖屏|纵向|竖向|竖版|portrait|vertical|9:16\s*竖屏|纵向\s*\(?9:16\)?)$/i
         : /^(16\s*:\s*9|横屏|横向|横版|landscape|horizontal|16:9\s*横屏|横向\s*\(?16:9\)?)$/i;
       const looseRatioRe = wantPortrait
-        ? /(9\s*:\s*16|竖屏|纵向|竖向|portrait|crop_portrait|crop_9_16|stay_current_portrait)/i
-        : /(16\s*:\s*9|横屏|横向|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i;
+        ? /(9\s*:\s*16|竖屏|纵向|竖向|portrait|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i
+        : /(16\s*:\s*9|横屏|横向|横版|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i;
       const forbidRatioRe = wantPortrait
-        ? /(16\s*:\s*9|横屏|横向|landscape|crop_landscape|crop_16_9)/i
-        : /(9\s*:\s*16|竖屏|纵向|portrait|crop_portrait|crop_9_16)/i;
+        ? /(16\s*:\s*9|横屏|横向|横版|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i
+        : /(9\s*:\s*16|竖屏|纵向|竖向|竖版|portrait|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i;
+      const targetSvgAspect = wantPortrait ? '9:16' : '16:9';
 
       ratioItem =
         candidates.find((c) => exactRatioRe.test(c.cleanTxt) || exactRatioRe.test(c.ariaTxt)) ||
@@ -442,14 +740,18 @@
             (looseRatioRe.test(c.cleanTxt) || looseRatioRe.test(c.ariaTxt) || looseRatioRe.test(c.rawTxt)) &&
             !forbidRatioRe.test(c.cleanTxt) &&
             !forbidRatioRe.test(c.ariaTxt)
+        ) ||
+        candidates.find(
+          (c) =>
+            c.cleanTxt.length <= 20 &&
+            !forbidRatioRe.test(c.cleanTxt) &&
+            !forbidRatioRe.test(c.ariaTxt) &&
+            !forbidRatioRe.test(c.rawTxt) &&
+            detectSvgAspectHint(c.el) === targetSvgAspect
         );
 
       if (ratioItem && alsoClickDom) {
-        try {
-          ratioItem.el.click();
-        } catch {
-          // ignore
-        }
+        clickElementDom(ratioItem.el);
       }
     }
 
@@ -479,6 +781,317 @@
     return { ok: true, inProject: false, point: null };
   }
 
+  const FLOATING_OVERLAY_SEL =
+    '[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], .cdk-overlay-pane';
+  const OVERLAY_POPOVER_SEL =
+    '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .cdk-overlay-pane';
+  const TOAST_ONLY_SEL =
+    '[role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-viewport]';
+  const TOAST_OR_NAV_SEL =
+    '[role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-viewport], nav, aside, [role="navigation"]';
+
+  function containsLargeGalleryMedia(root) {
+    if (!root) return false;
+    for (const img of queryAllDeep('img', root)) {
+      if (!isElementVisuallyRendered(img, 80, 80)) continue;
+      const r = img.getBoundingClientRect();
+      if (r.width <= 180 && r.height <= 180) continue;
+      const src = img.currentSrc || img.src || '';
+      if (!src || /^(chrome-extension:|about:)/i.test(src)) continue;
+      if (/\.svg(\?|$)/i.test(src) || /^data:image\/svg\+xml/i.test(src)) continue;
+      return true;
+    }
+    for (const vid of queryAllDeep('video', root)) {
+      if (!isElementVisuallyRendered(vid, 80, 80)) continue;
+      const r = vid.getBoundingClientRect();
+      if (r.width > 180 || r.height > 180) return true;
+    }
+    return false;
+  }
+
+  function resolveComposerContainer(promptEl, specPillEl, promptRect) {
+    if (!promptEl) return null;
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1280;
+    const pRect = promptRect || promptEl.getBoundingClientRect();
+    const minCardWidth = Math.max((pRect ? pRect.width : 0) - 4, 200);
+    let best = null;
+    let fallback = null;
+    let curr = promptEl.parentElement;
+
+    for (let depth = 0; depth < 14 && curr && curr !== document.body && curr !== document.documentElement; depth += 1) {
+      if (typeof curr.closest === 'function' && curr.closest(TOAST_ONLY_SEL)) break;
+      const cr = curr.getBoundingClientRect();
+      if (cr.width >= vw * 0.94 || cr.height >= vh * 0.88) break;
+      if (containsLargeGalleryMedia(curr)) break;
+
+      const containsSpec = Boolean(specPillEl && typeof curr.contains === 'function' && curr.contains(specPillEl));
+      const hasButtons = queryAllDeep('button, [role="button"]', curr).some((btn) => {
+        if (btn === specPillEl || (specPillEl && specPillEl.contains(btn))) return false;
+        if (btn.getAttribute('role') === 'switch') return false;
+        return isElementVisible(btn, 20, 18);
+      });
+
+      if (containsSpec && hasButtons && cr.width >= minCardWidth) {
+        if (!best) {
+          best = curr;
+        } else {
+          // Step up into an outer composer card wrapper (e.g., wrapping top ref-chips row + prompt/toolbar)
+          // as long as it remains compact and does not expand into the outer gallery column.
+          const bestRect = best.getBoundingClientRect();
+          const widthGrowth = cr.width - bestRect.width;
+          const heightGrowth = cr.height - bestRect.height;
+          if (widthGrowth <= 96 && heightGrowth <= 180) {
+            best = curr;
+          } else {
+            break;
+          }
+        }
+      } else if (!fallback && hasButtons && cr.width >= minCardWidth) {
+        fallback = curr;
+      }
+      curr = curr.parentElement;
+    }
+
+    return best || fallback;
+  }
+
+  function isExcludedComposerRefNode(el, container = null, promptEl = null) {
+    if (!el || typeof el.closest !== 'function') return false;
+    if (el.closest(TOAST_OR_NAV_SEL)) return true;
+    const overlay = el.closest(OVERLAY_POPOVER_SEL);
+    if (!overlay) return false;
+    if (promptEl && typeof overlay.contains === 'function' && overlay.contains(promptEl)) {
+      return false;
+    }
+    // Allow an inline ARIA `role="listbox"` attachment strip inside the composer card,
+    // while strictly excluding floating popovers/dialogs/menus (e.g. the `+` ingredient picker).
+    const isFloatingOverlay = Boolean(el.closest(FLOATING_OVERLAY_SEL));
+    if (
+      !isFloatingOverlay &&
+      container &&
+      typeof container.contains === 'function' &&
+      container.contains(overlay)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Counts real attached reference image thumbnails currently mounted inside Flow's bottom composer
+   * (strictly excluding popovers, dialogs, sidebar navigation, toasts, toolbar icons, and main canvas gallery items).
+   */
+  function countComposerAttachedRefs(composerContainer, composerRect, extraCtx = null) {
+    let container = composerContainer || null;
+    let rect = composerRect || null;
+    let promptEl = (extraCtx && extraCtx.promptEl) || null;
+    let specPillEl = (extraCtx && extraCtx.specPillEl) || null;
+    let submitBtnEl = (extraCtx && extraCtx.submitBtnEl) || null;
+    let plusBtnEl = (extraCtx && extraCtx.plusBtnEl) || null;
+
+    if (!container && !rect && !extraCtx) {
+      const snap = locateFlowComposerTargets(true, true);
+      container = snap._composerContainer || null;
+      promptEl = snap._promptEl || null;
+      specPillEl = snap._specPillEl || null;
+      submitBtnEl = snap._submitBtnEl || null;
+      plusBtnEl = snap._plusBtnEl || null;
+      rect = promptEl
+        ? promptEl.getBoundingClientRect()
+        : specPillEl
+          ? specPillEl.getBoundingClientRect()
+          : null;
+    }
+
+    if (!container && !rect) {
+      return { attachedCount: 0, uploadingCount: 0, galleryCount: collectPageImages(140).length };
+    }
+
+    const anchorRects = [
+      container ? container.getBoundingClientRect() : null,
+      rect,
+      promptEl ? promptEl.getBoundingClientRect() : null,
+      specPillEl ? specPillEl.getBoundingClientRect() : null,
+      submitBtnEl ? submitBtnEl.getBoundingClientRect() : null,
+      plusBtnEl ? plusBtnEl.getBoundingClientRect() : null
+    ].filter(Boolean);
+
+    const unionRect = anchorRects.reduce(
+      (acc, r) => ({
+        top: Math.min(acc.top, r.top),
+        bottom: Math.max(acc.bottom, r.bottom),
+        left: Math.min(acc.left, r.left),
+        right: Math.max(acc.right, r.right)
+      }),
+      {
+        top: Infinity,
+        bottom: -Infinity,
+        left: Infinity,
+        right: -Infinity
+      }
+    );
+
+    const bandTop = unionRect.top - 160;
+    const bandBottom = unionRect.bottom + 14;
+    const bandLeft = unionRect.left - 24;
+    const bandRight = unionRect.right + 24;
+
+    const isInsideToolbarControl = (el) =>
+      Boolean(
+        (specPillEl && (el === specPillEl || (typeof specPillEl.contains === 'function' && specPillEl.contains(el)))) ||
+          (submitBtnEl && (el === submitBtnEl || (typeof submitBtnEl.contains === 'function' && submitBtnEl.contains(el)))) ||
+          (plusBtnEl && (el === plusBtnEl || (typeof plusBtnEl.contains === 'function' && plusBtnEl.contains(el))))
+      );
+
+    const inComposerBand = (el, maxFallbackDim = 120) => {
+      if (isExcludedComposerRefNode(el, container, promptEl)) return false;
+      if (isInsideToolbarControl(el)) return false;
+      if (container && typeof container.contains === 'function' && container.contains(el)) return true;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20 || r.width > maxFallbackDim || r.height > maxFallbackDim) {
+        return false;
+      }
+      return r.top >= bandTop && r.bottom <= bandBottom && r.left >= bandLeft && r.right <= bandRight;
+    };
+
+    const matchedKeys = new Set();
+    const recordThumb = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20 || r.width > 180 || r.height > 180) return;
+      // Deduplicate stacked DOM layers of the same thumbnail slot while preserving distinct side-by-side chips
+      const posKey = `${Math.round(r.left / 12)}_${Math.round(r.top / 12)}`;
+      matchedKeys.add(posKey);
+    };
+
+    const imgs = queryAllDeep('img');
+    for (const img of imgs) {
+      if (!isElementVisuallyRendered(img, 20, 20)) continue;
+      if (!inComposerBand(img, 120)) continue;
+      const src = img.currentSrc || img.src || (typeof img.getAttribute === 'function' ? img.getAttribute('srcset') || '' : '');
+      if (!src || /^(chrome-extension:|about:)/i.test(src)) continue;
+      if (/\.svg(\?|$)/i.test(src) || /^data:image\/svg\+xml/i.test(src)) continue;
+      if (/lh3\.googleusercontent\.com\/a\//i.test(src)) continue;
+      recordThumb(img);
+    }
+
+    const canvases = queryAllDeep('canvas');
+    for (const cv of canvases) {
+      if (!isElementVisuallyRendered(cv, 20, 20) || !inComposerBand(cv, 120)) continue;
+      recordThumb(cv);
+    }
+
+    const svgImages = queryAllDeep('image');
+    for (const svgImg of svgImages) {
+      if (!isElementVisuallyRendered(svgImg, 20, 20) || !inComposerBand(svgImg, 120)) continue;
+      const href =
+        (typeof svgImg.getAttribute === 'function'
+          ? svgImg.getAttribute('href') || svgImg.getAttribute('xlink:href')
+          : '') || '';
+      if (!href || /\.svg(\?|$)/i.test(href) || /^data:image\/svg\+xml/i.test(href)) continue;
+      recordThumb(svgImg);
+    }
+
+    // Also inspect CSS background-image thumbnails (both inline `background`/`background-image` and class-based styles)
+    const bgScope = container || document;
+    const bgCandidates = container
+      ? queryAllDeep('div, span, button, a, figure, li', bgScope)
+      : queryAllDeep('[style*="background"]', bgScope);
+    for (const el of bgCandidates) {
+      if (!isElementVisuallyRendered(el, 20, 20)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 180 || r.height > 180) continue;
+      if (!inComposerBand(el, 120)) continue;
+      const computed = window.getComputedStyle(el);
+      const bg = (computed && computed.backgroundImage) || (el.style && (el.style.backgroundImage || el.style.background)) || '';
+      if (
+        /url\(/i.test(bg) &&
+        !/\.svg(\?|["')\s]|$)/i.test(bg) &&
+        !/data:image\/svg\+xml/i.test(bg) &&
+        !/lh3\.googleusercontent\.com\/a\//i.test(bg)
+      ) {
+        recordThumb(el);
+      }
+    }
+
+    let uploadingCount = 0;
+    const progressNodes = queryAllDeep(
+      '[role="progressbar"], mat-progress-spinner, mat-progress-bar, [aria-busy="true"]'
+    );
+    for (const node of progressNodes) {
+      if (!isElementVisuallyRendered(node, 10, 10)) continue;
+      if (!inComposerBand(node, 180)) continue;
+      uploadingCount += 1;
+    }
+
+    return {
+      attachedCount: matchedKeys.size,
+      uploadingCount,
+      galleryCount: collectPageImages(140).length
+    };
+  }
+
+  function locateFlowUploadTrigger() {
+    const vh = window.innerHeight || 800;
+    const vw = window.innerWidth || 1280;
+    const composerSnap = locateFlowComposerTargets();
+    const specBarTop = composerSnap.specPillPoint ? composerSnap.specPillPoint.top - 4 : vh - 42;
+
+    const fileInputs = queryAllDeep('input[type="file"]');
+    const imgInput = fileInputs.find((inp) => (inp.accept || '').includes('image')) || fileInputs[0] || null;
+
+    const overlayRoots = queryAllDeep(`${OVERLAY_POPOVER_SEL}, [data-state="open"]`).filter((el) => {
+      if (!isElementVisible(el, 60, 36)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width < vw * 0.92 && r.height < vh * 0.92;
+    });
+
+    const uploadRe =
+      /(上传|上传图片|上传媒体|上传文件|从设备上传|添加图片|本地上传|\bupload\b|upload\s+image|upload\s+media|add\s+image|from\s+device)/i;
+    const confirmRe =
+      /(裁剪并保存|裁剪|使用此图|添加到提示|确认上传|crop\s+and\s+save|use\s+image|add\s+to\s+prompt)/i;
+    const forbidRe = /(回收站|删除|关闭|取消|trash|delete|close|cancel)/i;
+
+    const scanPool = [];
+    const selector = 'button, [role="button"], [role="menuitem"], [role="option"], label, a';
+    for (const root of overlayRoots) {
+      for (const el of queryAllDeep(selector, root)) scanPool.push(el);
+    }
+    if (scanPool.length === 0) {
+      for (const el of queryAllDeep(selector)) scanPool.push(el);
+    }
+
+    let uploadEl = null;
+    let confirmEl = null;
+    const seen = new Set();
+    for (const el of scanPool) {
+      if (seen.has(el) || !isElementVisible(el, 22, 18)) continue;
+      seen.add(el);
+      if (typeof el.closest === 'function' && el.closest(TOAST_OR_NAV_SEL)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top >= specBarTop && !overlayRoots.some((root) => root.contains(el))) continue;
+      const clean = getCleanHumanText(el);
+      const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      const raw = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      const combined = `${clean} ${aria} ${raw}`.trim();
+      if (!combined || combined.length > 80 || forbidRe.test(clean) || forbidRe.test(aria)) continue;
+      if (!confirmEl && (confirmRe.test(clean) || confirmRe.test(aria))) {
+        confirmEl = el;
+      }
+      if (!uploadEl && (uploadRe.test(clean) || uploadRe.test(aria) || uploadRe.test(raw))) {
+        uploadEl = el;
+      }
+    }
+
+    return {
+      ok: true,
+      hasFileInput: Boolean(imgInput),
+      uploadPoint: uploadEl ? centerOfRect(uploadEl.getBoundingClientRect(), 0.5) : null,
+      confirmPoint: confirmEl ? centerOfRect(confirmEl.getBoundingClientRect(), 0.5) : null,
+      _confirmEl: confirmEl
+    };
+  }
+
   function base64ToFile(att, idx) {
     const raw = String(att && att.dataBase64 ? att.dataBase64 : '').replace(/^data:[^;]+;base64,/, '');
     const binary = atob(raw);
@@ -491,59 +1104,333 @@
     return new File([bytes], fileName, { type: mimeType });
   }
 
-  async function injectAttachmentsIfAny(attachments) {
-    if (!Array.isArray(attachments) || attachments.length === 0) return false;
+  function buildFilesFromAttachments(attachments) {
+    if (!Array.isArray(attachments) || attachments.length === 0) return [];
     const files = [];
     for (let i = 0; i < attachments.length; i += 1) {
       if (attachments[i] && attachments[i].dataBase64) {
         files.push(base64ToFile(attachments[i], i));
       }
     }
-    if (files.length === 0) return false;
-
-    const fileInputs = queryAllDeep('input[type="file"]');
-    const imgInput = fileInputs.find((inp) => (inp.accept || '').includes('image')) || fileInputs[0];
-    if (imgInput) {
-      try {
-        const dt = new DataTransfer();
-        for (const f of files) dt.items.add(f);
-        imgInput.files = dt.files;
-        imgInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        imgInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        await sleep(600);
-        return true;
-      } catch {
-        // ignore protected file input
-      }
-    }
-    return false;
+    return files;
   }
 
-  function isCandidateFlowImage(img, minDim = 180) {
+  async function waitForComposerAttachProgress(prevCount, targetCount, maxWaitMs = 5200, prevGalleryCount = -1) {
+    const started = Date.now();
+    let deadline = started + maxWaitMs;
+    const expectMultiple = targetCount > prevCount + 1;
+    let lastGalleryCount = prevGalleryCount >= 0 ? prevGalleryCount : collectPageImages(140).length;
+    let lastAttachedCount = prevCount;
+    let lastChangeAt = started;
+    let latest = countComposerAttachedRefs();
+
+    while (Date.now() < deadline) {
+      const trig = locateFlowUploadTrigger();
+      if (trig._confirmEl) {
+        clickElementDom(trig._confirmEl);
+      }
+      latest = countComposerAttachedRefs();
+      const now = Date.now();
+
+      if (latest.attachedCount !== lastAttachedCount) {
+        lastAttachedCount = latest.attachedCount;
+        lastChangeAt = now;
+        if (latest.attachedCount < targetCount) {
+          deadline = Math.max(deadline, Math.min(started + 16000, now + 3500));
+        }
+      }
+      if (latest.galleryCount > lastGalleryCount) {
+        lastGalleryCount = latest.galleryCount;
+        lastChangeAt = now;
+        // Flow accepted the upload into `所有媒体`; give thumbnails time to finish mounting without duplicate uploads!
+        deadline = Math.max(deadline, Math.min(started + 16000, now + 3600));
+      }
+      if (latest.uploadingCount > 0) {
+        deadline = Math.max(deadline, Math.min(started + 16000, now + 3000));
+      } else if (latest.attachedCount >= targetCount) {
+        await sleep(300);
+        return countComposerAttachedRefs();
+      } else if (latest.attachedCount > prevCount && now - lastChangeAt >= (expectMultiple ? 3600 : 1400)) {
+        return latest;
+      }
+      await sleep(200);
+    }
+    return countComposerAttachedRefs();
+  }
+
+  function dispatchPasteFiles(targetEl, fileList) {
+    if (!targetEl || typeof DataTransfer !== 'function' || typeof ClipboardEvent !== 'function') return false;
+    try {
+      const dt = new DataTransfer();
+      for (const f of fileList) dt.items.add(f);
+      const ev = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        clipboardData: dt
+      });
+      targetEl.dispatchEvent(ev);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function dispatchDropFiles(targetEl, fileList) {
+    if (!targetEl || typeof DataTransfer !== 'function') return false;
+    const EvCtor = typeof DragEvent === 'function' ? DragEvent : Event;
+    try {
+      const dt = new DataTransfer();
+      for (const f of fileList) dt.items.add(f);
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        let ev;
+        try {
+          ev = new EvCtor(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt });
+        } catch {
+          ev = new Event(type, { bubbles: true, cancelable: true, composed: true });
+          try {
+            Object.defineProperty(ev, 'dataTransfer', { value: dt });
+          } catch {
+            // ignore readonly property
+          }
+        }
+        targetEl.dispatchEvent(ev);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function injectFilesIntoFileInputs(files, baselineCount, targetTotal) {
+    if (!files || files.length === 0) return { count: countComposerAttachedRefs().attachedCount, used: false };
+    const fileInputs = queryAllDeep('input[type="file"]');
+    const imgInput = fileInputs.find((inp) => (inp.accept || '').includes('image')) || fileInputs[0];
+    if (!imgInput || typeof DataTransfer !== 'function') {
+      return { count: countComposerAttachedRefs().attachedCount, used: false };
+    }
+
+    const pushBatch = (batch) => {
+      const dt = new DataTransfer();
+      for (const f of batch) dt.items.add(f);
+      imgInput.files = dt.files;
+      imgInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      imgInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    };
+
+    try {
+      const supportsMultiple = Boolean(imgInput.multiple || imgInput.hasAttribute('multiple'));
+      let startIdx = 0;
+      if (supportsMultiple || files.length === 1) {
+        const before = countComposerAttachedRefs().attachedCount;
+        const beforeGal = collectPageImages(140).length;
+        pushBatch(files);
+        const after = await waitForComposerAttachProgress(before, targetTotal, 5200, beforeGal);
+        const galDelta = Math.max(0, after.galleryCount - beforeGal);
+        const attachedDelta = Math.max(0, after.attachedCount - before);
+        if (after.attachedCount >= targetTotal || galDelta >= files.length) {
+          return { count: after.attachedCount, used: true };
+        }
+        if (attachedDelta > 0 || galDelta > 0) {
+          startIdx = Math.max(attachedDelta, galDelta);
+        }
+      }
+
+      // Single-file input or partial multi-assign: feed only remaining files sequentially
+      let curCount = countComposerAttachedRefs().attachedCount;
+      for (const file of files.slice(startIdx)) {
+        if (curCount >= targetTotal) break;
+        const before = curCount;
+        const stepBeforeGal = collectPageImages(140).length;
+        pushBatch([file]);
+        const after = await waitForComposerAttachProgress(before, before + 1, 3500, stepBeforeGal);
+        curCount = after.attachedCount;
+      }
+      return { count: curCount, used: curCount > baselineCount };
+    } catch {
+      return { count: countComposerAttachedRefs().attachedCount, used: false };
+    }
+  }
+
+  async function injectAttachmentsIfAny(attachments) {
+    const files = buildFilesFromAttachments(attachments);
+    if (files.length === 0) {
+      return {
+        attached: false,
+        addedCount: 0,
+        attachedCount: 0,
+        requestedCount: 0,
+        baselineCount: 0,
+        afterCount: 0,
+        uploadingCount: 0,
+        method: 'none'
+      };
+    }
+
+    const composerSnap = locateFlowComposerTargets(true);
+    const baselineCount = composerSnap.composerRefCount || 0;
+    const preUploadGalleryUrls = new Set(collectPageImages(140).map((item) => item.src));
+    const baselineGalleryCount = preUploadGalleryUrls.size;
+    const targetTotal = baselineCount + files.length;
+    const promptEl = composerSnap._promptEl || (resolveFlowPromptElement() || {}).el || null;
+    const dropTarget = composerSnap._composerContainer || promptEl || document.body;
+    let currentCount = baselineCount;
+    let currentGalleryCount = baselineGalleryCount;
+    let method = 'none';
+    let flowAcceptedUpload = false;
+
+    // Strategy 1: Paste image files directly onto focused Flow composer
+    if (promptEl && currentCount < targetTotal) {
+      focusPromptElementDom();
+      const before = currentCount;
+      const beforeGal = currentGalleryCount;
+      if (dispatchPasteFiles(promptEl, files)) {
+        const after = await waitForComposerAttachProgress(before, targetTotal, 5200, beforeGal);
+        if (after.attachedCount > currentCount || after.galleryCount > beforeGal) {
+          currentCount = after.attachedCount;
+          currentGalleryCount = Math.max(currentGalleryCount, after.galleryCount);
+          method = 'paste';
+          flowAcceptedUpload = true;
+          // Only paste remaining files one-by-one if composer got a strict partial subset AND gallery didn't already upload all
+          const uploadedDelta = currentGalleryCount - beforeGal;
+          if (currentCount < targetTotal && uploadedDelta < files.length && files.length > 1) {
+            const addedSoFar = Math.max(currentCount - baselineCount, uploadedDelta);
+            for (const f of files.slice(addedSoFar)) {
+              if (currentCount >= targetTotal) break;
+              const prev = currentCount;
+              const prevGal = currentGalleryCount;
+              dispatchPasteFiles(promptEl, [f]);
+              const next = await waitForComposerAttachProgress(prev, prev + 1, 3500, prevGal);
+              currentCount = next.attachedCount;
+              currentGalleryCount = Math.max(currentGalleryCount, next.galleryCount);
+            }
+          }
+        }
+      }
+    }
+
+    // Strategy 2: Existing DOM input[type="file"] (ONLY if Strategy 1 did NOT already upload files into Flow!)
+    if (!flowAcceptedUpload && currentCount < targetTotal) {
+      const remaining = files.slice(Math.max(0, currentCount - baselineCount));
+      const beforeGal = currentGalleryCount;
+      const fileRes = await injectFilesIntoFileInputs(remaining, currentCount, targetTotal);
+      const afterSnap = countComposerAttachedRefs();
+      if (fileRes.count > currentCount || afterSnap.galleryCount > beforeGal) {
+        currentCount = Math.max(fileRes.count, afterSnap.attachedCount);
+        currentGalleryCount = Math.max(currentGalleryCount, afterSnap.galleryCount);
+        method = method === 'none' ? 'file_input' : `${method}+file_input`;
+        flowAcceptedUpload = true;
+      }
+    }
+
+    // Strategy 3: Drag-and-drop directly onto composer container (ONLY if Strategies 1 & 2 did NOT already upload!)
+    if (!flowAcceptedUpload && dropTarget && currentCount < targetTotal) {
+      const remaining = files.slice(Math.max(0, currentCount - baselineCount));
+      const before = currentCount;
+      const beforeGal = currentGalleryCount;
+      if (dispatchDropFiles(dropTarget, remaining)) {
+        const after = await waitForComposerAttachProgress(before, targetTotal, 5200, beforeGal);
+        if (after.attachedCount > currentCount || after.galleryCount > beforeGal) {
+          currentCount = after.attachedCount;
+          currentGalleryCount = Math.max(currentGalleryCount, after.galleryCount);
+          method = method === 'none' ? 'drop' : `${method}+drop`;
+          flowAcceptedUpload = true;
+          const uploadedDelta = currentGalleryCount - beforeGal;
+          if (currentCount < targetTotal && uploadedDelta < remaining.length && remaining.length > 1) {
+            const newlyAdded = Math.max(currentCount - before, uploadedDelta);
+            for (const f of remaining.slice(newlyAdded)) {
+              if (currentCount >= targetTotal) break;
+              const prev = currentCount;
+              const prevGal = currentGalleryCount;
+              dispatchDropFiles(dropTarget, [f]);
+              const next = await waitForComposerAttachProgress(prev, prev + 1, 3500, prevGal);
+              currentCount = next.attachedCount;
+              currentGalleryCount = Math.max(currentGalleryCount, next.galleryCount);
+            }
+          }
+        }
+      }
+    }
+
+    // Mark all newly uploaded reference masters in Flow's gallery as known references so neither
+    // active collection, pull, nor passive sniffer EVER mistakes them for newly generated candidates!
+    for (const item of collectPageImages(140)) {
+      if (!preUploadGalleryUrls.has(item.src)) {
+        knownReferenceMediaUrls.add(item.src);
+      }
+    }
+    markCurrentFlowMediaAsSeen();
+
+    const finalState = countComposerAttachedRefs();
+    const galleryDelta = Math.max(0, finalState.galleryCount - baselineGalleryCount);
+    const addedCount = Math.max(0, finalState.attachedCount - baselineCount);
+    // If Flow already had chips from a prior paused run and replaced them (attachedCount >= requested && gallery uploaded them), count as effective!
+    const effectiveAddedCount =
+      addedCount > 0
+        ? addedCount
+        : flowAcceptedUpload && finalState.attachedCount >= files.length
+          ? files.length
+          : 0;
+    return {
+      attached: effectiveAddedCount > 0,
+      addedCount: effectiveAddedCount,
+      attachedCount: finalState.attachedCount,
+      requestedCount: files.length,
+      baselineCount,
+      afterCount: finalState.attachedCount,
+      galleryDelta,
+      flowAcceptedUpload,
+      uploadingCount: finalState.uploadingCount,
+      method
+    };
+  }
+
+  function isCandidateFlowImage(img, minDim = 180, excludedContainer = null) {
     if (!img || !img.isConnected || !img.complete) return false;
     const src = img.currentSrc || img.src || '';
     if (!src || /^(chrome-extension:|about:)/i.test(src)) return false;
     if (/\.svg(\?|$)/i.test(src) || /^data:image\/svg\+xml/i.test(src)) return false;
     if (/lh3\.googleusercontent\.com\/a\//i.test(src)) return false; // Google account avatar
+    if (typeof img.closest === 'function' && (img.closest(TOAST_OR_NAV_SEL) || img.closest(FLOATING_OVERLAY_SEL))) {
+      return false;
+    }
+    if (excludedContainer && typeof excludedContainer.contains === 'function' && excludedContainer.contains(img)) {
+      return false;
+    }
     const rect = img.getBoundingClientRect();
-    // Ignore tiny icons or left sidebar thumbnails (x < 110)
-    if (rect.width > 0 && rect.left < 100 && rect.width < 120) return false;
+    // Strictly reject tiny composer reference thumbnails (e.g. 44x44 chips whose naturalWidth is 1024px!)
+    // and left sidebar thumbnails, while allowing real gallery media cards (>= 100x72 rendered).
+    if (rect.width > 0 || rect.height > 0) {
+      if (rect.width < 100 || rect.height < 72) return false;
+      if (rect.left < 100 && rect.width < 130) return false;
+    }
     const w = Math.max(img.naturalWidth || 0, img.width || 0);
     const h = Math.max(img.naturalHeight || 0, img.height || 0);
     return w >= minDim && h >= minDim;
   }
 
   function collectPageImages(minDim = 180) {
+    const resolvedPrompt = resolveFlowPromptElement();
+    const composerContainer = resolvedPrompt && resolvedPrompt.el
+      ? resolveComposerContainer(resolvedPrompt.el, null, resolvedPrompt.rect)
+      : null;
     const imgs = queryAllDeep('img');
     const seen = new Set();
     const out = [];
     for (const img of imgs) {
-      if (!isCandidateFlowImage(img, minDim)) continue;
+      if (!isCandidateFlowImage(img, minDim, composerContainer)) continue;
       const src = img.currentSrc || img.src || '';
       if (!src || seen.has(src)) continue;
       seen.add(src);
-      out.push({ img, src });
+      const rect = img.getBoundingClientRect();
+      out.push({ img, src, top: rect.top || 0, left: rect.left || 0 });
     }
+    // Sort visually top-to-bottom (row-quantized by 48px), then left-to-right so Flow's newest batch is always first!
+    out.sort((a, b) => {
+      const rowDiff = Math.round(a.top / 48) - Math.round(b.top / 48);
+      if (rowDiff !== 0) return rowDiff;
+      return a.left - b.left;
+    });
     return out;
   }
 
@@ -641,6 +1528,9 @@
   async function waitAndCollectGeneratedImages(params) {
     const { requestId, baselineUrls = [], candidateCount = 4 } = params;
     const baselineSet = new Set(baselineUrls);
+    for (const refUrl of knownReferenceMediaUrls) baselineSet.add(refUrl);
+    const verifiedGeneratedUrls = new Set();
+    const targetBatchCount = Math.max(1, Math.min(4, candidateCount));
     activeFlowJobCount += 1;
     try {
       const startedAt = Date.now();
@@ -653,6 +1543,46 @@
       while (Date.now() - startedAt < maxWaitMs) {
         await sleep(550);
         const now = Date.now();
+        const rawFresh = collectPageImages(180).filter((item) => !baselineSet.has(item.src));
+
+        // Visually check any newly spotted gallery URLs against this job's uploaded reference masters via service worker.
+        // Prevents a delayed uploaded reference master (whose CDN URL arrives after submit) from fooling the collector!
+        const unchecked = rawFresh.filter((item) => !verifiedGeneratedUrls.has(item.src));
+        if (unchecked.length > 0) {
+          const checkPayload = [];
+          for (const item of unchecked.slice(0, 8)) {
+            if (item.src.startsWith('blob:') || item.src.startsWith('data:')) {
+              const decoded = await readLocalUrlAsBase64(item.src, 'image/png').catch(() => null);
+              checkPayload.push({
+                url: item.src,
+                dataBase64: decoded ? decoded.dataBase64 : '',
+                mimeType: decoded ? decoded.mimeType : ''
+              });
+            } else {
+              checkPayload.push({ url: item.src });
+            }
+          }
+          const checkRes = await sendRuntimeMessageWithReply({
+            type: 'ext:filter_flow_candidate_urls',
+            requestId,
+            items: checkPayload
+          });
+          if (checkRes && checkRes.ok) {
+            for (const badUrl of checkRes.rejectedUrls || []) {
+              baselineSet.add(badUrl);
+              knownReferenceMediaUrls.add(badUrl);
+              seenPassiveMediaUrls.add(badUrl);
+            }
+            for (const goodUrl of checkRes.acceptedUrls || []) {
+              verifiedGeneratedUrls.add(goodUrl);
+            }
+          } else {
+            for (const item of unchecked) {
+              verifiedGeneratedUrls.add(item.src);
+            }
+          }
+        }
+
         const fresh = collectPageImages(180).filter((item) => !baselineSet.has(item.src));
 
         if (fresh.length !== lastSeenCount) {
@@ -671,15 +1601,12 @@
             requestId,
             statusText:
               fresh.length > 0
-                ? `Google Flow 已出 ${fresh.length} 张候选图，正在拉回选片灯箱…`
+                ? `Google Flow 已出 ${fresh.length} 张新候选图，正在校验并拉回选片灯箱…`
                 : `Google Flow 正在云端渲染候选图片（已耗时 ${sec}s）…`
           });
         }
 
-        if (
-          fresh.length >= Math.max(1, Math.min(4, candidateCount)) &&
-          now - lastCountChangeAt >= 1800
-        ) {
+        if (fresh.length >= targetBatchCount && now - lastCountChangeAt >= 1800) {
           const packed = await packageImageItems(fresh, 6);
           safeSendRuntimeMessage({
             type: 'ext:flow_images_done',
@@ -692,11 +1619,14 @@
           return;
         }
 
+        const stillGenerating = locateFlowComposerTargets(false, true).generatingIndicatorVisible;
         if (
           fresh.length > 0 &&
           firstNewSeenAt > 0 &&
-          now - firstNewSeenAt >= 8000 &&
-          now - lastCountChangeAt >= 2400
+          !stillGenerating &&
+          now - startedAt >= 26000 &&
+          now - firstNewSeenAt >= 12000 &&
+          now - lastCountChangeAt >= 4500
         ) {
           const packed = await packageImageItems(fresh, 6);
           safeSendRuntimeMessage({
@@ -719,7 +1649,7 @@
         tabUrl: location.href,
         inlineImages: [],
         imageUrls: [],
-        message: 'Flow 仍在云端生成中，出图后将自动监听回传，也可点「⚡ 吸取 Flow 新图」拉回。'
+        message: 'Flow 仍在云端生成中，出图后可点「⚡ 吸取 Flow 新图」纯净拉回。'
       });
     } finally {
       activeFlowJobCount = Math.max(0, activeFlowJobCount - 1);
@@ -781,9 +1711,11 @@
   }
 
   async function pullCurrentFlowAssets() {
-    const imgs = collectPageImages(180);
+    // Exclude known uploaded reference master URLs and pull top 12 newest gallery images so the backend
+    // perceptual deduplicator can skip any remaining uploaded masters / prior shots and still get all new frames.
+    const imgs = collectPageImages(180).filter((item) => !knownReferenceMediaUrls.has(item.src));
     const vids = collectPageVideos();
-    const packedImgs = await packageImageItems(imgs.slice(0, 6), 6);
+    const packedImgs = await packageImageItems(imgs.slice(0, 12), 12);
     const packedVids = await packageVideoItems(vids.slice(0, 3), 3);
     return {
       ok: true,
@@ -791,7 +1723,7 @@
       tabUrl: location.href,
       ...packedImgs,
       ...packedVids,
-      message: `已从 Flow 画布吸取 ${imgs.slice(0, 6).length} 张图、${vids.slice(0, 3).length} 条视频`
+      message: `已扫描 Flow 顶部 ${Math.min(imgs.length, 12)} 张图、${Math.min(vids.length, 3)} 条视频`
     };
   }
 
@@ -804,22 +1736,23 @@
 
     let debounceTimer = null;
     passiveObserver = new MutationObserver(() => {
-      if (!passiveBaselineReady || activeFlowJobCount > 0) return;
+      if (!passiveBaselineReady || activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
-        if (activeFlowJobCount > 0) return;
+        if (activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
         void (async () => {
-          const newImgs = collectPageImages(200).filter((i) => !seenPassiveMediaUrls.has(i.src));
+          // NEVER passively push Flow gallery images — scrolling/lazy-loading/ref uploads in Flow's shared
+          // `所有媒体` library would cross-contaminate shots! Only passively capture long-running Veo videos.
           const newVids = collectPageVideos().filter((v) => !seenPassiveMediaUrls.has(v.src));
-          if (newImgs.length === 0 && newVids.length === 0) return;
-          const packedImgs = await packageImageItems(newImgs, 4);
+          if (newVids.length === 0) return;
           const packedVids = await packageVideoItems(newVids, 2);
           safeSendRuntimeMessage({
             type: 'ext:passive_media',
             connector: 'flow',
             tabUrl: location.href,
-            ...packedImgs,
+            inlineImages: [],
+            imageUrls: [],
             ...packedVids
           });
         })();
@@ -834,6 +1767,202 @@
         attributeFilter: ['src']
       });
     }
+  }
+
+  function blurCompetingControlFocus(targetEl) {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === targetEl) return;
+    if (targetEl && typeof targetEl.contains === 'function' && targetEl.contains(active)) return;
+    const role = typeof active.getAttribute === 'function' ? active.getAttribute('role') || '' : '';
+    const tag = active.tagName ? active.tagName.toLowerCase() : '';
+    if (tag === 'button' || role === 'button' || role === 'menuitem') {
+      try {
+        if (typeof active.blur === 'function') active.blur();
+      } catch {
+        // ignore blur failure
+      }
+    }
+  }
+
+  function focusPromptElementDom() {
+    let resolved = resolveFlowPromptElement();
+    if (!resolved) return null;
+
+    if (resolved.isPlaceholderWrapper) {
+      blurCompetingControlFocus(resolved.el);
+      clickElementDom(resolved.el);
+      resolved = resolveFlowPromptElement() || resolved;
+    }
+
+    const el = resolved.el;
+    blurCompetingControlFocus(el);
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try {
+        el.focus();
+      } catch {
+        // ignore focus error
+      }
+    }
+    clickElementDom(el);
+
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && el.isContentEditable && typeof document.createRange === 'function') {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch {
+      // ignore caret placement error
+    }
+
+    return locateFlowComposerTargets();
+  }
+
+  function setNativeInputValue(el, value) {
+    if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {
+      try {
+        el._valueTracker.setValue('');
+      } catch {
+        // ignore
+      }
+    }
+    const proto =
+      el.tagName && el.tagName.toLowerCase() === 'textarea'
+        ? window.HTMLTextAreaElement && window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement && window.HTMLInputElement.prototype;
+    const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+    if (desc && typeof desc.set === 'function') {
+      desc.set.call(el, value);
+    } else {
+      el.value = value;
+    }
+    try {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    }
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function writeEditablePromptDom(el, text) {
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try {
+        el.focus();
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && typeof document.createRange === 'function') {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch {
+      // ignore selection error
+    }
+
+    let pasteDispatched = false;
+    try {
+      el.dispatchEvent(
+        new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          inputType: 'insertFromPaste',
+          data: text
+        })
+      );
+      if (typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        const pasteEv = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        });
+        el.dispatchEvent(pasteEv);
+        pasteDispatched = true;
+      }
+    } catch {
+      // fall through to structural DOM write
+    }
+
+    if (!pasteDispatched || !readPromptElementText(el)) {
+      if (typeof document.createElement === 'function' && typeof el.replaceChildren === 'function') {
+        const lines = String(text || '').split(/\r?\n/);
+        const nodes = lines.map((line) => {
+          const p = document.createElement('p');
+          p.textContent = line;
+          return p;
+        });
+        el.replaceChildren(...nodes);
+      } else {
+        el.textContent = text;
+      }
+      try {
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }));
+      } catch {
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      }
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  function normalizeFlowCompareText(raw) {
+    return String(raw || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function ensureFlowPromptFilledDom(rawPrompt) {
+    const targetText = String(rawPrompt || '').trim();
+    const initialSnap = locateFlowComposerTargets();
+    if (!targetText) {
+      return { ok: true, filled: Boolean(initialSnap.promptCurrentText), usedFallback: false, ...initialSnap };
+    }
+    const expectedFlat = normalizeFlowCompareText(targetText);
+    if (normalizeFlowCompareText(initialSnap.promptCurrentText) === expectedFlat) {
+      return { ok: true, filled: true, usedFallback: false, ...initialSnap };
+    }
+
+    focusPromptElementDom();
+    const resolved = resolveFlowPromptElement();
+    if (!resolved || !resolved.el) {
+      const miss = locateFlowComposerTargets();
+      return { ok: true, filled: false, usedFallback: false, ...miss };
+    }
+
+    const el = resolved.el;
+    if (el.value !== undefined && typeof el.value === 'string') {
+      setNativeInputValue(el, targetText);
+    } else if (
+      el.isContentEditable ||
+      (typeof el.getAttribute === 'function' &&
+        el.getAttribute('contenteditable') !== null &&
+        el.getAttribute('contenteditable') !== 'false')
+    ) {
+      writeEditablePromptDom(el, targetText);
+    }
+
+    const afterSnap = locateFlowComposerTargets();
+    return {
+      ok: true,
+      filled: normalizeFlowCompareText(afterSnap.promptCurrentText) === expectedFlat,
+      usedFallback: true,
+      ...afterSnap
+    };
   }
 
   function onRuntimeMessage(message, _sender, sendResponse) {
@@ -862,6 +1991,37 @@
       return false;
     }
 
+    if (message.type === 'ext:focus_flow_prompt') {
+      const focused = focusPromptElementDom();
+      sendResponse(
+        focused || {
+          ...locateFlowComposerTargets(),
+          baselineImageUrls: collectPageImages(180).map((i) => i.src),
+          baselineVideoUrls: collectPageVideos().map((v) => v.src)
+        }
+      );
+      return false;
+    }
+
+    if (message.type === 'ext:ensure_flow_prompt_filled') {
+      sendResponse(ensureFlowPromptFilledDom(message.prompt));
+      return false;
+    }
+
+    if (message.type === 'ext:click_flow_submit_dom') {
+      const snap = locateFlowComposerTargets(true);
+      const submitEl = snap._submitBtnEl;
+      delete snap._promptEl;
+      delete snap._submitBtnEl;
+      if (submitEl && !snap.submitDisabled) {
+        clickElementDom(submitEl);
+        sendResponse({ ok: true, clicked: true, ...snap });
+      } else {
+        sendResponse({ ok: true, clicked: false, ...snap });
+      }
+      return false;
+    }
+
     if (message.type === 'ext:locate_flow_popover') {
       sendResponse(
         locatePopoverOptionPoints(message.mode, message.aspectRatio, Boolean(message.alsoClickDom))
@@ -876,10 +2036,59 @@
 
     if (message.type === 'ext:attach_flow_files') {
       void (async () => {
-        const attached = await injectAttachmentsIfAny(message.attachments);
-        sendResponse({ ok: true, attached });
+        const res = await injectAttachmentsIfAny(message.attachments);
+        sendResponse({ ok: true, ...res });
       })();
       return true;
+    }
+
+    if (message.type === 'ext:inject_flow_file_input_only') {
+      void (async () => {
+        const files = buildFilesFromAttachments(message.attachments);
+        const before = countComposerAttachedRefs().attachedCount;
+        const target = before + files.length;
+        const fileRes = await injectFilesIntoFileInputs(files, before, target);
+        const finalState = countComposerAttachedRefs();
+        sendResponse({
+          ok: true,
+          attached: finalState.attachedCount > before,
+          addedCount: Math.max(0, finalState.attachedCount - before),
+          attachedCount: finalState.attachedCount,
+          uploadingCount: finalState.uploadingCount,
+          used: fileRes.used
+        });
+      })();
+      return true;
+    }
+
+    if (message.type === 'ext:locate_flow_upload_trigger') {
+      const trig = locateFlowUploadTrigger();
+      delete trig._confirmEl;
+      sendResponse(trig);
+      return false;
+    }
+
+    if (message.type === 'ext:flow_drive_start') {
+      activeDriveSuppressCount += 1;
+      markCurrentFlowMediaAsSeen();
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'ext:flow_drive_end') {
+      markCurrentFlowMediaAsSeen();
+      activeDriveSuppressCount = Math.max(0, activeDriveSuppressCount - 1);
+      sendResponse({
+        ok: true,
+        baselineImageUrls: collectPageImages(180).map((i) => i.src),
+        baselineVideoUrls: collectPageVideos().map((v) => v.src)
+      });
+      return false;
+    }
+
+    if (message.type === 'ext:count_flow_composer_refs') {
+      sendResponse({ ok: true, ...countComposerAttachedRefs() });
+      return false;
     }
 
     if (message.type === 'ext:wait_flow_images') {

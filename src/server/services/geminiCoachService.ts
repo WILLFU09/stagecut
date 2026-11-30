@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ASPECT_SPECS, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
+import { ASPECT_SPECS, compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
+import { resolveAutoReferenceItems } from '../../shared/referenceResolver';
 import {
   isCoachActionKind,
   isCoachTargetRole,
+  isRoomPresetId,
   normalizeGeminiCoachSession,
   normalizeStoryBlueprint,
   SCHEMA_VERSION,
@@ -35,6 +37,7 @@ import {
   DEFAULT_FILM_STOCK,
   generateStoryBlueprint,
   getStoryBlueprint,
+  materializeBibleFromBlueprintWithMeta,
   probeOllamaStatus,
   saveStoryBlueprint,
 } from './storyDirectorService';
@@ -576,7 +579,14 @@ function extractActionsFromMarkdown(
     const lang = (match[1] ?? '').trim();
     const body = (match[2] ?? '').trim();
     if (!body) continue;
-    if (/^(stagecut-roadmap|stagecut-actions|json)$/i.test(lang)) {
+    if (
+      /^(stagecut-roadmap|stagecut-actions|stagecut-blueprint-patch|json|bash|sh|zsh|powershell|ps1|cmd|bat|console|shell)$/i.test(
+        lang,
+      )
+    ) {
+      continue;
+    }
+    if (/^(?:mkdir\s|\$p\s*=)/i.test(body)) {
       continue;
     }
 
@@ -666,6 +676,7 @@ function stripTechnicalBlocks(markdown: string): string {
   return markdown
     .replace(/```stagecut-roadmap[\s\S]*?```/gi, '')
     .replace(/```stagecut-actions[\s\S]*?```/gi, '')
+    .replace(/```stagecut-blueprint-patch[\s\S]*?```/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -1480,21 +1491,89 @@ function buildGeminiNextStepPrompt(params: {
   ].join('\n');
 }
 
-function buildGeminiAskPrompt(params: {
+export function buildGeminiAskPrompt(params: {
   session: GeminiCoachSession;
   step: CoachStepNode;
   question: string;
+  blueprint?: StoryBlueprint | null;
+  bible?: SeriesBible | null;
 }): string {
-  const { session, step, question } = params;
+  const { session, step, question, blueprint, bible } = params;
   const spec = ASPECT_SPECS[session.aspectRatio];
+
+  const charList =
+    bible && bible.characters.length > 0
+      ? bible.characters.map(
+          (c) =>
+            `[id: ${c.id}] ${c.name}（${c.role ?? '角色'}：${c.boneStructurePrompt.replace(/\s+/g, ' ').trim().slice(0, 80)}）`,
+        )
+      : (blueprint?.castDrafts ?? []).map(
+          (c) =>
+            `[id: ${c.id}] ${c.name}（${c.role}：${c.boneStructurePrompt.replace(/\s+/g, ' ').trim().slice(0, 80)}）`,
+        );
+
+  const locList =
+    bible && bible.locations.length > 0
+      ? bible.locations.map((l) => `[id: ${l.id}] ${l.name}`)
+      : (blueprint?.locationDrafts ?? []).map((l) => `[id: ${l.id}] ${l.name}`);
+
+  const premiseExcerpt = session.rawPremise.replace(/\s+/g, ' ').trim().slice(0, 420);
+
   return [
-    `【当前阶段上下文】我们正在进行 \`Step ${step.stepNumber}：${step.title}\`（画幅 \`${session.aspectRatio}\` ${spec.width}×${spec.height} · ${session.fps}fps · \`${session.filmStockPrompt}\`）。`,
-    ``,
-    `【导演现场追问 / 修改指令】`,
+    `【导演最新修改指令 / 现场追问】`,
     question,
     ``,
-    `请直接针对当前 Step ${step.stepNumber} 做出专业、可落地的总导演解答或指令修正。如果有新增或修改后的生图 Prompt / Flow 运镜词 / Colab 脚本，请在末尾附上 \`\`\`stagecut-actions\`\`\` JSON 数组以便 StageCut 自动更新本步行动卡；没有改动则无需附 JSON。`,
-  ].join('\n');
+    `【本片故事与当前设定基准】`,
+    `- 原始故事创意：${premiseExcerpt || session.overviewMarkdown.slice(0, 240)}`,
+    charList.length > 0 ? `- 当前角色名单：${charList.join('；')}` : '',
+    locList.length > 0 ? `- 当前拍摄空间：${locList.join('、')}` : '',
+    `- 当前所在制作工位：Step ${step.stepNumber}：${step.title}（画幅 \`${session.aspectRatio}\` ${spec.width}×${spec.height} · ${session.fps}fps · \`${session.filmStockPrompt}\`）`,
+    ``,
+    `【执行纪律（务必严格遵守）】`,
+    `1. 请**第一优先直接执行或回答上面的导演最新修改指令**；严禁无视追问重跑通用 Step 1 建表流程，**严禁输出任何 \`mkdir\` / \`bash\` / \`PowerShell\` 终端建文件夹命令**（StageCut 已自动建好 \`01~07\` 标准中文目录）。`,
+    `2. 若本次指令涉及**角色替换/国籍/人名/外貌服装、场景空间、核心道具或剧情/分镜拍次改动**，请在回复最末尾附上一个 \`\`\`stagecut-blueprint-patch\`\`\` JSON 代码块（仅包含需要更新的字段，修改已有角色/场景时请务必保留原有 \`id\`；仅改动部分角色时只提交该角色即可，系统将按 \`id\` 局部合并而不覆盖其他角色），StageCut 将自动同步更新设定集、分镜台与后续全部 Step 2..12 生图提示词！`,
+    `3. 若仅新增或微调当前 Step ${step.stepNumber} 的动作卡 / 生图 Prompt / Flow 运镜词 / Colab 脚本，请在末尾附上 \`\`\`stagecut-actions\`\`\` JSON 数组；无结构改动则无需附 JSON。`,
+  ]
+    .filter((line) => line !== undefined)
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
+function buildDynamicStepsFromRoadmapJson(
+  rawSteps: unknown[],
+  scaffoldSteps: CoachStepNode[],
+  step1MarkdownOverride?: string,
+): CoachStepNode[] {
+  return rawSteps
+    .filter((s): s is Record<string, unknown> => isRecord(s))
+    .slice(0, 15)
+    .map((s, idx) => {
+      const stepNumber =
+        typeof s.stepNumber === 'number' && Number.isFinite(s.stepNumber)
+          ? Math.max(1, Math.round(s.stepNumber))
+          : idx + 1;
+      const parsedActions = parseRawActionList(s.actions, stepNumber);
+      const criteria = Array.isArray(s.acceptanceCriteria)
+        ? s.acceptanceCriteria.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+      const matchingScaffold = scaffoldSteps.find((sc) => sc.stepNumber === stepNumber);
+      return {
+        stepNumber,
+        title: asOptionalString(s.title) ?? matchingScaffold?.title ?? `Step ${stepNumber}`,
+        summary: asOptionalString(s.summary) ?? matchingScaffold?.summary ?? '',
+        status: stepNumber === 1 ? 'active' : 'locked',
+        stageGroup: asOptionalString(s.stageGroup) ?? matchingScaffold?.stageGroup,
+        lessonMarkdown:
+          stepNumber === 1 && step1MarkdownOverride
+            ? step1MarkdownOverride
+            : matchingScaffold?.lessonMarkdown ??
+              `### Step ${stepNumber}：${asOptionalString(s.title) ?? ''}\n\n${asOptionalString(s.summary) ?? ''}`,
+        acceptanceCriteria:
+          criteria.length > 0 ? criteria : matchingScaffold?.acceptanceCriteria ?? [],
+        actions: parsedActions.length > 0 ? parsedActions : matchingScaffold?.actions ?? [],
+        turns: [],
+      };
+    });
 }
 
 // ============================================================================
@@ -1672,35 +1751,11 @@ export async function initCoachSession(
     // Build dynamic steps from Gemini roadmap JSON or Markdown headings, falling back/supplementing with scaffoldSteps
     let dynamicSteps: CoachStepNode[] = [];
     if (roadmapObj && Array.isArray(roadmapObj.steps) && roadmapObj.steps.length > 0) {
-      dynamicSteps = roadmapObj.steps
-        .filter((s): s is Record<string, unknown> => isRecord(s))
-        .slice(0, 15)
-        .map((s, idx) => {
-          const stepNumber =
-            typeof s.stepNumber === 'number' && Number.isFinite(s.stepNumber)
-              ? Math.max(1, Math.round(s.stepNumber))
-              : idx + 1;
-          const parsedActions = parseRawActionList(s.actions, stepNumber);
-          const criteria = Array.isArray(s.acceptanceCriteria)
-            ? s.acceptanceCriteria.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-            : [];
-          const matchingScaffold = scaffoldSteps.find((sc) => sc.stepNumber === stepNumber);
-          return {
-            stepNumber,
-            title: asOptionalString(s.title) ?? matchingScaffold?.title ?? `Step ${stepNumber}`,
-            summary: asOptionalString(s.summary) ?? matchingScaffold?.summary ?? '',
-            status: stepNumber === 1 ? 'active' : 'locked',
-            stageGroup: asOptionalString(s.stageGroup) ?? matchingScaffold?.stageGroup,
-            lessonMarkdown:
-              stepNumber === 1
-                ? step1Markdown
-                : matchingScaffold?.lessonMarkdown ?? `### Step ${stepNumber}：${asOptionalString(s.title) ?? ''}\n\n${asOptionalString(s.summary) ?? ''}`,
-            acceptanceCriteria:
-              criteria.length > 0 ? criteria : matchingScaffold?.acceptanceCriteria ?? [],
-            actions: parsedActions.length > 0 ? parsedActions : matchingScaffold?.actions ?? [],
-            turns: [],
-          };
-        });
+      dynamicSteps = buildDynamicStepsFromRoadmapJson(
+        roadmapObj.steps,
+        scaffoldSteps,
+        step1Markdown,
+      );
     } else {
       const mdParsedSteps = parseStepsFromMarkdownHeadings(cleanMarkdown);
       if (mdParsedSteps.length >= 4) {
@@ -1935,6 +1990,870 @@ async function tryOllamaCoachReply(prompt: string): Promise<string | null> {
   }
 }
 
+function extractBlueprintPatchFromMarkdown(
+  rawMarkdown: string,
+  allowRoadmapFence = false,
+): Record<string, unknown> | null {
+  const patchMatch = rawMarkdown.match(/```stagecut-blueprint-patch\s*([\s\S]*?)```/i);
+  if (patchMatch?.[1]) {
+    const parsed = parseJsonLenient(patchMatch[1]);
+    return isRecord(parsed) ? parsed : null;
+  }
+  if (allowRoadmapFence) {
+    const roadmapMatch = rawMarkdown.match(/```stagecut-roadmap\s*([\s\S]*?)```/i);
+    if (roadmapMatch?.[1]) {
+      const parsed = parseJsonLenient(roadmapMatch[1]);
+      return isRecord(parsed) ? parsed : null;
+    }
+  }
+  return null;
+}
+
+function serializeBlueprintPatchContent(bp: StoryBlueprint): string {
+  return JSON.stringify({
+    genre: bp.genre,
+    tone: bp.tone,
+    filmStockPrompt: bp.filmStockPrompt ?? '',
+    logline: bp.logline,
+    openingHook3s: bp.openingHook3s,
+    coreConflict: bp.coreConflict,
+    midpointReversal: bp.midpointReversal,
+    endingCliffhanger: bp.endingCliffhanger,
+    directorNotes: bp.directorNotes,
+    castDrafts: bp.castDrafts,
+    locationDrafts: bp.locationDrafts,
+    propDrafts: bp.propDrafts,
+    beats: bp.beats.map((b) => ({
+      ...b,
+      linkedShotId: undefined,
+      needsSync: undefined,
+    })),
+  });
+}
+
+function replaceRenamedEntities(text: string, replacements: ReadonlyArray<[string, string]>): string {
+  let next = text;
+  for (const [oldName, newName] of replacements) {
+    if (!oldName || !newName || oldName === newName) continue;
+    next = next.split(oldName).join(newName);
+    const shortOld = oldName.replace(/\s*[（(][^）)]*[）)]\s*/g, '').trim();
+    const shortNew = newName.replace(/\s*[（(][^）)]*[）)]\s*/g, '').trim();
+    if (shortOld && shortNew && shortOld !== shortNew) {
+      next = next.split(shortOld).join(shortNew);
+    }
+  }
+  return next;
+}
+
+function cleanEntityShortName(name: string): string {
+  return name.replace(/\s*[（(][^）)]*[）)]\s*/g, '').trim().toLowerCase();
+}
+
+function mergePartialCastDrafts(
+  currentCast: readonly StoryCastDraft[],
+  rawPatchList: readonly unknown[],
+  projectId: string,
+  episodeId: string,
+): {
+  merged: StoryCastDraft[];
+  idRemap: Map<string, string>;
+  replacements: Array<[string, string]>;
+} {
+  const merged: StoryCastDraft[] = currentCast.map((c) => ({
+    ...c,
+    wardrobeVariants: c.wardrobeVariants.map((v) => ({ ...v })),
+  }));
+  const idRemap = new Map<string, string>();
+  const replacements: Array<[string, string]> = [];
+  const usedExistingIds = new Set<string>();
+  const patchRecords = rawPatchList.filter((item): item is Record<string, unknown> => isRecord(item));
+  const canIndexReplaceFullCast =
+    patchRecords.length === currentCast.length &&
+    patchRecords.length > 0 &&
+    patchRecords.every((p) => {
+      const pid = asOptionalString(p.id);
+      const pname = asOptionalString(p.name);
+      return (
+        (!pid || !currentCast.some((c) => c.id === pid)) &&
+        (!pname ||
+          !currentCast.some(
+            (c) => c.name === pname || cleanEntityShortName(c.name) === cleanEntityShortName(pname),
+          ))
+      );
+    });
+
+  const toDeleteIds = new Set<string>();
+
+  for (let patchIdx = 0; patchIdx < patchRecords.length; patchIdx += 1) {
+    const raw = patchRecords[patchIdx]!;
+    const rawId = asOptionalString(raw.id);
+    const rawName = asOptionalString(raw.name);
+    const isDelete = raw._delete === true || raw.removed === true || raw.delete === true;
+
+    let matchIdx = -1;
+    if (rawId) {
+      matchIdx = merged.findIndex((c) => c.id === rawId);
+    }
+    if (matchIdx < 0 && rawName) {
+      const short = cleanEntityShortName(rawName);
+      matchIdx = merged.findIndex(
+        (c) => !usedExistingIds.has(c.id) && (c.name === rawName || cleanEntityShortName(c.name) === short),
+      );
+    }
+    if (matchIdx < 0 && canIndexReplaceFullCast && patchIdx < merged.length) {
+      const candidate = merged[patchIdx];
+      if (candidate && !usedExistingIds.has(candidate.id)) {
+        matchIdx = patchIdx;
+      }
+    }
+
+    if (matchIdx >= 0) {
+      const existing = merged[matchIdx]!;
+      usedExistingIds.add(existing.id);
+      if (isDelete) {
+        toDeleteIds.add(existing.id);
+        continue;
+      }
+
+      const nextId = rawId ?? existing.id;
+      const nextName = rawName ?? existing.name;
+      if (nextId !== existing.id) {
+        idRemap.set(existing.id, nextId);
+      }
+      if (nextName !== existing.name) {
+        replacements.push([existing.name, nextName]);
+      }
+
+      let nextVariants = existing.wardrobeVariants;
+      if (Array.isArray(raw.wardrobeVariants) && raw.wardrobeVariants.length > 0) {
+        const mergedVars = existing.wardrobeVariants.map((v) => ({ ...v }));
+        for (let vIdx = 0; vIdx < raw.wardrobeVariants.length; vIdx += 1) {
+          const rv = raw.wardrobeVariants[vIdx];
+          if (!isRecord(rv)) continue;
+          const rvId = asOptionalString(rv.id);
+          const rvName = asOptionalString(rv.name);
+          const vMatchIdx = mergedVars.findIndex(
+            (ev) => (rvId && ev.id === rvId) || (rvName && ev.name === rvName),
+          );
+          if (vMatchIdx >= 0) {
+            const ev = mergedVars[vMatchIdx]!;
+            mergedVars[vMatchIdx] = {
+              id: rvId ?? ev.id,
+              name: rvName ?? ev.name,
+              wardrobePrompt: asOptionalString(rv.wardrobePrompt) ?? ev.wardrobePrompt,
+            };
+          } else if (rvName || asOptionalString(rv.wardrobePrompt)) {
+            mergedVars.push({
+              id: rvId ?? `var_${nextId}_${mergedVars.length + 1}`,
+              name: rvName ?? `造型 ${mergedVars.length + 1}`,
+              wardrobePrompt: asOptionalString(rv.wardrobePrompt) ?? 'signature cinematic outfit',
+            });
+          }
+        }
+        nextVariants = mergedVars;
+      }
+
+      merged[matchIdx] = {
+        ...existing,
+        id: nextId,
+        name: nextName,
+        role: asOptionalString(raw.role) ?? existing.role,
+        personalityAndArc: asOptionalString(raw.personalityAndArc) ?? existing.personalityAndArc,
+        boneStructurePrompt: asOptionalString(raw.boneStructurePrompt) ?? existing.boneStructurePrompt,
+        mannequinColor: asOptionalString(raw.mannequinColor) ?? existing.mannequinColor,
+        heightCm:
+          typeof raw.heightCm === 'number' && Number.isFinite(raw.heightCm)
+            ? raw.heightCm
+            : existing.heightCm,
+        defaultVoice: asOptionalString(raw.defaultVoice) ?? existing.defaultVoice,
+        wardrobeVariants: nextVariants,
+      };
+    } else if (!isDelete) {
+      const normalizedNew = normalizeStoryBlueprint(
+        { castDrafts: [raw] },
+        projectId,
+        episodeId,
+      ).castDrafts[0];
+      if (normalizedNew) {
+        merged.push(normalizedNew);
+      }
+    }
+  }
+
+  return {
+    merged: toDeleteIds.size > 0 ? merged.filter((c) => !toDeleteIds.has(c.id)) : merged,
+    idRemap,
+    replacements,
+  };
+}
+
+function mergePartialLocationDrafts(
+  currentLocs: readonly StoryLocationDraft[],
+  rawPatchList: readonly unknown[],
+  projectId: string,
+  episodeId: string,
+): {
+  merged: StoryLocationDraft[];
+  idRemap: Map<string, string>;
+  replacements: Array<[string, string]>;
+} {
+  const merged: StoryLocationDraft[] = currentLocs.map((l) => ({ ...l }));
+  const idRemap = new Map<string, string>();
+  const replacements: Array<[string, string]> = [];
+  const usedExistingIds = new Set<string>();
+  const patchRecords = rawPatchList.filter((item): item is Record<string, unknown> => isRecord(item));
+  const canIndexReplaceFull =
+    patchRecords.length === currentLocs.length &&
+    patchRecords.length > 0 &&
+    patchRecords.every((p) => {
+      const pid = asOptionalString(p.id);
+      const pname = asOptionalString(p.name);
+      return (!pid || !currentLocs.some((l) => l.id === pid)) && (!pname || !currentLocs.some((l) => l.name === pname));
+    });
+  const toDeleteIds = new Set<string>();
+
+  for (let patchIdx = 0; patchIdx < patchRecords.length; patchIdx += 1) {
+    const raw = patchRecords[patchIdx]!;
+    const rawId = asOptionalString(raw.id);
+    const rawName = asOptionalString(raw.name);
+    const isDelete = raw._delete === true || raw.removed === true || raw.delete === true;
+
+    let matchIdx = -1;
+    if (rawId) matchIdx = merged.findIndex((l) => l.id === rawId);
+    if (matchIdx < 0 && rawName) {
+      matchIdx = merged.findIndex((l) => !usedExistingIds.has(l.id) && l.name === rawName);
+    }
+    if (matchIdx < 0 && canIndexReplaceFull && patchIdx < merged.length) {
+      const cand = merged[patchIdx];
+      if (cand && !usedExistingIds.has(cand.id)) matchIdx = patchIdx;
+    }
+
+    if (matchIdx >= 0) {
+      const existing = merged[matchIdx]!;
+      usedExistingIds.add(existing.id);
+      if (isDelete) {
+        toDeleteIds.add(existing.id);
+        continue;
+      }
+      const nextId = rawId ?? existing.id;
+      const nextName = rawName ?? existing.name;
+      if (nextId !== existing.id) idRemap.set(existing.id, nextId);
+      if (nextName !== existing.name) replacements.push([existing.name, nextName]);
+      merged[matchIdx] = {
+        ...existing,
+        id: nextId,
+        name: nextName,
+        roomPreset: isRoomPresetId(raw.roomPreset) ? raw.roomPreset : existing.roomPreset,
+        lightingMood: asOptionalString(raw.lightingMood) ?? existing.lightingMood,
+        compassNotes: asOptionalString(raw.compassNotes) ?? existing.compassNotes,
+        dramaticFunction: asOptionalString(raw.dramaticFunction) ?? existing.dramaticFunction,
+      };
+    } else if (!isDelete) {
+      const normalizedNew = normalizeStoryBlueprint(
+        { locationDrafts: [raw] },
+        projectId,
+        episodeId,
+      ).locationDrafts[0];
+      if (normalizedNew) merged.push(normalizedNew);
+    }
+  }
+
+  return {
+    merged: toDeleteIds.size > 0 ? merged.filter((l) => !toDeleteIds.has(l.id)) : merged,
+    idRemap,
+    replacements,
+  };
+}
+
+function mergePartialPropDrafts(
+  currentProps: readonly StoryPropDraft[],
+  rawPatchList: readonly unknown[],
+  projectId: string,
+  episodeId: string,
+): StoryPropDraft[] {
+  const merged: StoryPropDraft[] = currentProps.map((p) => ({ ...p }));
+  const validCategories = new Set(['weapon', 'token', 'document', 'device', 'vehicle', 'other']);
+  const toDeleteIds = new Set<string>();
+
+  for (const item of rawPatchList) {
+    if (!isRecord(item)) continue;
+    const rawId = asOptionalString(item.id);
+    const rawName = asOptionalString(item.name);
+    const isDelete = item._delete === true || item.removed === true || item.delete === true;
+    let matchIdx = -1;
+    if (rawId) matchIdx = merged.findIndex((p) => p.id === rawId);
+    if (matchIdx < 0 && rawName) matchIdx = merged.findIndex((p) => p.name === rawName);
+
+    if (matchIdx >= 0) {
+      const existing = merged[matchIdx]!;
+      if (isDelete) {
+        toDeleteIds.add(existing.id);
+        continue;
+      }
+      const rawCat = asOptionalString(item.category);
+      merged[matchIdx] = {
+        ...existing,
+        id: rawId ?? existing.id,
+        name: rawName ?? existing.name,
+        category:
+          rawCat && validCategories.has(rawCat)
+            ? (rawCat as StoryPropDraft['category'])
+            : existing.category,
+        anchorPrompt: asOptionalString(item.anchorPrompt) ?? existing.anchorPrompt,
+        storySignificance: asOptionalString(item.storySignificance) ?? existing.storySignificance,
+      };
+    } else if (!isDelete) {
+      const normalizedNew = normalizeStoryBlueprint(
+        { propDrafts: [item] },
+        projectId,
+        episodeId,
+      ).propDrafts[0];
+      if (normalizedNew) merged.push(normalizedNew);
+    }
+  }
+
+  return toDeleteIds.size > 0 ? merged.filter((p) => !toDeleteIds.has(p.id)) : merged;
+}
+
+async function applyBlueprintPatchFromReply(params: {
+  projectId: string;
+  projectTitle: string;
+  episodeId: string;
+  aspectRatio: AspectRatio;
+  fps: number;
+  session: GeminiCoachSession;
+  rawMarkdown: string;
+  allowRoadmapFence?: boolean;
+}): Promise<{
+  rebuiltSteps: CoachStepNode[];
+  overviewMarkdown: string;
+  filmStockPrompt: string;
+  genre: string;
+  invalidatedCharacterIds: string[];
+  invalidatedVariantKeys: string[];
+  outlineOnly: boolean;
+} | null> {
+  const patchObj = extractBlueprintPatchFromMarkdown(
+    params.rawMarkdown,
+    Boolean(params.allowRoadmapFence),
+  );
+  if (!patchObj) return null;
+
+  const hasCastPatch = Array.isArray(patchObj.castDrafts) && patchObj.castDrafts.length > 0;
+  const hasLocPatch = Array.isArray(patchObj.locationDrafts) && patchObj.locationDrafts.length > 0;
+  const hasPropPatch = Array.isArray(patchObj.propDrafts) && patchObj.propDrafts.length > 0;
+  const hasBeatsPatch = Array.isArray(patchObj.beats) && patchObj.beats.length > 0;
+
+  const hasPatchField =
+    hasCastPatch ||
+    hasLocPatch ||
+    hasPropPatch ||
+    hasBeatsPatch ||
+    Boolean(asOptionalString(patchObj.logline)) ||
+    Boolean(asOptionalString(patchObj.openingHook3s)) ||
+    Boolean(asOptionalString(patchObj.coreConflict)) ||
+    Boolean(asOptionalString(patchObj.midpointReversal)) ||
+    Boolean(asOptionalString(patchObj.endingCliffhanger)) ||
+    Boolean(asOptionalString(patchObj.directorNotes)) ||
+    Boolean(asOptionalString(patchObj.filmStockPrompt)) ||
+    Boolean(asOptionalString(patchObj.genre)) ||
+    Boolean(asOptionalString(patchObj.tone));
+
+  if (!hasPatchField) return null;
+
+  const currentBlueprint = await getStoryBlueprint(params.projectId, params.episodeId);
+
+  const castMerge = hasCastPatch
+    ? mergePartialCastDrafts(
+        currentBlueprint.castDrafts,
+        patchObj.castDrafts as unknown[],
+        params.projectId,
+        params.episodeId,
+      )
+    : { merged: currentBlueprint.castDrafts, idRemap: new Map<string, string>(), replacements: [] };
+
+  const locMerge = hasLocPatch
+    ? mergePartialLocationDrafts(
+        currentBlueprint.locationDrafts,
+        patchObj.locationDrafts as unknown[],
+        params.projectId,
+        params.episodeId,
+      )
+    : { merged: currentBlueprint.locationDrafts, idRemap: new Map<string, string>(), replacements: [] };
+
+  const mergedCastDrafts = castMerge.merged;
+  const mergedLocationDrafts = locMerge.merged;
+  const mergedPropDrafts = hasPropPatch
+    ? mergePartialPropDrafts(
+        currentBlueprint.propDrafts,
+        patchObj.propDrafts as unknown[],
+        params.projectId,
+        params.episodeId,
+      )
+    : currentBlueprint.propDrafts;
+
+  const replacements: Array<[string, string]> = [
+    ...castMerge.replacements,
+    ...locMerge.replacements,
+  ].sort((a, b) => b[0].length - a[0].length);
+
+  let mergedBeats: StoryBeatItem[];
+  if (hasBeatsPatch) {
+    mergedBeats = normalizeStoryBlueprint(
+      {
+        castDrafts: mergedCastDrafts,
+        locationDrafts: mergedLocationDrafts,
+        beats: patchObj.beats,
+      },
+      params.projectId,
+      params.episodeId,
+    ).beats;
+  } else {
+    mergedBeats = currentBlueprint.beats.map((b) => {
+      const nextCharIds = b.characterDraftIds.map((cid) => castMerge.idRemap.get(cid) ?? cid);
+      const nextLocId = locMerge.idRemap.get(b.locationDraftId) ?? b.locationDraftId;
+      return {
+        ...b,
+        locationDraftId: nextLocId,
+        characterDraftIds: nextCharIds,
+        sceneTitle:
+          replacements.length > 0
+            ? replaceRenamedEntities(b.sceneTitle, replacements)
+            : b.sceneTitle,
+        speakerName:
+          b.speakerName && replacements.length > 0
+            ? replaceRenamedEntities(b.speakerName, replacements)
+            : b.speakerName,
+        narrativeText:
+          replacements.length > 0
+            ? replaceRenamedEntities(b.narrativeText, replacements)
+            : b.narrativeText,
+        blockingSuggestion:
+          replacements.length > 0
+            ? replaceRenamedEntities(b.blockingSuggestion, replacements)
+            : b.blockingSuggestion,
+      };
+    });
+  }
+
+  const nextGenre = asOptionalString(patchObj.genre) ?? currentBlueprint.genre;
+  const nextFilmStock =
+    asOptionalString(patchObj.filmStockPrompt) ??
+    currentBlueprint.filmStockPrompt ??
+    params.session.filmStockPrompt;
+  const hasFilmStockChange =
+    Boolean(asOptionalString(patchObj.filmStockPrompt)) &&
+    nextFilmStock !== (currentBlueprint.filmStockPrompt ?? params.session.filmStockPrompt);
+
+  const maybeReplace = (fieldVal: unknown, currentVal: string): string => {
+    const explicit = asOptionalString(fieldVal);
+    if (explicit) return explicit;
+    return replacements.length > 0
+      ? replaceRenamedEntities(currentVal, replacements)
+      : currentVal;
+  };
+
+  const mergedBlueprint = normalizeStoryBlueprint(
+    {
+      ...currentBlueprint,
+      genre: nextGenre,
+      tone: asOptionalString(patchObj.tone) ?? currentBlueprint.tone,
+      filmStockPrompt: nextFilmStock,
+      logline: maybeReplace(patchObj.logline, currentBlueprint.logline),
+      openingHook3s: maybeReplace(patchObj.openingHook3s, currentBlueprint.openingHook3s),
+      coreConflict: maybeReplace(patchObj.coreConflict, currentBlueprint.coreConflict),
+      midpointReversal: maybeReplace(patchObj.midpointReversal, currentBlueprint.midpointReversal),
+      endingCliffhanger: maybeReplace(patchObj.endingCliffhanger, currentBlueprint.endingCliffhanger),
+      directorNotes: maybeReplace(patchObj.directorNotes, currentBlueprint.directorNotes),
+      generatedBy: 'agent_co_director',
+      castDrafts: mergedCastDrafts,
+      locationDrafts: mergedLocationDrafts,
+      propDrafts: mergedPropDrafts,
+      beats: mergedBeats,
+    },
+    params.projectId,
+    params.episodeId,
+  );
+
+  // Skip rebuilding coach steps when a repeated full roadmap introduces zero actual changes
+  if (
+    serializeBlueprintPatchContent(currentBlueprint) ===
+    serializeBlueprintPatchContent(mergedBlueprint)
+  ) {
+    return null;
+  }
+
+  const savedBlueprint = await saveStoryBlueprint(params.projectId, mergedBlueprint, params.episodeId);
+  const hasAssetChanges = hasCastPatch || hasLocPatch || hasPropPatch;
+  const outlineOnly = !hasAssetChanges && !hasBeatsPatch && !hasFilmStockChange;
+
+  let activeBlueprint = savedBlueprint;
+  let activeBible: SeriesBible;
+  let activeStoryboard: Storyboard;
+  let invalidatedCharacterIds: string[] = [];
+  let invalidatedVariantKeys: string[] = [];
+
+  if (hasBeatsPatch) {
+    const bibleMeta = await materializeBibleFromBlueprintWithMeta(params.projectId, savedBlueprint);
+    invalidatedCharacterIds = bibleMeta.invalidatedCharacterIds;
+    invalidatedVariantKeys = bibleMeta.invalidatedVariantKeys;
+    const materialized = await advanceStoryPhase(params.projectId, {
+      episodeId: params.episodeId,
+      approvePhase: 'beats_blocking',
+      blueprint: savedBlueprint,
+    });
+    activeBlueprint = materialized.blueprint;
+    activeBible = materialized.bible;
+    activeStoryboard = materialized.storyboard;
+    geminiBridgeHub.broadcastServerWs({
+      type: 'stage_layout:updated',
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+      sceneId: materialized.stageLayout.sceneId,
+    });
+  } else if (hasAssetChanges || hasFilmStockChange) {
+    const bibleMeta = await materializeBibleFromBlueprintWithMeta(params.projectId, savedBlueprint);
+    activeBible = bibleMeta.bible;
+    invalidatedCharacterIds = bibleMeta.invalidatedCharacterIds;
+    invalidatedVariantKeys = bibleMeta.invalidatedVariantKeys;
+
+    // Update existing storyboard shots in-place without collapsing manual multi-scene layouts
+    const sbChanged = await projectStore.updateStoryboard(
+      params.projectId,
+      params.episodeId,
+      (board) => {
+        let changed = false;
+        for (const shot of board.shots) {
+          if (castMerge.idRemap.size > 0) {
+            const nextChars = shot.characterIds.map((cid) => castMerge.idRemap.get(cid) ?? cid);
+            if (nextChars.join(',') !== shot.characterIds.join(',')) {
+              shot.characterIds = nextChars;
+              changed = true;
+            }
+          }
+          if (shot.locationId && locMerge.idRemap.has(shot.locationId)) {
+            shot.locationId = locMerge.idRemap.get(shot.locationId)!;
+            changed = true;
+          }
+          if (replacements.length > 0) {
+            const nextTitle = shot.title ? replaceRenamedEntities(shot.title, replacements) : shot.title;
+            const nextSummary = replaceRenamedEntities(shot.actionSummary, replacements);
+            const nextDialogue = replaceRenamedEntities(shot.dialogue, replacements);
+            const nextVeo = replaceRenamedEntities(shot.veoPrompt, replacements);
+            if (
+              nextTitle !== shot.title ||
+              nextSummary !== shot.actionSummary ||
+              nextDialogue !== shot.dialogue ||
+              nextVeo !== shot.veoPrompt
+            ) {
+              shot.title = nextTitle;
+              shot.actionSummary = nextSummary;
+              shot.dialogue = nextDialogue;
+              shot.veoPrompt = nextVeo;
+              changed = true;
+            }
+          }
+        }
+        return changed;
+      },
+    );
+    activeStoryboard = await projectStore.getStoryboard(params.projectId, params.episodeId);
+
+    // Update actor characterId/label in-place on existing stage layouts without moving actor positions
+    if (castMerge.idRemap.size > 0 || replacements.length > 0) {
+      const sceneIds = Array.from(
+        new Set(activeStoryboard.scenes.length > 0 ? activeStoryboard.scenes.map((s) => s.id) : ['sc01']),
+      );
+      for (const scId of sceneIds) {
+        const layout = await projectStore.getStageLayout(params.projectId, params.episodeId, scId);
+        let layoutChanged = false;
+        const nextActors = layout.actors.map((actor) => {
+          const nextCid = castMerge.idRemap.get(actor.characterId) ?? actor.characterId;
+          const nextLabel =
+            replacements.length > 0 ? replaceRenamedEntities(actor.label, replacements) : actor.label;
+          if (nextCid !== actor.characterId || nextLabel !== actor.label) {
+            layoutChanged = true;
+            return { ...actor, characterId: nextCid, label: nextLabel };
+          }
+          return actor;
+        });
+        if (layoutChanged) {
+          await projectStore.saveStageLayout(params.projectId, params.episodeId, scId, {
+            ...layout,
+            actors: nextActors,
+          });
+          geminiBridgeHub.broadcastServerWs({
+            type: 'stage_layout:updated',
+            projectId: params.projectId,
+            episodeId: params.episodeId,
+            sceneId: scId,
+          });
+        }
+      }
+    }
+
+    geminiBridgeHub.broadcastServerWs({
+      type: 'bible:updated',
+      projectId: params.projectId,
+    });
+    if (sbChanged) {
+      geminiBridgeHub.broadcastServerWs({
+        type: 'storyboard:updated',
+        projectId: params.projectId,
+        episodeId: params.episodeId,
+      });
+    }
+  } else {
+    // Outline/text-only update: NEVER overwrite bible, storyboard, or stage_layout!
+    activeBible = await projectStore.getBible(params.projectId);
+    activeStoryboard = await projectStore.getStoryboard(params.projectId, params.episodeId);
+  }
+
+  const directorySpec =
+    params.session.directorySpec.length > 0
+      ? params.session.directorySpec
+      : await ensureIndustrialDirectories(params.projectId);
+  const colabDrivePath = await resolveExpectedColabDrivePath(params.projectId);
+
+  const scaffoldSteps = buildTailoredStepsFromProductionAssets({
+    projectId: params.projectId,
+    episodeId: params.episodeId,
+    aspectRatio: params.aspectRatio,
+    fps: params.fps,
+    filmStockPrompt: nextFilmStock,
+    blueprint: activeBlueprint,
+    bible: activeBible,
+    storyboard: activeStoryboard,
+    directorySpec,
+    colabDrivePath,
+  });
+
+  const rawSteps =
+    Array.isArray(patchObj.steps) && patchObj.steps.length > 0
+      ? buildDynamicStepsFromRoadmapJson(patchObj.steps, scaffoldSteps)
+      : scaffoldSteps;
+
+  const rebuiltSteps = reconcileActionsWithMaterializedAssets(
+    rawSteps,
+    activeBible,
+    activeStoryboard,
+  );
+
+  const spec = ASPECT_SPECS[params.aspectRatio];
+  const overviewMarkdown = [
+    `## 《${params.projectTitle}》 · StageCut 全链路制片总览`,
+    ``,
+    `> **全片规格锁死**：画幅 \`${params.aspectRatio}\` (${spec.width}×${spec.height}) · 帧率 \`${params.fps}fps\` · 胶片与影调 \`${nextFilmStock}\``,
+    ``,
+    `- **一句话故事核 (Logline)**：${activeBlueprint.logline}`,
+    `- **黄金前 3 秒钩子**：${activeBlueprint.openingHook3s}`,
+    `- **核心人物**：${activeBible.characters.map((c) => `${c.name}（${c.role ?? '主演'}）`).join('、')}`,
+    `- **主拍摄空间**：${activeBible.locations.map((l) => l.name).join('、')}`,
+  ].join('\n');
+
+  geminiBridgeHub.broadcastServerWs({
+    type: 'blueprint:updated',
+    projectId: params.projectId,
+    episodeId: params.episodeId,
+  });
+  if (hasBeatsPatch) {
+    geminiBridgeHub.broadcastServerWs({
+      type: 'bible:updated',
+      projectId: params.projectId,
+    });
+    geminiBridgeHub.broadcastServerWs({
+      type: 'storyboard:updated',
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+    });
+  }
+
+  return {
+    rebuiltSteps,
+    overviewMarkdown,
+    filmStockPrompt: nextFilmStock,
+    genre: nextGenre,
+    invalidatedCharacterIds,
+    invalidatedVariantKeys,
+    outlineOnly,
+  };
+}
+
+async function applyCoachStepReply(params: {
+  projectId: string;
+  projectTitle: string;
+  episodeId: string;
+  aspectRatio: AspectRatio;
+  fps: number;
+  session: GeminiCoachSession;
+  stepNumber: number;
+  rawMarkdown: string;
+  replaceTargetLessonOnManual?: boolean;
+  conversationUrl?: string;
+  sourceMode?: GeminiCoachSession['sourceMode'];
+}): Promise<GeminiCoachSession> {
+  const {
+    projectId,
+    projectTitle,
+    episodeId,
+    aspectRatio,
+    fps,
+    session,
+    stepNumber,
+    rawMarkdown,
+    replaceTargetLessonOnManual = false,
+    conversationUrl,
+    sourceMode,
+  } = params;
+
+  const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(rawMarkdown, stepNumber);
+  const patchResult = await applyBlueprintPatchFromReply({
+    projectId,
+    projectTitle,
+    episodeId,
+    aspectRatio,
+    fps,
+    session,
+    rawMarkdown,
+    allowRoadmapFence: replaceTargetLessonOnManual,
+  });
+
+  if (patchResult) {
+    const invalidatedCharSet = new Set(patchResult.invalidatedCharacterIds);
+    const invalidatedVarSet = new Set(patchResult.invalidatedVariantKeys);
+    const prevByNum = new Map(session.steps.map((s) => [s.stepNumber, s]));
+    if (patchResult.outlineOnly) {
+      const rebuiltStep2 = patchResult.rebuiltSteps.find((s) => s.stepNumber === 2);
+      if (rebuiltStep2) {
+        session.steps = session.steps.map((prevStep) => {
+          if (prevStep.stepNumber !== 2) return prevStep;
+          const rebuiltMap = new Map(rebuiltStep2.actions.map((a) => [a.id, a]));
+          const updatedActions = prevStep.actions.map((oldAct) => {
+            const fresh = rebuiltMap.get(oldAct.id);
+            return fresh ? { ...oldAct, promptOrCode: fresh.promptOrCode, title: fresh.title } : oldAct;
+          });
+          return {
+            ...prevStep,
+            summary: rebuiltStep2.summary,
+            lessonMarkdown: rebuiltStep2.lessonMarkdown,
+            actions: updatedActions,
+          };
+        });
+      }
+    } else {
+      session.steps = patchResult.rebuiltSteps.map((rebuilt) => {
+        const prev = prevByNum.get(rebuilt.stepNumber);
+        const prevActMap = new Map((prev?.actions ?? []).map((a) => [a.id, a]));
+        const rebuiltIds = new Set(rebuilt.actions.map((a) => a.id));
+        const mergedActions = rebuilt.actions.map((act) => {
+          const oldAct = prevActMap.get(act.id);
+          if (!oldAct) return act;
+          const charId = act.targetEntityId ?? '';
+          const isInvalidatedMaster =
+            act.targetRole === 'character_master' && invalidatedCharSet.has(charId);
+          const isInvalidatedGrid =
+            act.targetRole === 'character_grid' &&
+            (invalidatedCharSet.has(charId) ||
+              Array.from(invalidatedVarSet).some((k) => k.startsWith(`${charId}::`)));
+          if (isInvalidatedMaster || isInvalidatedGrid) {
+            const archived = new Set<string>(oldAct.candidatePaths ?? []);
+            if (oldAct.resultRelativePath && isRasterImagePath(oldAct.resultRelativePath)) {
+              archived.add(oldAct.resultRelativePath);
+            }
+            return {
+              ...act,
+              resultRelativePath: undefined,
+              candidatePaths: archived.size > 0 ? Array.from(archived) : undefined,
+              status: 'idle' as const,
+            };
+          }
+          return {
+            ...act,
+            resultRelativePath: act.resultRelativePath ?? oldAct.resultRelativePath,
+            candidatePaths: oldAct.candidatePaths ?? act.candidatePaths,
+            status:
+              act.resultRelativePath || oldAct.resultRelativePath
+                ? ('done' as const)
+                : act.status,
+          };
+        });
+        const customActions = (prev?.actions ?? []).filter((a) => !rebuiltIds.has(a.id));
+        return {
+          ...rebuilt,
+          status: prev?.status ?? (rebuilt.stepNumber === stepNumber ? 'active' : 'locked'),
+          turns: prev?.turns ? [...prev.turns] : [],
+          actions: [...mergedActions, ...customActions],
+        };
+      });
+    }
+    session.overviewMarkdown = patchResult.overviewMarkdown;
+    session.filmStockPrompt = patchResult.filmStockPrompt;
+    session.genre = patchResult.genre;
+  }
+
+  const targetIdx = session.steps.findIndex((s) => s.stepNumber === stepNumber);
+  if (targetIdx >= 0) {
+    const targetStep = session.steps[targetIdx]!;
+    if (targetStep.status === 'locked') {
+      targetStep.status = 'active';
+    }
+    targetStep.turns.push({
+      id: `turn_${randomUUID().slice(0, 8)}`,
+      role: 'gemini',
+      content: cleanMarkdown || '网页 Gemini 已完成本轮回复。',
+      createdAt: new Date().toISOString(),
+    });
+
+    if (!patchResult) {
+      if (replaceTargetLessonOnManual) {
+        targetStep.lessonMarkdown = cleanMarkdown || targetStep.lessonMarkdown;
+      } else if (/^(?:#{1,4}\s*)?(?:Step|第)/i.test(cleanMarkdown)) {
+        targetStep.lessonMarkdown = cleanMarkdown;
+      } else if (cleanMarkdown.length > 40) {
+        targetStep.lessonMarkdown = `${targetStep.lessonMarkdown}\n\n---\n### 导演追问修订与补充\n${cleanMarkdown}`;
+      }
+    }
+
+    if (parsedActions.length > 0) {
+      const [bible, storyboard] = await Promise.all([
+        projectStore.getBible(projectId),
+        projectStore.getStoryboard(projectId, episodeId),
+      ]);
+      const completedById = new Map(
+        targetStep.actions
+          .filter((a) => a.status === 'done' && a.resultRelativePath)
+          .map((a) => [a.id, a.resultRelativePath]),
+      );
+      const mergedActions = parsedActions.map((act) => {
+        const donePath = completedById.get(act.id);
+        return donePath
+          ? { ...act, status: 'done' as const, resultRelativePath: donePath }
+          : act;
+      });
+      const keptPrevious = targetStep.actions.filter(
+        (prev) => !mergedActions.some((na) => na.id === prev.id || na.title === prev.title),
+      );
+      targetStep.actions = reconcileActionsWithMaterializedAssets(
+        [{ ...targetStep, actions: [...keptPrevious, ...mergedActions] }],
+        bible,
+        storyboard,
+      )[0]!.actions;
+    }
+
+    session.steps[targetIdx] = targetStep;
+  }
+
+  if (conversationUrl) {
+    session.conversationUrl = conversationUrl;
+  }
+  if (sourceMode) {
+    session.sourceMode = sourceMode;
+  }
+  session.streamingStepNumber = undefined;
+  session.streamingMarkdown = undefined;
+  return session;
+}
+
 export async function askCoachInCurrentStep(
   projectId: string,
   opts: AskCoachOptions,
@@ -1975,6 +2894,11 @@ export async function askCoachInCurrentStep(
     createdAt: new Date().toISOString(),
   });
 
+  const [currentBlueprint, currentBible] = await Promise.all([
+    getStoryBlueprint(project.id, episodeId).catch(() => null),
+    projectStore.getBible(project.id).catch(() => null),
+  ]);
+
   if (geminiBridgeHub.isBridgeConnected()) {
     session.streamingStepNumber = step.stepNumber;
     session.streamingMarkdown = '';
@@ -1989,6 +2913,8 @@ export async function askCoachInCurrentStep(
       session: savedBeforeStream,
       step,
       question,
+      blueprint: currentBlueprint,
+      bible: currentBible,
     });
 
     const runGeminiTurn = async (): Promise<GeminiCoachSession> => {
@@ -2038,63 +2964,23 @@ export async function askCoachInCurrentStep(
       }
 
       const latest = (await getCoachSession(project.id, episodeId)) ?? savedBeforeStream;
-      const targetIdx = latest.steps.findIndex((s) => s.stepNumber === step.stepNumber);
-      const targetStep = targetIdx >= 0 ? latest.steps[targetIdx]! : step;
-
-      const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(
-        webResult.markdown || '网页 Gemini 已完成本轮回复。',
-        targetStep.stepNumber,
-      );
-
-      targetStep.turns.push({
-        id: `turn_${randomUUID().slice(0, 8)}`,
-        role: 'gemini',
-        content: cleanMarkdown,
-        createdAt: new Date().toISOString(),
+      await applyCoachStepReply({
+        projectId: project.id,
+        projectTitle: project.title,
+        episodeId,
+        aspectRatio: project.aspectRatio,
+        fps: project.fps || 24,
+        session: latest,
+        stepNumber: step.stepNumber,
+        rawMarkdown: webResult.markdown || '网页 Gemini 已完成本轮回复。',
+        conversationUrl: webResult.conversationUrl,
+        sourceMode: 'gemini_web',
       });
-
-      if (/^(?:#{1,4}\s*)?(?:Step|第)/i.test(cleanMarkdown)) {
-        targetStep.lessonMarkdown = cleanMarkdown;
-      } else if (cleanMarkdown.length > 40) {
-        targetStep.lessonMarkdown = `${targetStep.lessonMarkdown}\n\n---\n### 导演追问修订与补充\n${cleanMarkdown}`;
-      }
-
-      if (parsedActions.length > 0) {
-        const [bible, storyboard] = await Promise.all([
-          projectStore.getBible(project.id),
-          projectStore.getStoryboard(project.id, episodeId),
-        ]);
-        const completedById = new Map(
-          targetStep.actions
-            .filter((a) => a.status === 'done' && a.resultRelativePath)
-            .map((a) => [a.id, a.resultRelativePath]),
-        );
-        const mergedActions = parsedActions.map((act) => {
-          const donePath = completedById.get(act.id);
-          return donePath ? { ...act, status: 'done' as const, resultRelativePath: donePath } : act;
-        });
-        const keptPrevious = targetStep.actions.filter(
-          (prev) => !mergedActions.some((na) => na.id === prev.id || na.title === prev.title),
-        );
-        targetStep.actions = reconcileActionsWithMaterializedAssets(
-          [{ ...targetStep, actions: [...keptPrevious, ...mergedActions] }],
-          bible,
-          storyboard,
-        )[0]!.actions;
-      }
-
-      latest.conversationUrl = webResult.conversationUrl ?? latest.conversationUrl;
-      latest.sourceMode = 'gemini_web';
-      latest.streamingStepNumber = undefined;
-      latest.streamingMarkdown = undefined;
-      if (targetIdx >= 0) {
-        latest.steps[targetIdx] = targetStep;
-      }
 
       const updated = await saveCoachSession(latest);
       geminiBridgeHub.updateConnectorJob(job.id, {
         status: 'completed',
-        progressText: `Step ${targetStep.stepNumber} 回复已同步`,
+        progressText: `Step ${step.stepNumber} 回复已同步`,
       });
       geminiBridgeHub.broadcastServerWs({
         type: 'coach:updated',
@@ -2106,7 +2992,7 @@ export async function askCoachInCurrentStep(
         projectId: project.id,
         episodeId,
         payload: {
-          stepNumber: targetStep.stepNumber,
+          stepNumber: step.stepNumber,
           conversationUrl: updated.conversationUrl,
         },
       });
@@ -2122,7 +3008,13 @@ export async function askCoachInCurrentStep(
   }
 
   // Offline / Local Ollama Fallback
-  const ollamaPrompt = buildGeminiAskPrompt({ session, step, question });
+  const ollamaPrompt = buildGeminiAskPrompt({
+    session,
+    step,
+    question,
+    blueprint: currentBlueprint,
+    bible: currentBible,
+  });
   const ollamaAnswer = await tryOllamaCoachReply(ollamaPrompt);
   const offlineReply =
     ollamaAnswer ??
@@ -2132,18 +3024,28 @@ export async function askCoachInCurrentStep(
       `当前浏览器扩展尚未连线网页 Gemini（${geminiBridgeHub.getBridgeStatus().extensionDirPath}），您可参考本步现有标准行动卡继续执行，或加载 Chrome/Edge 桥接扩展后再次发送以获得网页 Gemini 的实时深度推演与一键生图。`,
     ].join('\n');
 
-  step.turns.push({
-    id: `turn_${randomUUID().slice(0, 8)}`,
-    role: 'gemini',
-    content: offlineReply,
-    createdAt: new Date().toISOString(),
-  });
   if (ollamaAnswer) {
-    step.lessonMarkdown = `${step.lessonMarkdown}\n\n---\n### 本地 Ollama 补充解答\n${ollamaAnswer}`;
+    await applyCoachStepReply({
+      projectId: project.id,
+      projectTitle: project.title,
+      episodeId,
+      aspectRatio: project.aspectRatio,
+      fps: project.fps || 24,
+      session,
+      stepNumber: step.stepNumber,
+      rawMarkdown: ollamaAnswer,
+    });
+  } else {
+    step.turns.push({
+      id: `turn_${randomUUID().slice(0, 8)}`,
+      role: 'gemini',
+      content: offlineReply,
+      createdAt: new Date().toISOString(),
+    });
+    session.streamingStepNumber = undefined;
+    session.streamingMarkdown = undefined;
+    session.steps[stepIdx] = step;
   }
-  session.streamingStepNumber = undefined;
-  session.streamingMarkdown = undefined;
-  session.steps[stepIdx] = step;
 
   const updated = await saveCoachSession(session);
   geminiBridgeHub.broadcastServerWs({
@@ -2410,34 +3312,19 @@ export async function importManualStepReply(
     throw new Error(`Step ${targetStepNumber} not found`);
   }
 
-  const step = session.steps[stepIdx]!;
-  if (step.status === 'locked') {
-    step.status = 'active';
-  }
-  session.activeStepNumber = step.stepNumber;
-
-  const { cleanMarkdown, parsedActions } = parseStepReplyMarkdown(rawMarkdown, step.stepNumber);
-  step.lessonMarkdown = cleanMarkdown || step.lessonMarkdown;
-  step.turns.push({
-    id: `turn_${randomUUID().slice(0, 8)}`,
-    role: 'gemini',
-    content: cleanMarkdown || rawMarkdown,
-    createdAt: new Date().toISOString(),
+  session.activeStepNumber = session.steps[stepIdx]!.stepNumber;
+  await applyCoachStepReply({
+    projectId: project.id,
+    projectTitle: project.title,
+    episodeId,
+    aspectRatio: project.aspectRatio,
+    fps: project.fps || 24,
+    session,
+    stepNumber: targetStepNumber,
+    rawMarkdown,
+    replaceTargetLessonOnManual: true,
   });
 
-  if (parsedActions.length > 0) {
-    const [bible, storyboard] = await Promise.all([
-      projectStore.getBible(project.id),
-      projectStore.getStoryboard(project.id, episodeId),
-    ]);
-    step.actions = reconcileActionsWithMaterializedAssets(
-      [{ ...step, actions: parsedActions }],
-      bible,
-      storyboard,
-    )[0]!.actions;
-  }
-
-  session.steps[stepIdx] = step;
   const saved = await saveCoachSession(session);
   geminiBridgeHub.broadcastServerWs({
     type: 'coach:updated',
@@ -2448,7 +3335,7 @@ export async function importManualStepReply(
     type: 'gemini:turn_done',
     projectId: project.id,
     episodeId,
-    payload: { stepNumber: step.stepNumber },
+    payload: { stepNumber: targetStepNumber },
   });
   return saved;
 }
@@ -2464,68 +3351,44 @@ export async function collectAutoReferencePaths(params: {
   action: CoachStepActionCard;
 }): Promise<string[]> {
   const { projectDir, bible, storyboard, action } = params;
-  const refs = new Set<string>();
-
-  for (const p of action.referencePaths ?? []) {
-    if (isRasterImagePath(p)) {
-      refs.add(p.replace(/\\/g, '/'));
-    }
-  }
+  const resolved = resolveAutoReferenceItems({
+    action,
+    bible,
+    storyboard,
+    maxCount: 6,
+  });
+  const refs = new Set<string>(resolved.map((item) => item.path));
 
   const role = action.targetRole ?? 'general';
-  if (role === 'character_grid' && action.targetEntityId) {
-    const ch = bible.characters.find((c) => c.id === action.targetEntityId);
-    if (ch && isRasterImagePath(ch.masterImage)) {
-      refs.add(ch.masterImage!);
-    }
-  }
-
-  if (role === 'shot_keyframe_a' || role === 'shot_keyframe_b') {
+  if ((role === 'shot_keyframe_a' || role === 'shot_keyframe_b') && refs.size < 6) {
+    // Include only user-uploaded extra reference images (never sweep invalidated/archived master faces from character/location dirs)
+    const archivedHistoricalPaths = new Set<string>();
     for (const ch of bible.characters) {
-      if (isRasterImagePath(ch.masterImage)) refs.add(ch.masterImage!);
+      for (const c of ch.masterCandidates ?? []) {
+        if (c.path && c.path !== ch.masterImage) archivedHistoricalPaths.add(c.path);
+      }
       for (const v of ch.variants) {
-        if (isRasterImagePath(v.gridImage2x2)) refs.add(v.gridImage2x2!);
+        for (const c of v.gridCandidates ?? []) {
+          if (c.path && c.path !== v.gridImage2x2) archivedHistoricalPaths.add(c.path);
+        }
       }
     }
-    for (const loc of bible.locations) {
-      if (isRasterImagePath(loc.conceptImage)) refs.add(loc.conceptImage!);
-    }
-    for (const prop of bible.props) {
-      if (isRasterImagePath(prop.referenceImage)) refs.add(prop.referenceImage!);
-    }
-
-    // Also include raster master images stored in `02_角色与场景母版/**` (with legacy fallback)
-    const masterRelDirs = [
-      STUDIO_DIRS.mastersCharacters,
-      STUDIO_DIRS.mastersLocations,
-      STUDIO_DIRS.mastersProps,
-      STUDIO_DIRS.mastersUploads,
-      '01_Ingredients_Masters',
-    ];
+    const masterRelDirs = [STUDIO_DIRS.mastersUploads, '01_Ingredients_Masters'];
     for (const relDir of masterRelDirs) {
       const absDir = path.join(projectDir, ...relDir.split('/'));
       try {
         const files = await fs.readdir(absDir, { withFileTypes: true });
         for (const f of files) {
+          if (refs.size >= 6) break;
           if (f.isFile() && isRasterImagePath(f.name)) {
-            refs.add(path.posix.join(relDir, f.name));
+            const relPosix = path.posix.join(relDir, f.name);
+            if (!archivedHistoricalPaths.has(relPosix)) {
+              refs.add(relPosix);
+            }
           }
         }
       } catch {
         // ignore if directory missing
-      }
-    }
-
-    // For Frame B, also include the matching shot's active Frame A image for strict continuity
-    if (role === 'shot_keyframe_b') {
-      const matchedShot = findMatchingShotForAction(storyboard, action);
-      if (matchedShot) {
-        const activeA =
-          matchedShot.keyframeACandidates.find((c) => c.id === matchedShot.activeKeyframeAId) ??
-          matchedShot.keyframeACandidates[0];
-        if (activeA && isRasterImagePath(activeA.path)) {
-          refs.add(activeA.path);
-        }
       }
     }
   }
@@ -2567,6 +3430,7 @@ export async function readAttachmentsFromRelativePaths(
         fileName: path.basename(absPath),
         mimeType: getMimeTypeForImage(absPath),
         dataBase64: buf.toString('base64'),
+        localPath: absPath,
       });
     } catch {
       // skip missing reference files
@@ -2965,11 +3829,12 @@ export async function refreshCoachStepsFromWorkspace(
     colabDrivePath,
   });
 
-  // Merge preserved turns, status, and generated candidatePaths from previous session
+  // Merge preserved turns, status, custom action cards, and generated candidatePaths from previous session
   const prevByNum = new Map((existingSession?.steps ?? []).map((s) => [s.stepNumber, s]));
   const mergedSteps: CoachStepNode[] = rebuiltSteps.map((step) => {
     const prev = prevByNum.get(step.stepNumber);
     const prevActMap = new Map((prev?.actions ?? []).map((a) => [a.id, a]));
+    const rebuiltIds = new Set(step.actions.map((a) => a.id));
     const mergedActions = step.actions.map((act) => {
       const oldAct = prevActMap.get(act.id);
       if (!oldAct) return act;
@@ -2980,10 +3845,11 @@ export async function refreshCoachStepsFromWorkspace(
         status: act.resultRelativePath || oldAct.resultRelativePath ? ('done' as const) : act.status,
       };
     });
+    const customActions = (prev?.actions ?? []).filter((a) => !rebuiltIds.has(a.id));
     return {
       ...step,
-      status: prev?.status === 'completed' ? 'completed' : 'active',
-      actions: mergedActions,
+      status: prev?.status ?? 'active',
+      actions: [...mergedActions, ...customActions],
       turns: prev?.turns && prev.turns.length > 0 ? prev.turns : step.turns,
     };
   });
@@ -3028,4 +3894,235 @@ export async function refreshCoachStepsFromWorkspace(
   });
 
   return saved;
+}
+
+const ASPECT_RATIO_TOKEN_RE = /(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])/gi;
+
+const projectAspectLocks = new Map<string, Promise<void>>();
+
+function withProjectAspectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const key = projectStore.sanitizeSlug(projectId);
+  const prev = projectAspectLocks.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  projectAspectLocks.set(key, tail);
+  void tail.finally(() => {
+    if (projectAspectLocks.get(key) === tail) {
+      projectAspectLocks.delete(key);
+    }
+  });
+  return next;
+}
+
+/**
+ * Rewrites embedded aspect ratio and pixel-dimension declarations in prompts/Markdown
+ * to match the project's active `aspectRatio`.
+ */
+export function alignPromptAspectRatio(prompt: string, aspectRatio: AspectRatio): string {
+  if (!prompt) return prompt;
+  const spec = ASPECT_SPECS[aspectRatio];
+  return prompt
+    .replace(
+      /(\[Veo\s+3\.1\s*·\s*)(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])(?:\s*\(\s*\d+\s*([x×])\s*\d+\s*\))?/gi,
+      (_m, prefix: string, sep?: string) =>
+        `${prefix}${aspectRatio} (${spec.width}${sep ?? 'x'}${spec.height})`,
+    )
+    .replace(
+      /\b(Aspect\s+Ratio)\s*(:)?\s*(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])(?:\s*\(\s*\d+\s*([x×])\s*\d+\s*\))?/gi,
+      (_m, label: string, colon?: string, sep?: string) => {
+        if (colon) {
+          return `${label}: ${aspectRatio} (${spec.width}${sep ?? 'x'}${spec.height})`;
+        }
+        if (sep) {
+          return `${label} ${aspectRatio} (${spec.width}${sep}${spec.height})`;
+        }
+        return `${label} ${aspectRatio}`;
+      },
+    )
+    .replace(
+      /(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])(?=\s*,?\s*24\s*fps\b)/gi,
+      aspectRatio,
+    )
+    .replace(
+      /(\[Optical Lens[^\]]*?,\s*)(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])/gi,
+      `$1${aspectRatio}`,
+    )
+    .replace(
+      /画幅\s*([`']?)(?<![\d:])(?:9:16|16:9|2\.39:1)(?![\d:])\1(?:\s*\(\s*\d+\s*[x×]\s*\d+\s*\))?/gi,
+      (_m, quote: string) => `画幅 ${quote}${aspectRatio}${quote} (${spec.width}×${spec.height})`,
+    );
+}
+
+function alignBlueprintCopyAspectRatio(text: string, aspectRatio: AspectRatio): string {
+  if (!text) return text;
+  const spec = ASPECT_SPECS[aspectRatio];
+  return alignPromptAspectRatio(text, aspectRatio)
+    .replace(
+      /(?<![\d:])(?:1080×1920|1920×1080|1920×804|1080x1920|1920x1080|1920x804)(?!\d)/g,
+      `${spec.width}×${spec.height}`,
+    )
+    .replace(
+      new RegExp(`${ASPECT_RATIO_TOKEN_RE.source}(?=\\s*[\`）)]*(?:\\s*（[^）]*）)?\\s*(?:原生生成|（4\\s*像素|·))`, 'gi'),
+      aspectRatio,
+    );
+}
+
+/**
+ * Cascades a project-level `aspectRatio` change across all existing episodes in-place:
+ * 1. Recomputes preset 180°-safe camera rigs in existing `stage_layout.json` files (preserving custom cameras & fixtures)
+ * 2. Updates `shot.veoPrompt` in `storyboard.json` without touching existing renders/takes
+ * 3. Updates technical-lock text in existing `story_blueprint.json` files
+ * 4. Updates existing `gemini_coach.json` prompts & overview in-place (preserving custom action cards & step statuses)
+ */
+export async function cascadeProjectAspectRatioChange(projectId: string): Promise<void> {
+  return withProjectAspectLock(projectId, async () => {
+    const project = await projectStore.getProject(projectId);
+    if (!project) return;
+
+    const epIds =
+      project.episodes.length > 0
+        ? project.episodes.map((ep) => ep.id)
+        : [project.defaultEpisodeId || 'ep01'];
+
+    for (const epId of epIds) {
+      const safeEp = projectStore.sanitizeSlug(epId, 'ep01');
+
+      // 1. Update Storyboard `veoPrompt` in-place via serialized write lock
+      const storyboardChanged = await projectStore.updateStoryboard(project.id, safeEp, (board) => {
+        let changed = false;
+        for (const shot of board.shots) {
+          const nextPrompt = alignPromptAspectRatio(shot.veoPrompt, project.aspectRatio);
+          if (nextPrompt !== shot.veoPrompt) {
+            shot.veoPrompt = nextPrompt;
+            changed = true;
+          }
+        }
+        return changed;
+      });
+      if (storyboardChanged) {
+        geminiBridgeHub.broadcastServerWs({
+          type: 'storyboard:updated',
+          projectId: project.id,
+          episodeId: safeEp,
+        });
+      }
+
+      // 2. Recompute ONLY preset cameras on any existing `stage_layout.json` while preserving custom cameras & fixtures
+      const storyboard = await projectStore.getStoryboard(project.id, safeEp);
+      const sceneIds = Array.from(
+        new Set(storyboard.scenes.length > 0 ? storyboard.scenes.map((sc) => sc.id) : ['sc01']),
+      );
+      const projDir = projectStore.getProjectDir(project.id);
+      for (const rawSceneId of sceneIds) {
+        const safeSc = projectStore.sanitizeSlug(rawSceneId, 'sc01');
+        const hasLayout =
+          (await pathExists(projectStore.getStageLayoutJsonPath(project.id, safeEp, safeSc))) ||
+          (await pathExists(path.join(projDir, 'episodes', safeEp, 'scenes', safeSc, 'stage_layout.json'))) ||
+          (await pathExists(path.join(projDir, 'scenes', safeSc, 'stage_layout.json')));
+        if (!hasLayout) continue;
+
+        const stageLayout = await projectStore.getStageLayout(project.id, safeEp, safeSc);
+        if (stageLayout.actors.length === 0 && stageLayout.cameras.length === 0) continue;
+
+        const actorA = stageLayout.actors[0] ?? {
+          position: [-1, 0, 0] as [number, number, number],
+          heightCm: 178,
+        };
+        const actorB = stageLayout.actors[1] ?? {
+          position: [1, 0, 0] as [number, number, number],
+          heightCm: 168,
+        };
+        const rig180 = compute180DegreeRig(actorA, actorB, stageLayout.safeSideSign || 1, {
+          roomPreset: stageLayout.roomPreset,
+          fixtures: stageLayout.fixtures,
+          aspectRatio: project.aspectRatio,
+        });
+        const rigById = new Map(rig180.cameras.map((cam) => [cam.id, cam]));
+        const nextCameras =
+          stageLayout.cameras.length > 0
+            ? stageLayout.cameras.map((cam) => rigById.get(cam.id) ?? cam)
+            : rig180.cameras;
+
+        await projectStore.saveStageLayout(project.id, safeEp, safeSc, {
+          ...stageLayout,
+          cameras: nextCameras,
+        });
+        geminiBridgeHub.broadcastServerWs({
+          type: 'stage_layout:updated',
+          projectId: project.id,
+          episodeId: safeEp,
+          sceneId: safeSc,
+        });
+      }
+
+      // 3. Update existing `story_blueprint.json` without synthesizing missing ones
+      const sysBpPath = path.join(projectStore.getSystemDir(project.id), 'episodes', safeEp, 'story_blueprint.json');
+      const legacyBpPath = path.join(projDir, 'episodes', safeEp, 'story_blueprint.json');
+      const legacyRootBpPath =
+        safeEp === project.defaultEpisodeId ? path.join(projDir, 'story_blueprint.json') : '';
+      const hasBlueprint =
+        (await pathExists(sysBpPath)) ||
+        (await pathExists(legacyBpPath)) ||
+        (Boolean(legacyRootBpPath) && (await pathExists(legacyRootBpPath)));
+      if (hasBlueprint) {
+        const bp = await getStoryBlueprint(project.id, safeEp);
+        const nextSop = bp.sopMarkdown
+          ? alignBlueprintCopyAspectRatio(bp.sopMarkdown, project.aspectRatio)
+          : undefined;
+        const nextSteps = bp.masterSopSteps?.map((step) => ({
+          ...step,
+          whyExplanation: alignBlueprintCopyAspectRatio(step.whyExplanation ?? '', project.aspectRatio),
+        }));
+        await saveStoryBlueprint(
+          project.id,
+          {
+            ...bp,
+            sopMarkdown: nextSop,
+            masterSopSteps: nextSteps,
+          },
+          safeEp,
+        );
+        geminiBridgeHub.broadcastServerWs({
+          type: 'blueprint:updated',
+          projectId: project.id,
+          episodeId: safeEp,
+        });
+      }
+
+      // 4. Update existing `gemini_coach.json` in-place (preserving custom actions & locked/completed step statuses)
+      const existingCoach = await getCoachSession(project.id, safeEp);
+      if (existingCoach) {
+        const updatedSession: GeminiCoachSession = {
+          ...existingCoach,
+          aspectRatio: project.aspectRatio,
+          overviewMarkdown: alignBlueprintCopyAspectRatio(
+            existingCoach.overviewMarkdown,
+            project.aspectRatio,
+          ),
+          steps: existingCoach.steps.map((step) => ({
+            ...step,
+            summary: alignBlueprintCopyAspectRatio(step.summary, project.aspectRatio),
+            lessonMarkdown: alignBlueprintCopyAspectRatio(step.lessonMarkdown, project.aspectRatio),
+            acceptanceCriteria: step.acceptanceCriteria.map((c) =>
+              alignBlueprintCopyAspectRatio(c, project.aspectRatio),
+            ),
+            actions: step.actions.map((act) => ({
+              ...act,
+              promptOrCode: alignPromptAspectRatio(act.promptOrCode, project.aspectRatio),
+            })),
+          })),
+          updatedAt: new Date().toISOString(),
+        };
+        await saveCoachSession(updatedSession);
+        geminiBridgeHub.broadcastServerWs({
+          type: 'coach:updated',
+          projectId: project.id,
+          episodeId: safeEp,
+        });
+      }
+    }
+  });
 }

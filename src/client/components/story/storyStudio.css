@@ -2156,8 +2156,13 @@ input.sc-visually-hidden:focus-visible + .sc-story-option-pill {
   display: inline-flex;
   flex-direction: column;
   gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
   text-decoration: none;
   max-width: 180px;
+  cursor: zoom-in;
 }
 
 .sc-coach-turn__thumb-link img {
@@ -2283,12 +2288,37 @@ input.sc-visually-hidden:focus-visible + .sc-story-option-pill {
   overflow-wrap: anywhere;
 }
 
+.sc-coach-ref-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
 .sc-coach-ref-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+}
+
+.sc-coach-ref-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sc-coach-ref-row__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .sc-coach-ref-row__label {
@@ -2300,8 +2330,117 @@ input.sc-visually-hidden:focus-visible + .sc-story-option-pill {
 .sc-coach-ref-row__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+}
+
+.sc-coach-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated, var(--bg-canvas));
+  max-width: 100%;
+  transition: border-color 140ms var(--ease-apple, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color 140ms var(--ease-apple, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.sc-coach-ref-chip:hover {
+  border-color: var(--border-strong, var(--accent));
+}
+
+.sc-coach-ref-chip__preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px 1px 1px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: zoom-in;
+  min-width: 0;
+}
+
+.sc-coach-ref-chip__thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.14));
+}
+
+.sc-coach-ref-chip__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.sc-coach-ref-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted, var(--text-secondary));
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sc-coach-ref-chip__remove:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+
+.sc-coach-ref-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated, var(--bg-canvas));
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sc-coach-ref-add-btn:hover {
+  border-color: var(--accent);
+}
+
+.sc-coach-ref-chip--addable {
+  padding: 3px 8px 3px 3px;
+  gap: 6px;
+  cursor: pointer;
+  border-style: dashed;
+}
+
+.sc-coach-ref-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.sc-coach-ref-picker__hint,
+.sc-coach-ref-empty {
+  font-size: 11.5px;
+  color: var(--text-secondary);
 }
 
 .sc-coach-blockout-opt {
@@ -2723,9 +2862,20 @@ input.sc-visually-hidden:focus-visible + .sc-story-option-pill {
 }
 
 .sc-cand-tile__zoom {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 4px;
   color: var(--optical);
-  text-decoration: none;
+  font-size: 11px;
   font-weight: 600;
+  cursor: zoom-in;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sc-cand-tile__zoom:hover {
+  background: rgba(56, 189, 248, 0.14);
 }
 
 .sc-cand-tile__del {

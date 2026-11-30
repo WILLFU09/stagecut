@@ -49,6 +49,7 @@ import {
 } from '../services/storyDirectorService';
 import {
   getProjectDriveSyncStatus,
+  openLocalProjectFolder,
   openProjectGoogleDriveFolder,
   resolveProjectColabDrivePath,
   syncProjectToGoogleDrive,
@@ -762,6 +763,22 @@ export function registerM6Story(ctx: ServerContext): void {
             ? 400
             : 500;
         res.status(code).json({ error: message });
+      }
+    },
+  );
+
+  app.post(
+    '/api/projects/:id/open-local-folder',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const body = asRecord(req.body);
+        const subDir = asOptionalString(body.subDir);
+        const result = await openLocalProjectFolder(projectId, subDir);
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
       }
     },
   );

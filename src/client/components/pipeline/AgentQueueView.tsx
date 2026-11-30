@@ -36,6 +36,7 @@ import {
 } from '../../api';
 import { useI18n } from '../../i18n';
 import { ConfirmDangerButton } from '../ConfirmDangerButton';
+import { useImageZoom } from '../ImageZoomLightbox';
 import './pipeline.css';
 import {
   clearIngestFocusApi,
@@ -153,6 +154,7 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
 }) => {
   const { lang } = useI18n();
   const isZh = lang === 'zh';
+  const { openSingleImage } = useImageZoom();
 
   const [localQueue, setLocalQueue] = useState<AgentQueueFile | null>(queue);
   const [localStoryboard, setLocalStoryboard] = useState<Storyboard | null>(storyboard ?? null);
@@ -875,9 +877,28 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
 
                 {isImageOut && previewPath ? (
                   <div style={{ width: 180 }}>
-                    <div className="sc-media-frame">
+                    <button
+                      type="button"
+                      className="sc-media-frame"
+                      style={{
+                        cursor: 'zoom-in',
+                        width: '100%',
+                        padding: 0,
+                        border: 0,
+                        background: 'transparent',
+                        display: 'block',
+                      }}
+                      aria-label={task.title}
+                      onClick={() =>
+                        openSingleImage({
+                          url: toMediaUrl(projectId, previewPath),
+                          title: task.title,
+                          downloadName: previewPath.split('/').pop(),
+                        })
+                      }
+                    >
                       <img src={toMediaUrl(projectId, previewPath)} alt={task.title} />
-                    </div>
+                    </button>
                   </div>
                 ) : null}
 

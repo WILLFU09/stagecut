@@ -21,6 +21,7 @@ import {
   type StageLayout,
   type Storyboard,
 } from '../../shared/types';
+import { cascadeProjectAspectRatioChange } from './geminiCoachService';
 import * as projectStore from './projectStore';
 
 export type WorkshopMode = 'idea2drama' | 'novel2drama';
@@ -756,6 +757,10 @@ export async function runScriptWorkshop(
       episodes: nextEpisodes,
       defaultEpisodeId: targetEpisodeId,
     })) ?? project;
+
+  if (effectiveAspect !== project.aspectRatio) {
+    await cascadeProjectAspectRatioChange(updatedProject.id);
+  }
 
   // Ensure clean 01~07 + 99_系统工程档案 directories exist sequentially (Google DriveFS safe)
   await projectStore.ensureProjectDirectoryTree(project.id, targetEpisodeId, 'sc01');

@@ -7,11 +7,13 @@ import {
   Star,
   Trash2,
   Upload,
+  ZoomIn,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
 import type { AspectRatio, MediaCandidate, VideoCandidate } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
+import { useImageZoom, type ZoomGalleryItem } from '../ImageZoomLightbox';
 import { formatCandidateSourceLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
 
@@ -29,7 +31,7 @@ export interface CandidateSlotStripProps {
   kind: CandidateSlotKind;
   candidates: readonly UnifiedCandidateItem[];
   activeId?: string;
-  onActivate: (candidateId: string) => void;
+  onActivate: (candidateId: string) => Promise<boolean | void> | boolean | void;
   onRemove: (candidateId: string) => void;
   onUploadFile: (file: File) => Promise<void>;
   onQueueRedraw: () => void;
@@ -49,6 +51,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
   onErrorNotify,
 }) => {
   const { lang, m2t } = useM2I18n();
+  const { openImageZoom } = useImageZoom();
   const aspectSpec = ASPECT_SPECS[aspectRatio];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const redrawTimerRef = useRef<number | null>(null);
@@ -136,12 +139,38 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
     return Math.abs(ratio - aspectSpec.aspectNum) > 0.08;
   };
 
+  const openCandidateZoom = (targetId: string): void => {
+    const imageCandidates = candidates.filter((c) => kind !== 'video' && !isVideoCandidate(c));
+    if (imageCandidates.length === 0) return;
+    const gallery: ZoomGalleryItem[] = imageCandidates.map((cand, idx) => ({
+      url: toMediaUrl(projectId, cand.path),
+      title: `${slotTitle} · v${idx + 1}`,
+      subtitle: formatCandidateSourceLabel(cand.source, lang),
+      downloadName: cand.path.split('/').pop(),
+      isActiveTake: cand.id === activeId,
+      onSelectAsActive: () => onActivate(cand.id),
+    }));
+    const initialIndex = Math.max(
+      0,
+      imageCandidates.findIndex((c) => c.id === targetId),
+    );
+    openImageZoom({ items: gallery, initialIndex });
+  };
+
   const renderPreviewMedia = (item: UnifiedCandidateItem): React.ReactNode => {
     const url = toMediaUrl(projectId, item.path);
     if (kind === 'video' || isVideoCandidate(item)) {
       return <video src={url} controls preload="metadata" />;
     }
-    return <img src={url} alt={item.id} loading="lazy" />;
+    return (
+      <img
+        src={url}
+        alt={item.id}
+        loading="lazy"
+        style={{ cursor: 'zoom-in' }}
+        onClick={() => openCandidateZoom(item.id)}
+      />
+    );
   };
 
   return (
@@ -255,28 +284,40 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                 {renderPreviewMedia(pane.selected)}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                   {formatCandidateSourceLabel(pane.selected.source, lang)}
                   {isVideoCandidate(pane.selected)
                     ? ` · ${pane.selected.durationSec.toFixed(1)}s`
                     : ''}
                 </span>
-                {pane.selected.id === activeId ? (
-                  <span className="sc-badge sc-badge--ready">
-                    <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{m2t('badgeActiveTake')}</span>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--primary sc-btn--sm"
-                    onClick={() => onActivate(pane.selected.id)}
-                  >
-                    <Star size={12} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{m2t('btnSetActiveTake')}</span>
-                  </button>
-                )}
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {kind !== 'video' && !isVideoCandidate(pane.selected) ? (
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => openCandidateZoom(pane.selected.id)}
+                    >
+                      <ZoomIn size={12} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{lang === 'zh' ? '看原图' : 'Zoom'}</span>
+                    </button>
+                  ) : null}
+                  {pane.selected.id === activeId ? (
+                    <span className="sc-badge sc-badge--ready">
+                      <CheckCircle2 size={11} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{m2t('badgeActiveTake')}</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--primary sc-btn--sm"
+                      onClick={() => onActivate(pane.selected.id)}
+                    >
+                      <Star size={12} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{m2t('btnSetActiveTake')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -351,6 +392,18 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                   </span>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    {kind !== 'video' && !isVideoCandidate(item) ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--ghost sc-btn--sm"
+                        title={lang === 'zh' ? '全屏放大查看原图' : 'Zoom full-resolution image'}
+                        onClick={() => openCandidateZoom(item.id)}
+                      >
+                        <ZoomIn size={12} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{lang === 'zh' ? '看原图' : 'Zoom'}</span>
+                      </button>
+                    ) : null}
+
                     {!isActive && !isConfirming ? (
                       <button
                         type="button"

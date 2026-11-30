@@ -20,6 +20,7 @@ import {
   attachGeminiBridgeHub,
   isGeminiBridgeSocketRequest,
 } from './services/geminiBridgeHub';
+import { cascadeProjectAspectRatioChange } from './services/geminiCoachService';
 import { getCachedHardwareProfile, probeHardware } from './services/hardwareProfiler';
 import * as projectStore from './services/projectStore';
 
@@ -301,10 +302,15 @@ export async function createStageCutServer(
       string,
       unknown
     >;
+    const prevProject = await projectStore.getProject(projectId);
     const updated = await projectStore.updateProject(projectId, patch);
     if (!updated) {
       res.status(404).json({ error: `Project not found: ${projectId}` });
       return;
+    }
+    const aspectExplicit = isAspectRatio(patch.aspectRatio);
+    if (aspectExplicit || (prevProject && prevProject.aspectRatio !== updated.aspectRatio)) {
+      await cascadeProjectAspectRatioChange(updated.id);
     }
     broadcastWs({ type: 'project:updated', projectId: updated.id });
     res.json(updated);

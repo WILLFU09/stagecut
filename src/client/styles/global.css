@@ -1647,6 +1647,177 @@ dialog::backdrop {
 }
 
 /* ============================================================================
+   Unified Native <dialog> Full-Resolution Image Zoom & Pan Lightbox
+   ============================================================================ */
+
+dialog.sc-zoom-dialog {
+  width: min(96vw, 1520px);
+  max-width: min(96vw, 1520px);
+  height: min(92dvh, 980px);
+  max-height: min(92dvh, 980px);
+  overflow: hidden;
+}
+
+.sc-zoom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-card-header);
+  flex-shrink: 0;
+}
+
+.sc-zoom-toolbar__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-zoom-toolbar__title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(44vw, 480px);
+}
+
+.sc-zoom-toolbar__sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sc-zoom-toolbar__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sc-zoom-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.sc-zoom-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  background: #0d1016;
+  user-select: none;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.sc-zoom-stage[data-zoomed='true'] {
+  cursor: grab;
+}
+
+.sc-zoom-stage[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.sc-zoom-stage__img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform var(--dur-base) var(--ease-apple-spring);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.sc-zoom-stage[data-dragging='true'] .sc-zoom-stage__img {
+  transition: none;
+}
+
+.sc-zoom-nav {
+  position: absolute;
+  top: 50%;
+  transform: translate3d(0, -50%, 0);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 20, 28, 0.72);
+  color: #f8fafc;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: background-color var(--dur-fast) var(--ease-apple-out),
+    transform var(--dur-fast) var(--ease-apple-press);
+}
+
+.sc-zoom-nav:hover {
+  background: rgba(30, 38, 52, 0.92);
+}
+
+.sc-zoom-nav:active {
+  transform: translate3d(0, -50%, 0) scale(0.94);
+}
+
+.sc-zoom-nav--prev { left: 14px; }
+.sc-zoom-nav--next { right: 14px; }
+
+.sc-zoom-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translate3d(-50%, 0, 0);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 18, 24, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(241, 245, 249, 0.88);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+@media (max-width: 680px) {
+  dialog.sc-zoom-dialog {
+    width: 100%;
+    max-width: 100%;
+    height: 94dvh;
+    max-height: 94dvh;
+  }
+
+  .sc-zoom-toolbar__title {
+    max-width: 72vw;
+  }
+
+  .sc-zoom-hint {
+    display: none;
+  }
+}
+
+/* ============================================================================
    Accessibility: Respect System Reduced Motion
    ============================================================================ */
 
@@ -1686,6 +1857,10 @@ dialog::backdrop {
 
   dialog.sc-dialog[open] {
     transform: none !important;
+  }
+
+  .sc-zoom-nav:active {
+    transform: translate3d(0, -50%, 0) !important;
   }
 
   .sc-toast {

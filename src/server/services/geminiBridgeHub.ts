@@ -18,6 +18,7 @@ export interface GeminiAttachmentPayload {
   fileName: string;
   mimeType: string;
   dataBase64: string;
+  localPath?: string;
 }
 
 export interface GeminiGeneratedImagePayload {

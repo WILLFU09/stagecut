@@ -31,6 +31,7 @@ import type {
 import { toMediaUrl, uploadAssetApi, type EnqueueTaskDraft } from '../api';
 import { useI18n } from '../i18n';
 import { ConfirmDangerButton } from './ConfirmDangerButton';
+import { useImageZoom } from './ImageZoomLightbox';
 import { ModalDialog } from './ModalDialog';
 
 export interface SeriesBibleViewProps {
@@ -71,8 +72,7 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
     }, 2000);
   };
 
-  // Preview lightbox state
-  const [previewImg, setPreviewImg] = useState<{ title: string; url: string } | null>(null);
+  const { openSingleImage } = useImageZoom();
 
   // Character modal state
   const [editingChar, setEditingChar] = useState<CharacterAsset | null>(null);
@@ -583,9 +583,10 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                           style={{ cursor: masterUrl ? 'zoom-in' : 'default' }}
                           onClick={() =>
                             masterUrl &&
-                            setPreviewImg({
+                            openSingleImage({
                               title: `${char.name} · ${t('labelMasterPortrait')}`,
                               url: masterUrl,
+                              downloadName: char.masterImage?.split('/').pop(),
                             })
                           }
                         >
@@ -685,9 +686,10 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                                     style={{ cursor: gridUrl ? 'zoom-in' : 'default' }}
                                     onClick={() =>
                                       gridUrl &&
-                                      setPreviewImg({
+                                      openSingleImage({
                                         title: `${char.name} · ${variant.name}`,
                                         url: gridUrl,
+                                        downloadName: variant.gridImage2x2?.split('/').pop(),
                                       })
                                     }
                                   >
@@ -851,7 +853,12 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       className="sc-media-frame"
                       style={{ cursor: conceptUrl ? 'zoom-in' : 'default' }}
                       onClick={() =>
-                        conceptUrl && setPreviewImg({ title: loc.name, url: conceptUrl })
+                        conceptUrl &&
+                        openSingleImage({
+                          title: loc.name,
+                          url: conceptUrl,
+                          downloadName: loc.conceptImage?.split('/').pop(),
+                        })
                       }
                     >
                       {conceptUrl ? (
@@ -998,7 +1005,14 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                       <div
                         className="sc-media-frame"
                         style={{ cursor: refUrl ? 'zoom-in' : 'default' }}
-                        onClick={() => refUrl && setPreviewImg({ title: prop.name, url: refUrl })}
+                        onClick={() =>
+                          refUrl &&
+                          openSingleImage({
+                            title: prop.name,
+                            url: refUrl,
+                            downloadName: prop.referenceImage?.split('/').pop(),
+                          })
+                        }
                       >
                         {refUrl ? (
                           <img src={refUrl} alt={prop.name} />
@@ -1462,25 +1476,6 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               />
             </label>
           </>
-        ) : null}
-      </ModalDialog>
-
-      {/* Image Zoom Lightbox Modal */}
-      <ModalDialog
-        open={previewImg !== null}
-        wide
-        title={previewImg?.title ?? ''}
-        onClose={() => setPreviewImg(null)}
-        closeLabel={t('btnClose')}
-      >
-        {previewImg ? (
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <img
-              src={previewImg.url}
-              alt={previewImg.title}
-              style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 12 }}
-            />
-          </div>
         ) : null}
       </ModalDialog>
     </div>

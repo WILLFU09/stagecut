@@ -40,6 +40,7 @@ import {
 import { ExportModal } from './components/exporters/ExportModal';
 import { ScriptWorkshopModal } from './components/exporters/ScriptWorkshopModal';
 import { HeaderBar, type WorkspaceTab } from './components/HeaderBar';
+import { ImageZoomProvider } from './components/ImageZoomLightbox';
 import { ModalDialog } from './components/ModalDialog';
 import { AgentQueueView } from './components/pipeline/AgentQueueView';
 import {
@@ -1447,7 +1448,9 @@ const StudioShell: React.FC = () => {
 export const App: React.FC = () => (
   <ThemeProvider>
     <I18nProvider>
-      <StudioShell />
+      <ImageZoomProvider>
+        <StudioShell />
+      </ImageZoomProvider>
     </I18nProvider>
   </ThemeProvider>
 );

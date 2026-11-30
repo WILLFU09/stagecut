@@ -18,12 +18,14 @@ import {
   Music,
   PenLine,
   Plug,
+  Plus,
   RefreshCw,
   Send,
   SlidersHorizontal,
   Sparkles,
   Video,
   Wand2,
+  X,
 } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
@@ -40,6 +42,7 @@ import type {
   Storyboard,
 } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
+import { useImageZoom } from '../ImageZoomLightbox';
 import { useI18n } from '../../i18n';
 import type { WorkspaceTab } from '../HeaderBar';
 import { setIngestFocusApi } from '../pipeline/pipelineApi';
@@ -59,23 +62,26 @@ import {
   fetchCoachSessionApi,
   importManualStepReplyApi,
   openFlowWithPromptApi,
+  openLocalProjectFolderApi,
   pullConnectorPageApi,
   resetCoachActionApi,
   selectCoachStepApi,
   sendInstructionToAntigravityHost,
 } from './storyApi';
 import {
+  collectAllProjectMasterReferences,
   collectAvailableStageBlockouts,
-  collectDefaultReferencesForAction,
   formatCoachActionArchivePath,
   getDisplayFilmStockLabel,
   isDefaultFilmStockFallback,
   parseInlineMarkdownTokens,
   parseSafeMarkdownBlocks,
+  resolveAutoReferenceItems,
   resolveShotForCoachAction,
   stripCoachInternalBlocks,
   type InlineToken,
   type MarkdownBlock,
+  type ResolvedReferenceItem,
   type StageBlockoutOption,
 } from './storyHelpers';
 
@@ -326,19 +332,74 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
 }) => {
   const { lang } = useI18n();
   const isZh = lang === 'zh';
+  const { openImageZoom } = useImageZoom();
 
   const [promptDraft, setPromptDraft] = useState<string>(action.promptOrCode);
   const [promptOpen, setPromptOpen] = useState<boolean>(false);
+  const [customRefPaths, setCustomRefPaths] = useState<string[] | null>(null);
+  const [refPickerOpen, setRefPickerOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setPromptDraft(action.promptOrCode);
   }, [action.id, action.promptOrCode]);
 
+  useEffect(() => {
+    setCustomRefPaths(null);
+    setRefPickerOpen(false);
+  }, [action.id]);
+
   const archivePath = formatCoachActionArchivePath(action);
-  const autoRefs = useMemo(
-    () => collectDefaultReferencesForAction(action, bible, storyboard),
+  const defaultAutoRefItems = useMemo(
+    () => resolveAutoReferenceItems({ action, bible, storyboard, maxCount: 6 }),
     [action, bible, storyboard],
   );
+  const allProjectMasters = useMemo(
+    () => collectAllProjectMasterReferences({ bible, storyboard, action }),
+    [action, bible, storyboard],
+  );
+  const masterLabelByPath = useMemo(() => {
+    const map = new Map<string, ResolvedReferenceItem>();
+    for (const item of allProjectMasters) map.set(item.path, item);
+    for (const item of defaultAutoRefItems) {
+      if (!map.has(item.path)) map.set(item.path, item);
+    }
+    return map;
+  }, [allProjectMasters, defaultAutoRefItems]);
+
+  const activeRefItems = useMemo<ResolvedReferenceItem[]>(() => {
+    if (customRefPaths === null) return defaultAutoRefItems;
+    return customRefPaths.map((p) => {
+      const known = masterLabelByPath.get(p);
+      if (known) return known;
+      const name = p.split('/').pop() ?? p;
+      return { path: p, kind: 'custom', labelZh: name, labelEn: name };
+    });
+  }, [customRefPaths, defaultAutoRefItems, masterLabelByPath]);
+
+  const activeRefPaths = useMemo(
+    () => activeRefItems.map((item) => item.path),
+    [activeRefItems],
+  );
+
+  const availableAddableMasters = useMemo(
+    () => allProjectMasters.filter((m) => !activeRefPaths.includes(m.path)),
+    [allProjectMasters, activeRefPaths],
+  );
+
+  const handleRemoveRefPath = (targetPath: string): void => {
+    setCustomRefPaths((prev) => {
+      const base = prev ?? defaultAutoRefItems.map((i) => i.path);
+      return base.filter((p) => p !== targetPath);
+    });
+  };
+
+  const handleAddRefPath = (targetPath: string): void => {
+    setCustomRefPaths((prev) => {
+      const base = prev ?? defaultAutoRefItems.map((i) => i.path);
+      if (base.includes(targetPath) || base.length >= 6) return base;
+      return [...base, targetPath];
+    });
+  };
 
   const matchedShot = useMemo(
     () => resolveShotForCoachAction(action, storyboard),
@@ -380,8 +441,14 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
 
   if (action.kind === 'gemini_image' || action.kind === 'flow_image') {
     const effectiveRefs = attach3dBlockout
-      ? Array.from(new Set([...autoRefs, ...selectedBlockouts]))
-      : autoRefs;
+      ? Array.from(new Set([...activeRefPaths, ...selectedBlockouts]))
+      : activeRefPaths;
+    const supportsMasterRefs = isKeyframeRole || action.targetRole === 'character_grid';
+    const refGallery = activeRefItems.map((item) => ({
+      url: toMediaUrl(projectId, item.path),
+      title: isZh ? item.labelZh : item.labelEn,
+      subtitle: item.path.split('/').pop() ?? item.path,
+    }));
 
     return (
       <article
@@ -441,19 +508,140 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
           </div>
         </div>
 
-        {/* Auto-mounted Reference Assets */}
-        {autoRefs.length > 0 ? (
-          <div className="sc-coach-ref-row">
-            <span className="sc-coach-ref-row__label">
-              {isZh ? '自动挂载母版参考：' : 'Auto-Attached Masters:'}
-            </span>
-            <div className="sc-coach-ref-row__chips">
-              {autoRefs.map((refPath) => (
-                <code key={refPath} className="sc-sop-code">
-                  {refPath.split('/').pop() ?? refPath}
-                </code>
-              ))}
+        {/* Auto-mounted Reference Assets (Visual Thumbnail Tray with Zoom & Per-Shot Override) */}
+        {activeRefItems.length > 0 || (supportsMasterRefs && allProjectMasters.length > 0) ? (
+          <div className="sc-coach-ref-tray">
+            <div className="sc-coach-ref-row__head">
+              <span className="sc-coach-ref-row__label">
+                {isZh
+                  ? `挂载母版参考（${activeRefItems.length} 张，点缩略图可放大核验）：`
+                  : `Attached Masters (${activeRefItems.length}, click to inspect):`}
+              </span>
+              <div className="sc-coach-ref-row__controls">
+                {customRefPaths !== null ? (
+                  <button
+                    type="button"
+                    className="sc-coach-inline-link"
+                    onClick={() => {
+                      setCustomRefPaths(null);
+                      setRefPickerOpen(false);
+                    }}
+                  >
+                    {isZh ? '恢复本镜默认' : 'Reset Default'}
+                  </button>
+                ) : null}
+                {supportsMasterRefs && availableAddableMasters.length > 0 && activeRefItems.length < 6 ? (
+                  <button
+                    type="button"
+                    className="sc-coach-ref-add-btn"
+                    onClick={() => setRefPickerOpen((v) => !v)}
+                    aria-expanded={refPickerOpen}
+                  >
+                    <Plus size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>{isZh ? '增补母版' : 'Add Master'}</span>
+                  </button>
+                ) : null}
+                {supportsMasterRefs ? (
+                  <button
+                    type="button"
+                    className="sc-coach-ref-add-btn"
+                    onClick={() => {
+                      void openLocalProjectFolderApi(projectId, '02_角色与场景母版').catch((err) => {
+                        onNotify(err instanceof Error ? err.message : String(err));
+                      });
+                    }}
+                    title={
+                      isZh
+                        ? '打开本地 02_角色与场景母版 文件夹，方便随时手动拖图进 Flow'
+                        : 'Open local masters folder for manual drag-and-drop into Flow'
+                    }
+                  >
+                    <FolderOpen size={12} strokeWidth={1.85} aria-hidden="true" />
+                    <span>{isZh ? '打开母版夹' : 'Open Folder'}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
+
+            {activeRefItems.length > 0 ? (
+              <div className="sc-coach-ref-row__chips">
+                {activeRefItems.map((item, refIdx) => {
+                  const label = isZh ? item.labelZh : item.labelEn;
+                  const fileName = item.path.split('/').pop() ?? item.path;
+                  return (
+                    <div key={item.path} className="sc-coach-ref-chip">
+                      <button
+                        type="button"
+                        className="sc-coach-ref-chip__preview"
+                        onClick={() =>
+                          openImageZoom({
+                            items: refGallery,
+                            initialIndex: refIdx,
+                          })
+                        }
+                        title={
+                          isZh
+                            ? `点击放大核验：${label}（${fileName}）`
+                            : `Click to inspect: ${label} (${fileName})`
+                        }
+                      >
+                        <img
+                          src={toMediaUrl(projectId, item.path)}
+                          alt={label}
+                          className="sc-coach-ref-chip__thumb"
+                          loading="lazy"
+                        />
+                        <span className="sc-coach-ref-chip__label">{label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="sc-coach-ref-chip__remove"
+                        onClick={() => handleRemoveRefPath(item.path)}
+                        aria-label={isZh ? `从本镜移除 ${label}` : `Remove ${label}`}
+                        title={isZh ? `从本镜移除 ${label}` : `Remove ${label}`}
+                      >
+                        <X size={11} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="sc-coach-ref-empty">
+                {isZh
+                  ? '本镜已清空参考图，将纯文本直出（可点右上角「增补母版」或「恢复本镜默认」）。'
+                  : 'No reference images attached for this shot (click Add Master or Reset Default).'}
+              </div>
+            )}
+
+            {refPickerOpen && availableAddableMasters.length > 0 ? (
+              <div className="sc-coach-ref-picker">
+                <span className="sc-coach-ref-picker__hint">
+                  {isZh ? '点击追加到本镜参考（最多 6 张）：' : 'Click to attach (max 6):'}
+                </span>
+                <div className="sc-coach-ref-row__chips">
+                  {availableAddableMasters.map((item) => {
+                    const label = isZh ? item.labelZh : item.labelEn;
+                    return (
+                      <button
+                        key={item.path}
+                        type="button"
+                        className="sc-coach-ref-chip sc-coach-ref-chip--addable"
+                        onClick={() => handleAddRefPath(item.path)}
+                      >
+                        <img
+                          src={toMediaUrl(projectId, item.path)}
+                          alt={label}
+                          className="sc-coach-ref-chip__thumb"
+                          loading="lazy"
+                        />
+                        <span className="sc-coach-ref-chip__label">+ {label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -829,6 +1017,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
 }) => {
   const { lang } = useI18n();
   const isZh = lang === 'zh';
+  const { openImageZoom } = useImageZoom();
 
   const [selectingStepNum, setSelectingStepNum] = useState<number | null>(null);
   const [askingBusy, setAskingBusy] = useState(false);
@@ -1821,26 +2010,38 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       </div>
                       <div className="sc-coach-turn__body">
                         <SafeMarkdownView markdown={turn.content} isZh={isZh} />
-                        {turn.images && turn.images.length > 0 ? (
-                          <div className="sc-coach-turn__thumbs">
-                            {turn.images.map((imgRel) => (
-                              <a
-                                key={imgRel}
-                                href={toMediaUrl(projectId, imgRel)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="sc-coach-turn__thumb-link"
-                              >
-                                <img
-                                  src={toMediaUrl(projectId, imgRel)}
-                                  alt={imgRel}
-                                  loading="lazy"
-                                />
-                                <code>{imgRel.split('/').pop() ?? imgRel}</code>
-                              </a>
-                            ))}
-                          </div>
-                        ) : null}
+                        {turn.images && turn.images.length > 0
+                          ? (() => {
+                              const turnGallery = turn.images.map((rel) => ({
+                                url: toMediaUrl(projectId, rel),
+                                title: rel.split('/').pop() ?? rel,
+                                subtitle: `Step ${activeStep.stepNumber}`,
+                                downloadName: rel.split('/').pop(),
+                              }));
+                              return (
+                                <div className="sc-coach-turn__thumbs">
+                                  {turn.images.map((imgRel, imgIdx) => (
+                                    <button
+                                      key={imgRel}
+                                      type="button"
+                                      className="sc-coach-turn__thumb-link"
+                                      title={isZh ? '点击全屏放大查看原图' : 'Click to zoom'}
+                                      onClick={() =>
+                                        openImageZoom({ items: turnGallery, initialIndex: imgIdx })
+                                      }
+                                    >
+                                      <img
+                                        src={toMediaUrl(projectId, imgRel)}
+                                        alt={imgRel}
+                                        loading="lazy"
+                                      />
+                                      <code>{imgRel.split('/').pop() ?? imgRel}</code>
+                                    </button>
+                                  ))}
+                                </div>
+                              );
+                            })()
+                          : null}
                       </div>
                     </div>
                   ))}
