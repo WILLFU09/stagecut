@@ -13,7 +13,7 @@ import type {
 import { getBridgeStatus } from './geminiBridgeHub';
 import * as projectStore from './projectStore';
 
-const APP_VERSION = '0.1.0';
+import { version as APP_VERSION } from '../../../package.json';
 const RASTER_IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
 
 function isRasterImagePath(rel?: string): rel is string {

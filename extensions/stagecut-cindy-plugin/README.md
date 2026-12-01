@@ -1,6 +1,6 @@
 # StageCut Director Workstation for Cindy
 
-Connect Cindy directly to your local open-source **StageCut** AI cinema & short-drama workstation. Tools and native preview use `http://127.0.0.1:3210`. The embedded workspace uses the browser's loopback hostname `stagecut.localhost` on the same port.
+Connect Cindy directly to your local open-source **StageCut** AI cinema & short-drama workstation. The plugin checks the approved loopback ports 3210–3214, 13210 and 13211. Desktop v0.1.1 also serves a custom-port studio on one of these addresses. If multiple studios are open, select a library in the toolbar. Native preview, the frame and the director tools all use that selection.
 
 ## Features
 

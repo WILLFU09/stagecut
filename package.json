@@ -1,6 +1,6 @@
 {
   "name": "stagecut",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open-source local-first AI cinema & short-drama director workstation with dual-screen Three.js 3D stage, Series Bible continuity lock, multi-GPU adaptive pipeline, and NLE exporters.",
   "author": "StageCut Contributors",
   "license": "MIT",

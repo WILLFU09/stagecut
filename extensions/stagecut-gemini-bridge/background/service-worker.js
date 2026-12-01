@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.4.0';
+const EXTENSION_VERSION = '2.4.1';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -18,6 +18,12 @@ const CONNECTOR_DEFAULTS = {
 
 let ws = null;
 let connectPromise = null;
+let connectionRevision = 0;
+let activeStudio = null;
+const videoReceiptWaiters = new Map();
+const videoOwnerPrefix = 'stagecut_video_owner_';
+let discoveredStudios = [];
+let discoveryInFlight = null;
 let reconnectTimerId = null;
 let activeTurn = null; // { requestId, tabId, startedAt }
 const activeFlowRefFingerprints = new Map(); // requestId -> Array<{ dhash: bigint, rgb: Uint8Array }>
@@ -146,15 +152,24 @@ async function getSettings() {
   const stored = data[STORAGE_SETTINGS_KEY] || {};
   return {
     wsUrl: typeof stored.wsUrl === 'string' && stored.wsUrl.trim() ? stored.wsUrl.trim() : DEFAULT_WS_URL,
+    dataRoot: typeof stored.dataRoot === 'string' ? stored.dataRoot : '',
+    manualEndpoint: stored.manualEndpoint === true ||
+      (stored.manualEndpoint === undefined && stored.wsUrl && ![DEFAULT_WS_URL, FALLBACK_WS_URL].includes(stored.wsUrl)),
     reconnectAttempt: Number.isFinite(stored.reconnectAttempt) ? stored.reconnectAttempt : 0
   };
 }
 
-async function saveSettings(partial) {
-  const current = await getSettings();
-  const next = { ...current, ...partial };
-  await chrome.storage.local.set({ [STORAGE_SETTINGS_KEY]: next });
-  return next;
+let settingsWrite = Promise.resolve();
+function saveSettings(partial, pinIfUnset = '') {
+  const update = settingsWrite.then(async () => {
+    const current = await getSettings();
+    const next = { ...current, ...partial };
+    if (pinIfUnset && !next.dataRoot) next.dataRoot = pinIfUnset;
+    await chrome.storage.local.set({ [STORAGE_SETTINGS_KEY]: next });
+    return next;
+  });
+  settingsWrite = update.catch(() => {});
+  return update;
 }
 
 async function getBridgeState() {
@@ -245,7 +260,7 @@ function ensureGeminiScriptInjected(tabId) {
 }
 
 function ensureFlowScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.3.7');
+  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.4.1');
 }
 
 function ensureFlowMusicScriptInjected(tabId) {
@@ -323,7 +338,7 @@ async function inspectAllConnectors() {
     flowActiveUrl = primaryFlow.url || CONNECTOR_DEFAULTS.flow;
     if (typeof primaryFlow.id === 'number') {
       let fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
-      if ((!fState || fState.scriptVersion !== '2.3.7') && primaryFlow.status === 'complete') {
+      if ((!fState || fState.scriptVersion !== '2.4.1') && primaryFlow.status === 'complete') {
         await ensureFlowScriptInjected(primaryFlow.id);
         fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
       }
@@ -1699,7 +1714,22 @@ async function handleFlowGenerateImagesCommand(cmd) {
   }
 }
 
-async function handleFlowGenerateVideoCommand(cmd) {
+let videoClaim = Promise.resolve();
+function claimVideoTab(owner, requestId, tabId) {
+  const claim = videoClaim.then(async () => {
+    const entries = await chrome.storage.session.get(null);
+    const busy = Object.entries(entries).some(([key, value]) => key.startsWith(videoOwnerPrefix) &&
+      value.tabId === tabId && value.expiresAt > Date.now());
+    if (busy) throw new Error('这个 Flow 标签页正在为另一个镜头渲染，请等待原镜头回片后再发送。');
+    await chrome.storage.session.set({ [videoOwnerPrefix + requestId]: {
+      dataRoot: owner.dataRoot, projectsRoot: owner.projectsRoot, tabId, expiresAt: Date.now() + 10 * 60_000
+    } });
+  });
+  videoClaim = claim.catch(() => {});
+  return claim;
+}
+
+async function handleFlowGenerateVideoCommand(cmd, owner) {
   const { requestId, targetUrl, prompt, aspectRatio, attachments, shotId } = cmd;
   if (!requestId) return;
   await appendActivity(`CDP 真鼠键驱动 Google Flow 视频 (${shotId || 'shot'})…`);
@@ -1708,6 +1738,8 @@ async function handleFlowGenerateVideoCommand(cmd) {
     if (!tab || typeof tab.id !== 'number') {
       throw new Error('无法打开 Google Flow 标签页');
     }
+    if (!owner) throw new Error('原工作台连接已中断');
+    await claimVideoTab(owner, requestId, tab.id);
     const ping = await ensureFlowScriptInjected(tab.id);
     if (!ping || !ping.ok) {
       throw new Error('无法注入 Flow 内容脚本');
@@ -1726,28 +1758,18 @@ async function handleFlowGenerateVideoCommand(cmd) {
     }
 
     if (!driven.submitted) {
-      await ensureWebSocketConnected();
-      sendWsJson({
-        type: 'bridge:flow_video_done',
-        requestId,
-        ok: true,
-        openedOnly: true,
-        tabUrl: tab.url,
-        videosBase64: [],
-        message:
-          driven.message ||
-          '已打开 Google Flow，请先进入项目画布再触发视频生成。'
-      });
-      return;
+      sendWsJson({ type: 'bridge:job_progress', requestId,
+        statusText: driven.message || '请在 Flow 页面完成生成。工作台正等待这个镜头的回片。' });
     }
-
-    await sendTabMessageAsync(tab.id, {
+    const watch = await sendTabMessageAsync(tab.id, {
       type: 'ext:wait_flow_videos',
       requestId,
       baselineUrls: driven.baselineVideoUrls || []
     });
+    if (!watch?.accepted) throw new Error('Flow 页面已切换，请在原镜头使用「吸取当前页视频」。');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    await chrome.storage.session.remove(videoOwnerPrefix + requestId);
     await appendActivity(`Flow 视频异常: ${msg}`, 'error');
     await ensureWebSocketConnected();
     sendWsJson({
@@ -1864,6 +1886,46 @@ async function handlePullPageAssetsCommand(cmd) {
   }
 }
 
+function sendVideoWithReceipt(payload, studio) {
+  if (!studio.videoReceipts) return Promise.resolve({ ok: sendWsJson(payload) });
+  const existing = videoReceiptWaiters.get(payload.requestId);
+  if (existing) return existing.promise;
+  let finish;
+  const promise = new Promise(resolve => { finish = resolve; });
+  const timer = setTimeout(() => { videoReceiptWaiters.delete(payload.requestId); finish({ ok: false }); }, 8000);
+  const settle = result => { clearTimeout(timer); videoReceiptWaiters.delete(payload.requestId); finish(result); };
+  videoReceiptWaiters.set(payload.requestId, { promise, settle, dataRoot: studio.dataRoot });
+  if (!sendWsJson(payload)) settle({ ok: false });
+  return promise;
+}
+
+async function deliverFlowVideo(message, tabId) {
+  const key = videoOwnerPrefix + message.requestId;
+  const owner = (await chrome.storage.session.get(key))[key];
+  if (!owner || owner.tabId !== tabId || owner.expiresAt < Date.now()) {
+    return { ok: false, terminal: true, error: '原视频任务已过期，请在原镜头吸取页面视频。' };
+  }
+  await ensureWebSocketConnected();
+  const studio = activeStudio;
+  if (!studio || studio.dataRoot !== owner.dataRoot || studio.projectsRoot !== owner.projectsRoot) return { ok: false };
+  const hydrated = message.ok === false ? null : await hydrateMediaPackToBase64(message);
+  if (studio !== activeStudio) return { ok: false };
+  if (message.ok !== false && !message.openedOnly && !hydrated?.videosBase64?.length) {
+    return { ok: false, error: '无法读取视频，正在等待页面素材。' };
+  }
+  const result = await sendVideoWithReceipt({
+    type: 'bridge:flow_video_done', requestId: message.requestId, ok: message.ok !== false,
+    openedOnly: Boolean(message.openedOnly), tabUrl: message.tabUrl, message: message.message,
+    error: message.error, videosBase64: hydrated?.videosBase64 || []
+  }, studio);
+  if (result.ok || result.terminal) {
+    await chrome.storage.session.remove(key);
+    await appendActivity(result.ok ? '原镜头已收到视频任务回执' : '原镜头未能接收视频，可从 Flow 页面重新吸取',
+      result.ok ? 'info' : 'error');
+  }
+  return result;
+}
+
 async function handleServerMessage(rawText) {
   let msg;
   try {
@@ -1876,6 +1938,13 @@ async function handleServerMessage(rawText) {
   switch (msg.type) {
     case 'connected':
       return;
+    case 'server:flow_video_receipt': {
+      const waiter = videoReceiptWaiters.get(msg.requestId);
+      if (waiter && waiter.dataRoot === activeStudio?.dataRoot && msg.status !== 'saving') {
+        waiter.settle({ ok: ['saved', 'finished'].includes(msg.status), terminal: true, status: msg.status });
+      }
+      return;
+    }
     case 'server:ping':
       await buildAndPushState('bridge:pong');
       return;
@@ -1895,7 +1964,7 @@ async function handleServerMessage(rawText) {
       await handleFlowGenerateImagesCommand(msg);
       return;
     case 'server:flow_generate_video':
-      await handleFlowGenerateVideoCommand(msg);
+      await handleFlowGenerateVideoCommand(msg, activeStudio);
       return;
     case 'server:flow_music_generate':
       await handleFlowMusicGenerateCommand(msg);
@@ -1908,31 +1977,53 @@ async function handleServerMessage(rawText) {
   }
 }
 
-async function resolveConnectEndpoint() {
-  const settings = await getSettings();
-  const configured = settings.wsUrl;
-  if (configured !== DEFAULT_WS_URL && configured !== FALLBACK_WS_URL) {
-    return configured;
-  }
+function localEndpoint(raw) {
+  try {
+    const url = new URL(raw);
+    if (!['ws:', 'wss:'].includes(url.protocol) || !['localhost', '127.0.0.1'].includes(url.hostname) ||
+        url.username || url.password || url.pathname !== '/ws' || url.hash) return null;
+    url.search = '?role=gemini-bridge';
+    return url;
+  } catch { return null; }
+}
 
-  const probes = [
-    { health: 'http://127.0.0.1:3210/api/health', ws: DEFAULT_WS_URL },
-    { health: 'http://localhost:3210/api/health', ws: FALLBACK_WS_URL }
-  ];
-  for (const probe of probes) {
-    try {
-      const res = await fetch(probe.health, {
-        method: 'GET',
-        signal: AbortSignal.timeout(1200)
-      });
-      if (res.ok) {
-        return probe.ws;
-      }
-    } catch {
-      // Try next probe
-    }
+async function probeEndpoint(raw) {
+  const endpoint = localEndpoint(raw);
+  if (!endpoint) return null;
+  const origin = (endpoint.protocol === 'wss:' ? 'https://' : 'http://') + endpoint.host;
+  try {
+    const res = await fetch(origin + '/api/health', {
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(1400)
+    });
+    if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return null;
+    const health = await res.json();
+    if (health.name !== 'stagecut' || health.ok !== true ||
+        typeof health.dataRoot !== 'string' || !health.dataRoot ||
+        typeof health.projectsRoot !== 'string' || !health.projectsRoot) return null;
+    return { wsUrl: endpoint.href, origin, dataRoot: health.dataRoot, projectsRoot: health.projectsRoot, videoReceipts: health.videoDeliveryReceipts === true };
+  } catch { return null; }
+}
+
+function discoverStudios() {
+  if (!discoveryInFlight) {
+    const ports = [...Array.from({ length: 16 }, (_, index) => 3210 + index), 13210, 13211];
+    const endpoints = ports.map(port => 'ws://127.0.0.1:' + port + '/ws');
+    discoveryInFlight = Promise.all(endpoints.map(probeEndpoint)).then(results => {
+      discoveredStudios = results.filter((item, index) => item && results.findIndex(other => other?.dataRoot === item.dataRoot) === index);
+      return discoveredStudios;
+    }).finally(() => { discoveryInFlight = null; });
   }
-  return configured;
+  return discoveryInFlight;
+}
+
+async function resolveStudio() {
+  const settings = await getSettings();
+  const studios = settings.manualEndpoint ? [await probeEndpoint(settings.wsUrl)].filter(Boolean) : await discoverStudios();
+  const match = settings.dataRoot ? studios.find(item => item.dataRoot === settings.dataRoot) : studios.length === 1 && studios[0];
+  if (match) return match;
+  if (settings.dataRoot) throw new Error('所选剧集库未在线，恢复原工作台或从扩展菜单选择其他剧集库。');
+  if (studios.length > 1) throw new Error('检测到多个本机工作台，请在扩展菜单选择剧集库。');
+  throw new Error('等待本机 StageCut 启动。');
 }
 
 async function scheduleReconnect() {
@@ -1957,27 +2048,31 @@ async function scheduleReconnect() {
 }
 
 async function ensureWebSocketConnected(forceReconnect = false) {
-  if (forceReconnect && ws) {
-    try {
-      ws.close(1000, 'manual_reconnect');
-    } catch {
-      // ignore
-    }
+  if (forceReconnect) {
+    ++connectionRevision;
+    const old = ws;
     ws = null;
+    activeStudio = null;
+    connectPromise = null;
+    if (old) old.close(1000, 'manual_reconnect');
   }
+  if (ws?.readyState === WebSocket.OPEN && activeStudio) return true;
+  if (connectPromise) return connectPromise;
 
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    return true;
-  }
-  if (ws && ws.readyState === WebSocket.CONNECTING && connectPromise) {
-    return await connectPromise;
-  }
-  if (connectPromise) {
-    return await connectPromise;
-  }
-
-  connectPromise = (async () => {
-    const endpoint = await resolveConnectEndpoint();
+  const revision = connectionRevision;
+  const attempt = (async () => {
+    let studio;
+    try {
+      studio = await resolveStudio();
+    } catch (err) {
+      if (revision === connectionRevision) {
+        await saveBridgeState({ connected: false, lastError: err.message });
+        void scheduleReconnect();
+      }
+      return false;
+    }
+    if (revision !== connectionRevision) return false;
+    const endpoint = studio.wsUrl;
     return await new Promise((resolve) => {
       let settled = false;
       let socket;
@@ -2007,8 +2102,11 @@ async function ensureWebSocketConnected(forceReconnect = false) {
 
       socket.addEventListener('open', () => {
         clearTimeout(connectTimeout);
+        if (ws !== socket || revision !== connectionRevision) { socket.close(); resolve(false); return; }
+        activeStudio = studio;
         void (async () => {
-          await saveSettings({ reconnectAttempt: 0 });
+          const settings = await saveSettings({ reconnectAttempt: 0 }, studio.dataRoot);
+          if (ws !== socket || settings.dataRoot !== studio.dataRoot) { socket.close(); resolve(false); return; }
           await saveBridgeState({
             connected: true,
             activeEndpoint: endpoint,
@@ -2024,12 +2122,13 @@ async function ensureWebSocketConnected(forceReconnect = false) {
       });
 
       socket.addEventListener('message', (event) => {
-        if (typeof event.data === 'string') {
+        if (ws === socket && typeof event.data === 'string') {
           void handleServerMessage(event.data);
         }
       });
 
       socket.addEventListener('error', () => {
+        if (ws !== socket) return;
         void saveBridgeState({
           connected: false,
           lastError: `WebSocket 连接失败 (${endpoint})`
@@ -2038,9 +2137,9 @@ async function ensureWebSocketConnected(forceReconnect = false) {
 
       socket.addEventListener('close', () => {
         clearTimeout(connectTimeout);
-        if (ws === socket) {
-          ws = null;
-        }
+        if (ws !== socket) { resolve(false); return; }
+        ws = null;
+        activeStudio = null;
         void saveBridgeState({ connected: false });
         void scheduleReconnect();
         if (!settled) {
@@ -2052,9 +2151,10 @@ async function ensureWebSocketConnected(forceReconnect = false) {
   })();
 
   try {
-    return await connectPromise;
+    connectPromise = attempt;
+    return await attempt;
   } finally {
-    connectPromise = null;
+    if (connectPromise === attempt) connectPromise = null;
   }
 }
 
@@ -2066,6 +2166,9 @@ async function ensureKeepaliveAlarm() {
 }
 
 async function bootstrapServiceWorker() {
+  const entries = await chrome.storage.session.get(null);
+  const expired = Object.keys(entries).filter(key => key.startsWith(videoOwnerPrefix) && entries[key].expiresAt < Date.now());
+  if (expired.length) await chrome.storage.session.remove(expired);
   await ensureKeepaliveAlarm();
   await ensureWebSocketConnected();
 }
@@ -2332,34 +2435,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'ext:flow_video_done') {
-    void (async () => {
-      if (message.ok === false) {
-        await appendActivity(`Flow 视频异常: ${message.error || 'unknown'}`, 'error');
-        await ensureWebSocketConnected();
-        sendWsJson({
-          type: 'bridge:flow_video_done',
-          requestId: message.requestId,
-          ok: false,
-          error: message.error || 'Flow 视频失败'
-        });
-        sendResponse({ ok: true });
-        return;
-      }
-      const hydrated = await hydrateMediaPackToBase64(message);
-      await appendActivity(`Flow 回传视频 ${hydrated.videosBase64.length} 条`);
-      await ensureWebSocketConnected();
-      sendWsJson({
-        type: 'bridge:flow_video_done',
-        requestId: message.requestId,
-        ok: true,
-        openedOnly: Boolean(message.openedOnly),
-        tabUrl: message.tabUrl,
-        message: message.message,
-        videosBase64: hydrated.videosBase64
-      });
-      await buildAndPushState('bridge:state_update');
-      sendResponse({ ok: true });
-    })();
+    void deliverFlowVideo(message, sender?.tab?.id).then(sendResponse, err => sendResponse({ ok: false, error: err.message }));
     return true;
   }
 
@@ -2396,6 +2472,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'ext:passive_media') {
+    if (message.connector === 'flow') {
+      sendResponse({ ok: false, error: '请从目标镜头吸取所选视频。' });
+      return false;
+    }
     void (async () => {
       const hydrated = await hydrateMediaPackToBase64(message);
       const total =
@@ -2425,23 +2505,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const settings = await getSettings();
       const actData = await chrome.storage.local.get(STORAGE_ACTIVITY_KEY);
       const activity = Array.isArray(actData[STORAGE_ACTIVITY_KEY]) ? actData[STORAGE_ACTIVITY_KEY] : [];
-      sendResponse({ ok: true, state, settings, activity });
+      sendResponse({ ok: true, state, settings, activity, studios: discoveredStudios, activeRoot: activeStudio?.dataRoot });
     })();
+    return true;
+  }
+
+  if (message.type === 'popup:list_studios') {
+    void discoverStudios().then(studios => sendResponse({ ok: true, studios, activeRoot: activeStudio?.dataRoot }));
     return true;
   }
 
   if (message.type === 'popup:reconnect') {
     void (async () => {
-      if (typeof message.wsUrl === 'string' && message.wsUrl.trim()) {
-        await saveSettings({ wsUrl: message.wsUrl.trim(), reconnectAttempt: 0 });
-      } else {
-        await saveSettings({ reconnectAttempt: 0 });
+      if (typeof message.wsUrl === 'string') {
+        const endpoint = localEndpoint(message.wsUrl);
+        if (!endpoint) throw new Error('请选择本机 StageCut 的 WebSocket 地址。');
+        const studio = await probeEndpoint(endpoint.href);
+        if (!studio) throw new Error('这个地址没有在线的 StageCut 工作台。');
+        await saveSettings({ wsUrl: endpoint.href, dataRoot: studio.dataRoot, manualEndpoint: true, reconnectAttempt: 0 });
+      } else if (typeof message.dataRoot === 'string') {
+        const studio = (await discoverStudios()).find(item => item.dataRoot === message.dataRoot);
+        if (!studio) throw new Error('所选工作台已离线，请刷新。');
+        await saveSettings({ dataRoot: studio.dataRoot, manualEndpoint: false, reconnectAttempt: 0 });
       }
-      await ensureWebSocketConnected(true);
+      const connected = await ensureWebSocketConnected(true);
       const state = await buildAndPushState('bridge:state_update');
       const settings = await getSettings();
-      sendResponse({ ok: true, state, settings });
-    })();
+      sendResponse({ ok: connected, state, settings, studios: discoveredStudios,
+        activeRoot: activeStudio?.dataRoot, error: connected ? '' : state.lastError });
+    })().catch(err => sendResponse({ ok: false, error: err.message }));
     return true;
   }
 
@@ -2475,17 +2567,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'popup:open_stagecut') {
     void (async () => {
-      const settings = await getSettings();
-      let baseOrigin = 'http://127.0.0.1:3210';
-      try {
-        const u = new URL(settings.wsUrl);
-        const proto = u.protocol === 'wss:' ? 'https:' : 'http:';
-        baseOrigin = `${proto}//${u.host}`;
-      } catch {
-        // Default origin
-      }
-      const existing = await chrome.tabs.query({
-        url: ['http://127.0.0.1:3210/*', 'http://localhost:3210/*']
+      const studio = activeStudio || await resolveStudio();
+      const baseOrigin = studio.origin;
+      const existing = (await chrome.tabs.query({})).filter(tab => {
+        try { return new URL(tab.url).origin === baseOrigin; } catch { return false; }
       });
       if (existing.length > 0 && typeof existing[0].id === 'number') {
         await chrome.tabs.update(existing[0].id, { active: true });
@@ -2496,7 +2581,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await chrome.tabs.create({ url: baseOrigin, active: true });
       }
       sendResponse({ ok: true });
-    })();
+    })().catch(err => sendResponse({ ok: false, error: err.message }));
     return true;
   }
 

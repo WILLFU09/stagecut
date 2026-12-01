@@ -1307,15 +1307,17 @@ export async function saveAndMountVideoCandidates(params: {
     'ep01',
   );
   await ensureIndustrialDirectories(project.id);
+  if (!project.episodes.some(episode => episode.id === episodeId)) throw new Error('Episode not found: ' + episodeId);
   const projectDir = projectStore.getProjectDir(project.id);
   const storyboard = await projectStore.getStoryboard(project.id, episodeId);
   const shot =
-    storyboard.shots.find((s) => s.id === params.shotId) ?? storyboard.shots[0];
+    storyboard.shots.find((s) => s.id === params.shotId);
   if (!shot) {
     throw new Error(`Shot ${params.shotId} not found`);
   }
 
-  const batchTag = Date.now().toString(36);
+  const batchTag = randomUUID();
+  const candidates: VideoCandidate[] = [];
   const savedPaths: string[] = [];
   const nowIso = new Date().toISOString();
 
@@ -1343,15 +1345,22 @@ export async function saveAndMountVideoCandidates(params: {
       hasEmbeddedAudio: mediaInfo.hasAudio,
       notes: `Flow Take #${idx + 1}`,
     };
-    shot.videoCandidates.push(candidate);
-    shot.activeVideoId ??= candId;
+    candidates.push(candidate);
     savedPaths.push(relPath);
   }
 
-  if (savedPaths.length > 0 && shot.status !== 'approved') {
-    shot.status = 'video_ready';
+  const attached = await projectStore.updateStoryboard(project.id, episodeId, board => {
+    if (projectStore.getProjectDir(project.id) !== projectDir) return false;
+    const target = board.shots.find(item => item.id === params.shotId);
+    if (!target || !candidates.length) return false;
+    target.videoCandidates.push(...candidates);
+    target.activeVideoId ??= candidates[0].id;
+    if (target.status !== 'approved') target.status = 'video_ready';
+    return true;
+  });
+  if (!attached) {
+    throw new Error('原镜头已移除或剧集库已切换，回传视频保留在原剧集的素材目录。');
   }
-  await projectStore.saveStoryboard(project.id, episodeId, storyboard);
 
   geminiBridgeHub.broadcastServerWs({
     type: 'storyboard:updated',
@@ -1367,7 +1376,7 @@ export async function saveAndMountVideoCandidates(params: {
     message: `已回传 ${savedPaths.length} 条 Flow 动态视频至镜头 ${shot.id}`,
   });
 
-  return { savedPaths, storyboard };
+  return { savedPaths, storyboard: await projectStore.getStoryboard(project.id, episodeId) };
 }
 
 export async function dispatchFlowVideoGeneration(params: {
@@ -1390,9 +1399,10 @@ export async function dispatchFlowVideoGeneration(params: {
     params.episodeId || project.defaultEpisodeId || 'ep01',
     'ep01',
   );
+  if (!project.episodes.some(episode => episode.id === episodeId)) throw new Error('Episode not found: ' + episodeId);
   const projectDir = projectStore.getProjectDir(project.id);
   const storyboard = await projectStore.getStoryboard(project.id, episodeId);
-  const shot = storyboard.shots.find((s) => s.id === params.shotId) ?? storyboard.shots[0];
+  const shot = storyboard.shots.find((s) => s.id === params.shotId);
   if (!shot) {
     throw new Error(`Shot ${params.shotId} not found`);
   }
@@ -1427,11 +1437,13 @@ export async function dispatchFlowVideoGeneration(params: {
     progressText: '正在送往 flow.google.com 挂载首尾帧并渲染视频…',
   });
 
+  const dispatchRoot = projectStore.getProjectsRoot();
   const executeWorker = async (): Promise<{
     savedPaths?: string[];
     openedOnly?: boolean;
     message: string;
   }> => {
+    let deliveryId: string | undefined;
     try {
       const res = await geminiBridgeHub.sendFlowGenerateVideo({
         projectId: project.id,
@@ -1444,6 +1456,8 @@ export async function dispatchFlowVideoGeneration(params: {
       });
 
       if (res.videosBase64.length > 0) {
+        deliveryId = res.requestId;
+        if (projectStore.getProjectsRoot() !== dispatchRoot) throw new Error('剧集库已切换，请从原库重新吸取 Flow 视频。');
         const saved = await saveAndMountVideoCandidates({
           projectId: project.id,
           episodeId,
@@ -1451,6 +1465,8 @@ export async function dispatchFlowVideoGeneration(params: {
           videos: res.videosBase64,
           source: 'flow',
         });
+        if (!saved.savedPaths.length) throw new Error('收到的文件无法保存为视频候选，请在 Flow 页面核对素材。');
+        geminiBridgeHub.recordFlowVideoReceipt(deliveryId, 'saved');
         const msg = `已从 Flow 回传 ${saved.savedPaths.length} 条动态视频至镜头 #${shot.index}！`;
         geminiBridgeHub.updateConnectorJob(job.id, {
           status: 'completed',
@@ -1461,14 +1477,14 @@ export async function dispatchFlowVideoGeneration(params: {
       }
 
       const msg =
-        res.message ||
-        `已在 flow.google.com 挂载镜头 #${shot.index} 提示词并开启自动入库；渲染完成或点击下载即自动归入该镜头。`;
+        res.message || '请在原镜头使用「吸取当前页视频」接收剩余素材。';
       geminiBridgeHub.updateConnectorJob(job.id, {
         status: 'completed',
         progressText: msg,
       });
       return { openedOnly: true, message: msg };
     } catch (err) {
+      if (deliveryId) geminiBridgeHub.recordFlowVideoReceipt(deliveryId, 'failed');
       const msg = err instanceof Error ? err.message : String(err);
       geminiBridgeHub.updateConnectorJob(job.id, {
         status: 'failed',
@@ -1858,7 +1874,9 @@ export function attachPassiveConnectorAutoIngest(): void {
         source: event.connector === 'colab' ? 'colab' : 'flow_music',
       });
     }
-    if (event.videosBase64.length > 0) {
+    // Flow's shared gallery can contain other productions. Explicit video jobs
+    // and manual pulls carry the original shot; an unsolicited gallery event does not.
+    if (event.videosBase64.length > 0 && event.connector !== 'flow') {
       const sb = await projectStore.getStoryboard(targetProject.id, episodeId);
       const targetShot =
         (recentMatchingJob?.shotId

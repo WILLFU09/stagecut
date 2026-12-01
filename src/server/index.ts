@@ -1,4 +1,5 @@
 import cors from 'cors';
+import { version as appVersion } from '../../package.json';
 import express, { type Express, type Request, type Response } from 'express';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -121,6 +122,11 @@ export async function createStageCutServer(
     const reqUrl = request.url ?? '/';
     const pathname = reqUrl.split('?')[0];
     if (pathname === '/ws') {
+      const expected = new URLSearchParams(reqUrl.split('?')[1]).get('studioRoot');
+      if (expected !== null && expected !== projectStore.getRuntimePaths().dataRoot) {
+        socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');
+        return;
+      }
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
@@ -128,6 +134,17 @@ export async function createStageCutServer(
   });
 
   app.use(cors());
+  // A bookmarked or embedded workspace can outlive a process and its port.
+  app.use((req, res, next) => {
+    const dataRoot = projectStore.getRuntimePaths().dataRoot;
+    const expected = req.get('X-StageCut-Root');
+    if ((req.query.studioRoot !== undefined && req.query.studioRoot !== dataRoot) ||
+        (expected !== undefined && expected !== encodeURIComponent(dataRoot))) {
+      res.status(409).send('所选的 StageCut 工作台已更换端口，请刷新插件并重新连接。');
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '30mb' }));
 
   // Initialize settings first (probes Google Drive root / config override) then ensure directory exists
@@ -271,7 +288,8 @@ export async function createStageCutServer(
         ok: true,
         status: 'ok',
         name: 'stagecut',
-        version: '0.1.0',
+        version: appVersion,
+        videoDeliveryReceipts: true,
         runtimeMode: runtime.runtimeMode,
         dataRoot: runtime.dataRoot,
         projectsRoot: projectStore.getProjectsRoot(),
@@ -755,6 +773,7 @@ export async function createStageCutServer(
 }
 
 export interface StartStageCutServerOptions extends CreateServerOptions {
+  providePluginEndpoint?: boolean;
   host?: string;
   port?: number;
   runtimeMode?: RuntimeMode;
@@ -773,6 +792,37 @@ export interface StartedStageCutServer {
   port: number;
   url: string;
   close: () => Promise<void>;
+}
+
+// Serve this instance's own API, client and WebSocket on a host-approved loopback
+// origin when the main window uses a custom or fallback port.
+const pluginPorts = [13210, 13211, 3214, 3213, 3212, 3211, 3210];
+
+async function providePluginEndpoint(ctx: ServerContext, primaryPort: number): Promise<void> {
+  if (pluginPorts.includes(primaryPort)) return;
+  for (const port of pluginPorts) {
+    const server = http.createServer(ctx.app);
+    const upgraded = new Set<import('node:stream').Duplex>();
+    server.on('upgrade', (request, socket, head) => {
+      if (request.url?.split('?')[0] !== '/ws') { socket.destroy(); return; }
+      upgraded.add(socket);
+      socket.once('close', () => upgraded.delete(socket));
+      ctx.httpServer.emit('upgrade', request, socket, head);
+    });
+    const listening = await new Promise<boolean>((resolve) => {
+      const onError = (): void => { resolve(false); };
+      server.once('error', onError);
+      server.listen(port, '127.0.0.1', () => { server.off('error', onError); resolve(true); });
+    });
+    if (!listening) continue;
+    ctx.registerCleanup?.(() => new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      for (const socket of upgraded) socket.destroy();
+      server.closeAllConnections();
+    }));
+    return;
+  }
+  console.warn('[StageCut] All seven Cindy connection ports are occupied. Close an unused studio to free a plugin endpoint.');
 }
 
 export async function startStageCutServer(
@@ -827,6 +877,9 @@ export async function startStageCutServer(
 
   const url = `http://${host}:${boundPort}`;
 
+  if (options.providePluginEndpoint && ['127.0.0.1', 'localhost'].includes(host)) {
+    await providePluginEndpoint(ctx, boundPort);
+  }
   // Probe hardware asynchronously so desktop startup stays snappy
   void probeHardware()
     .then((hw) => {
@@ -852,7 +905,7 @@ export async function startStageCutServer(
 }
 
 export async function startCliServer(): Promise<ServerContext> {
-  const started = await startStageCutServer();
+  const started = await startStageCutServer({ providePluginEndpoint: true });
   return started.ctx;
 }
 

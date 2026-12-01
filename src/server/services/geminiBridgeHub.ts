@@ -73,6 +73,7 @@ export interface FlowImageTurnResult {
 }
 
 export interface FlowVideoTurnResult {
+  requestId: string;
   videosBase64: GeneratedBinaryPayload[];
   openedOnly?: boolean;
   tabUrl?: string;
@@ -462,12 +463,26 @@ function sendRawToBridge(payload: Record<string, unknown>): boolean {
   }
 }
 
+type VideoReceipt = 'saving' | 'saved' | 'finished' | 'failed';
+const videoReceipts = new Map<string, { status: VideoReceipt; time: number }>();
+
+export function recordFlowVideoReceipt(requestId: string, status: VideoReceipt): void {
+  const now = Date.now();
+  for (const [id, receipt] of videoReceipts) {
+    if (now - receipt.time > 15 * 60_000 || videoReceipts.size >= 512) videoReceipts.delete(id);
+    else break;
+  }
+  videoReceipts.delete(requestId);
+  videoReceipts.set(requestId, { status, time: now });
+  if (status !== 'saving') sendRawToBridge({ type: 'server:flow_video_receipt', requestId, status });
+}
+
 function clearPromptRpcTimers(entry: { inactivityTimer: NodeJS.Timeout; hardTimer: NodeJS.Timeout }): void {
   clearTimeout(entry.inactivityTimer);
   clearTimeout(entry.hardTimer);
 }
 
-function rejectAllPendingRpcs(reason: string): void {
+function rejectPendingRpcs(reason: string, keepVideoJobs = false): void {
   const err = new Error(reason);
   for (const [reqId, entry] of pendingPromptRpcs.entries()) {
     clearPromptRpcTimers(entry);
@@ -480,6 +495,7 @@ function rejectAllPendingRpcs(reason: string): void {
     entry.reject(err);
   }
   for (const [reqId, entry] of pendingFlowVideoRpcs.entries()) {
+    if (keepVideoJobs) continue;
     clearPromptRpcTimers(entry);
     pendingFlowVideoRpcs.delete(reqId);
     entry.reject(err);
@@ -898,37 +914,48 @@ function handleBridgeMessage(rawData: RawData): void {
   if (msgType === 'bridge:flow_video_done') {
     const requestId = asOptionalString(parsed.requestId) ?? '';
     const pending = requestId ? pendingFlowVideoRpcs.get(requestId) : undefined;
-    if (pending) {
-      clearPromptRpcTimers(pending);
-      pendingFlowVideoRpcs.delete(requestId);
-      const errMsg = asOptionalString(parsed.error);
-      if (parsed.ok === false && errMsg) {
-        const formatted = formatBridgeError(errMsg);
-        if (pending.jobId) {
-          updateConnectorJob(pending.jobId, {
-            status: 'failed',
-            progressText: formatted,
-            errorMessage: formatted,
-          });
-        }
-        pending.reject(new Error(formatted));
-      } else {
-        const videosBase64 = parseBinariesArray(parsed.videosBase64, 'video/mp4');
-        bridgeStatus = {
-          ...bridgeStatus,
-          flowTabOpen: true,
-          flowReady: true,
-          flowActiveUrl: asOptionalString(parsed.tabUrl) ?? bridgeStatus.flowActiveUrl,
-          updatedAt: new Date().toISOString(),
-        };
-        broadcastBridgeStatus();
-        pending.resolve({
-          videosBase64,
-          openedOnly: parsed.openedOnly === true,
-          tabUrl: asOptionalString(parsed.tabUrl),
-          message: asOptionalString(parsed.message),
+    if (!pending) {
+      const status = videoReceipts.get(requestId)?.status ?? 'expired';
+      sendRawToBridge({ type: 'server:flow_video_receipt', requestId, status });
+      return;
+    }
+    clearPromptRpcTimers(pending);
+    pendingFlowVideoRpcs.delete(requestId);
+    const errMsg = asOptionalString(parsed.error);
+    if (parsed.ok === false) {
+      recordFlowVideoReceipt(requestId, 'failed');
+      const formatted = formatBridgeError(errMsg || 'Flow 视频生成失败');
+      if (pending.jobId) {
+        updateConnectorJob(pending.jobId, {
+          status: 'failed',
+          progressText: formatted,
+          errorMessage: formatted,
         });
       }
+      pending.reject(new Error(formatted));
+    } else {
+      const videosBase64 = parseBinariesArray(parsed.videosBase64, 'video/mp4');
+      if (!videosBase64.length && parsed.openedOnly !== true) {
+        recordFlowVideoReceipt(requestId, 'failed');
+        pending.reject(new Error('扩展没有回传视频数据，请从原镜头吸取页面素材。'));
+        return;
+      }
+      bridgeStatus = {
+        ...bridgeStatus,
+        flowTabOpen: true,
+        flowReady: true,
+        flowActiveUrl: asOptionalString(parsed.tabUrl) ?? bridgeStatus.flowActiveUrl,
+        updatedAt: new Date().toISOString(),
+      };
+      broadcastBridgeStatus();
+      recordFlowVideoReceipt(requestId, videosBase64.length ? 'saving' : 'finished');
+      pending.resolve({
+        requestId,
+        videosBase64,
+        openedOnly: parsed.openedOnly === true,
+        tabUrl: asOptionalString(parsed.tabUrl),
+        message: asOptionalString(parsed.message),
+      });
     }
     return;
   }
@@ -1170,7 +1197,10 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
         busy: false,
         updatedAt: new Date().toISOString(),
       };
-      rejectAllPendingRpcs('浏览器外联扩展已断开连接，请确认 Chrome/Edge 扩展处于启用状态。');
+      rejectPendingRpcs('浏览器外联扩展已断开连接，请确认 Chrome/Edge 扩展处于启用状态。', true);
+      for (const video of pendingFlowVideoRpcs.values()) {
+        if (video.jobId) updateConnectorJob(video.jobId, { progressText: '正在等待扩展重连，视频继续按原镜号接收。' });
+      }
       broadcastBridgeStatus();
     });
 
@@ -1209,7 +1239,8 @@ export function shutdownGeminiBridgeHub(): void {
     clearInterval(pingIntervalTimer);
     pingIntervalTimer = null;
   }
-  rejectAllPendingRpcs('StageCut server shutting down');
+  rejectPendingRpcs('StageCut server shutting down');
+  videoReceipts.clear();
   if (activeBridgeSocket) {
     try {
       activeBridgeSocket.terminate();

@@ -1,29 +1,60 @@
 // StageCut Cindy Plugin — Browser Sandbox Brain (schemaVersion: 3)
 
-const STUDIO_ORIGIN = 'http://127.0.0.1:3210';
-
 async function readSettings() {
-  try {
-    const res = await fetch('/kv');
-    if (res.ok) {
-      const raw = await res.json();
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        return {
-          executablePath: typeof raw.executable_path === 'string' ? raw.executable_path.trim() : '',
-          defaultOpenView: raw.default_open_view === 'library' ? 'library' : 'studio',
-        };
-      }
-    }
-  } catch {
-    // Use defaults
-  }
+  const res = await fetch('/kv');
+  if (!res.ok) throw new Error('读取工作台连接设置失败，请刷新后重试。');
+  const raw = await res.json();
   return {
-    executablePath: '',
-    defaultOpenView: 'studio',
+    executablePath: typeof raw.executable_path === 'string' ? raw.executable_path.trim() : '',
+    defaultOpenView: raw.default_open_view === 'library' ? 'library' : 'studio',
+    dataRoot: typeof raw.selected_data_root === 'string' ? raw.selected_data_root : '',
   };
 }
 
-function buildStudioUrl(opts = {}) {
+async function resolveStudio(callId) {
+  const [settings, result] = await Promise.all([
+    readSettings(), cindy.node.request({ method: 'stagecut/list', params: {}, timeoutMs: 6000, callId }),
+  ]);
+  if (!result?.ok || !Array.isArray(result.result?.studios)) {
+    throw new Error(result?.message || '无法识别本机工作台，请刷新连接。');
+  }
+  const studios = result.result.studios;
+  const root = settings.dataRoot || (studios.length === 1 ? await rememberStudio(studios[0].dataRoot, true) : '');
+  const studio = studios.find(item => item.dataRoot === root);
+  let message = '';
+  if (!studio) {
+    if (settings.dataRoot) message = '上次选择的剧集库未在线。可以重新打开它，或选择其他已启动的工作台。';
+    else if (studios.length) message = '检测到多个工作台。请选择要制作影片的剧集库。';
+    else message = '未找到本机 StageCut。请先启动桌面端，或点击唤醒引擎。';
+  }
+  return { studio, studios, selectedDataRoot: root, message, settings };
+}
+
+let savingSelection = Promise.resolve();
+function rememberStudio(dataRoot, onlyIfUnset) {
+  const update = savingSelection.then(async () => {
+    const current = await fetch('/kv');
+    if (!current.ok) throw new Error('读取连接设置失败。');
+    const settings = await current.json();
+    if (onlyIfUnset && settings.selected_data_root) return settings.selected_data_root;
+    const saved = await fetch('/kv', { method: 'PUT', body: JSON.stringify({ ...settings, selected_data_root: dataRoot }) });
+    if (!saved.ok) throw new Error('保存剧集库选择失败，请重试。');
+    return dataRoot;
+  });
+  savingSelection = update.catch(() => {});
+  return update;
+}
+
+async function selectStudio(args, callId) {
+  const link = await resolveStudio(callId);
+  if (!link.studios.some(studio => studio.dataRoot === args.dataRoot)) {
+    throw new Error('这个工作台已离线，请刷新后重新选择。');
+  }
+  await rememberStudio(args.dataRoot, false);
+  replySuccess(callId, { content: [{ type: 'text', text: '已选择剧集库。' }], structuredContent: { ok: true } });
+}
+
+function buildStudioUrl(studio, opts = {}) {
   const params = new URLSearchParams();
   if (!opts.nativePreview) params.set('embed', 'cindy');
   if (opts.view === 'library') {
@@ -32,11 +63,14 @@ function buildStudioUrl(opts = {}) {
   if (typeof opts.projectId === 'string' && opts.projectId.trim()) {
     params.set('project', opts.projectId.trim());
   }
-  return `${STUDIO_ORIGIN}/?${params.toString()}`;
+  params.set('studioRoot', studio.dataRoot);
+  return `${studio.url}/?${params.toString()}`;
 }
 
-async function fetchStudioJson(apiPath, callId) {
-  const url = `${STUDIO_ORIGIN}${apiPath}`;
+async function fetchStudioJson(studio, apiPath, callId) {
+  const requestUrl = new URL(apiPath, studio.url);
+  requestUrl.searchParams.set('studioRoot', studio.dataRoot);
+  const url = requestUrl.href;
   const res = await cindy.fetch({
     url,
     method: 'GET',
@@ -48,7 +82,7 @@ async function fetchStudioJson(apiPath, callId) {
     return {
       ok: false,
       status: 0,
-      error: (res && res.message) || '无法连接到本机 StageCut 服务 (http://127.0.0.1:3210)',
+      error: (res && res.message) || '无法连接到所选 StageCut 工作台',
     };
   }
   if (res.status < 200 || res.status >= 300) {
@@ -73,7 +107,7 @@ async function ensureRunningViaWorker(callId) {
 
   const rpc = await cindy.node.request({
     method: 'stagecut/ensure_running',
-    params: { executablePath: settings.executablePath },
+    params: { executablePath: settings.executablePath, dataRoot: settings.dataRoot },
     timeoutMs: 25000,
     ...(callId ? { callId } : {}),
   });
@@ -82,14 +116,13 @@ async function ensureRunningViaWorker(callId) {
       ok: false,
       running: false,
       launched: false,
-      url: STUDIO_ORIGIN,
       message: (rpc && rpc.message) || '调用本机唤醒进程失败，请确认已启动 StageCut。',
     };
   }
   return rpc.result;
 }
 
-function summarizeOverviewMarkdown(overview, focusProjectId) {
+function summarizeOverviewMarkdown(overview, focusProjectId, studio) {
   if (!overview || typeof overview !== 'object') {
     return 'StageCut 本地服务当前未在线。请先调用 `ensure_studio_running` 或手动打开本机 StageCut 桌面端。';
   }
@@ -102,7 +135,7 @@ function summarizeOverviewMarkdown(overview, focusProjectId) {
 
   const lines = [
     '### StageCut 导演台实时快照',
-    `- 本地引擎：\`${STUDIO_ORIGIN}\`（运行模式：\`${overview.runtimeMode || 'unknown'}\`）`,
+    `- 本地引擎：\`${studio.url}\`（运行模式：\`${overview.runtimeMode || 'unknown'}\`）`,
     `- 硬件与导出：${env.gpuName || '本机设备'} · FFmpeg=${env.ffmpegAvailable ? `已就绪 (${env.preferredEncoder})` : '未检测到'} · uv=${env.uvAvailable ? '已就绪' : '离线兼容模式'}`,
     `- Chrome 四端扩展：${env.bridgeConnected ? '已联机' : '未联机'}${env.bridgeLoggedIn ? '（Gemini 已登录）' : ''}`,
     `- 剧集总数：${projects.length} 部`,
@@ -144,142 +177,52 @@ function replyError(callId, errorCode, message) {
   });
 }
 
-async function handleGetStudioState(args, callId) {
-  const ovRes = await fetchStudioJson('/api/system/overview', callId);
-  if (!ovRes.ok) {
-    replySuccess(callId, {
-      content: [
-        {
-          type: 'text',
-          text: `StageCut 本机服务 (${STUDIO_ORIGIN}) 当前未响应：${ovRes.error}。可调用 ensure_studio_running 唤醒本机 StageCut 桌面端。`,
-        },
-      ],
-      structuredContent: {
-        serverOnline: false,
-        studioUrl: buildStudioUrl({ projectId: args.projectId }),
-        error: ovRes.error,
-      },
-    });
+async function showStudio(args, callId, open) {
+  let link = await resolveStudio(callId);
+  if (open && !link.studio && !link.studios.length) {
+    const boot = await ensureRunningViaWorker(callId);
+    if (boot?.running) link = await resolveStudio(callId);
+    else if (boot?.message) link.message = boot.message;
+  }
+  const { studio, studios, selectedDataRoot, settings } = link;
+  const shared = { studios, selectedDataRoot, serverOnline: Boolean(studio) };
+  if (!studio) {
+    replySuccess(callId, { content: [{ type: 'text', text: link.message }],
+      structuredContent: { ...shared, error: link.message } });
     return;
   }
-
-  const overview = ovRes.data;
-  const focusId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
-  const settings = await readSettings();
-  const summaryMarkdown = summarizeOverviewMarkdown(overview, focusId);
-  const chosen =
-    (focusId
-      ? (overview.projects || []).find((p) => p.id === focusId)
-      : (overview.projects || [])[0]) || null;
-
+  const fetched = await fetchStudioJson(studio, '/api/system/overview', callId);
+  if (!fetched.ok || fetched.data?.paths?.dataRoot !== studio.dataRoot) {
+    const error = fetched.error || '端口上的工作台已变更，请刷新后重新选择。';
+    replySuccess(callId, { content: [{ type: 'text', text: error }],
+      structuredContent: { ...shared, serverOnline: false, error } });
+    return;
+  }
+  const overview = fetched.data;
+  const projects = overview.projects || [];
+  const chosen = args.projectId ? projects.find(project => project.id === args.projectId) : projects[0];
+  const view = args.view === 'library' || args.view === 'studio' ? args.view : settings.defaultOpenView;
+  const studioUrl = buildStudioUrl(studio, { projectId: chosen?.id, view, nativePreview: args.useNativePreview === true });
+  const summaryMarkdown = summarizeOverviewMarkdown(overview, chosen?.id, studio);
+  let openedNativePreview = false;
+  if (open && args.useNativePreview) {
+    const preview = await cindy.preview({ url: studioUrl, reuseExisting: true });
+    if (!preview?.ok) throw new Error(preview?.message || '原生预览未能打开，请使用内嵌工作台。');
+    openedNativePreview = true;
+  }
   replySuccess(callId, {
     content: [{ type: 'text', text: summaryMarkdown }],
     structuredContent: {
-      serverOnline: true,
-      view: settings.defaultOpenView,
-      studioUrl: buildStudioUrl({ projectId: chosen ? chosen.id : focusId }),
-      runtimeMode: overview.runtimeMode,
-      environment: overview.environment,
-      projectsRoot: overview.paths.projectsRoot,
-      activeProjectId: chosen ? chosen.id : '',
-      activeProjectTitle: chosen ? chosen.title : '',
-      projectsCount: Array.isArray(overview.projects) ? overview.projects.length : 0,
-      projects: (overview.projects || []).slice(0, 20),
-      summaryMarkdown,
+      ...shared, studio, studioUrl, view, summaryMarkdown, openedNativePreview,
+      runtimeMode: overview.runtimeMode, environment: overview.environment, projectsRoot: studio.projectsRoot,
+      activeProjectId: chosen?.id || '', activeProjectTitle: chosen?.title || '',
+      projectsCount: projects.length, projects: projects.slice(0, 20),
     },
   });
 }
 
-async function handleOpenStageCut(args, callId) {
-  const settings = await readSettings();
-  const view = args.view === 'library' || args.view === 'studio' ? args.view : settings.defaultOpenView;
-  const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
-
-  let ovRes = await fetchStudioJson('/api/system/overview', callId);
-  let launchNote = '';
-  if (!ovRes.ok) {
-    const boot = await ensureRunningViaWorker(callId);
-    if (boot && boot.running) {
-      launchNote = boot.launched ? '已自动唤醒本机 StageCut 桌面端。' : '';
-      ovRes = await fetchStudioJson('/api/system/overview', callId);
-    } else {
-      const studioUrl = buildStudioUrl({ projectId, view });
-      replySuccess(callId, {
-        content: [
-          {
-            type: 'text',
-            text: `${(boot && boot.message) || '本机 StageCut 服务尚未启动。'}`,
-          },
-        ],
-        structuredContent: {
-          serverOnline: false,
-          studioUrl,
-          view,
-          projectId,
-          message: (boot && boot.message) || '本地服务未启动',
-        },
-      });
-      return;
-    }
-  }
-
-  if (!ovRes.ok) {
-    replyError(callId, 'STUDIO_ERROR', `无法打开工作台：${ovRes.error}`);
-    return;
-  }
-  const overview = ovRes.data;
-  const studioUrl = buildStudioUrl({ projectId, view, nativePreview: args.useNativePreview === true });
-
-  if (args.useNativePreview === true && typeof cindy.preview === 'function') {
-    const previewRes = await cindy.preview({
-      url: studioUrl,
-      reuseExisting: true,
-    });
-    const note = previewRes && previewRes.ok
-      ? `已在 Cindy 右侧栏原生预览中打开 StageCut (${studioUrl})。`
-      : `原生预览暂不可用（${(previewRes && previewRes.message) || '受限'}），请直接在内置导演台视图或浏览器中打开 ${studioUrl}。`;
-    replySuccess(callId, {
-      content: [{ type: 'text', text: `${launchNote}${note}\n\n${summarizeOverviewMarkdown(overview, projectId)}` }],
-      structuredContent: {
-        serverOnline: true,
-        studioUrl,
-        view,
-        projectId,
-        openedNativePreview: Boolean(previewRes && previewRes.ok),
-        summaryMarkdown: summarizeOverviewMarkdown(overview, projectId),
-      },
-    });
-    return;
-  }
-
-  const chosen =
-    (projectId
-      ? (overview.projects || []).find((p) => p.id === projectId)
-      : (overview.projects || [])[0]) || null;
-
-  replySuccess(callId, {
-    content: [
-      {
-        type: 'text',
-        text: `${launchNote ? `${launchNote}\n\n` : ''}${summarizeOverviewMarkdown(overview, projectId)}`,
-      },
-    ],
-    structuredContent: {
-      serverOnline: true,
-      studioUrl,
-      view,
-      activeProjectId: chosen ? chosen.id : projectId,
-      activeProjectTitle: chosen ? chosen.title : '',
-      runtimeMode: overview.runtimeMode,
-      environment: overview.environment,
-      projectsCount: Array.isArray(overview.projects) ? overview.projects.length : 0,
-      summaryMarkdown: summarizeOverviewMarkdown(overview, projectId),
-    },
-  });
-}
-
-async function handleListProjects(callId) {
-  const ovRes = await fetchStudioJson('/api/system/overview', callId);
+async function handleListProjects(studio, callId) {
+  const ovRes = await fetchStudioJson(studio, '/api/system/overview', callId);
   if (!ovRes.ok) {
     replyError(
       callId,
@@ -309,14 +252,14 @@ async function handleListProjects(callId) {
   });
 }
 
-async function handleGetProjectBundle(args, callId) {
+async function handleGetProjectBundle(studio, args, callId) {
   const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
   if (!projectId) {
     replyError(callId, 'INVALID_ARGS', '缺少必填参数 projectId，请先调用 list_projects 查询剧集 ID。');
     return;
   }
 
-  const projRes = await fetchStudioJson(`/api/projects/${encodeURIComponent(projectId)}`, callId);
+  const projRes = await fetchStudioJson(studio, `/api/projects/${encodeURIComponent(projectId)}`, callId);
   if (!projRes.ok) {
     replyError(
       callId,
@@ -339,16 +282,16 @@ async function handleGetProjectBundle(args, callId) {
   }
 
   const [bibleRes, sbRes, bpRes, queueRes] = await Promise.all([
-    fetchStudioJson(`/api/projects/${encodeURIComponent(project.id)}/bible`, callId),
-    fetchStudioJson(
+    fetchStudioJson(studio, `/api/projects/${encodeURIComponent(project.id)}/bible`, callId),
+    fetchStudioJson(studio,
       `/api/projects/${encodeURIComponent(project.id)}/episodes/${encodeURIComponent(episodeId)}/storyboard`,
       callId,
     ),
-    fetchStudioJson(
+    fetchStudioJson(studio,
       `/api/projects/${encodeURIComponent(project.id)}/story-blueprint?episodeId=${encodeURIComponent(episodeId)}`,
       callId,
     ),
-    fetchStudioJson(`/api/projects/${encodeURIComponent(project.id)}/queue`, callId),
+    fetchStudioJson(studio, `/api/projects/${encodeURIComponent(project.id)}/queue`, callId),
   ]);
 
   const failed = [bibleRes, sbRes, bpRes, queueRes].find((response) => !response.ok);
@@ -442,14 +385,14 @@ async function handleGetProjectBundle(args, callId) {
   });
 }
 
-async function handleGetPendingQueue(args, callId) {
+async function handleGetPendingQueue(studio, args, callId) {
   const targetProjectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
   let projectIds = [];
 
   if (targetProjectId) {
     projectIds = [targetProjectId];
   } else {
-    const listRes = await fetchStudioJson('/api/projects', callId);
+    const listRes = await fetchStudioJson(studio, '/api/projects', callId);
     if (!listRes.ok) {
       replyError(
         callId,
@@ -463,7 +406,7 @@ async function handleGetPendingQueue(args, callId) {
 
   const allPending = [];
   for (const pid of projectIds) {
-    const qRes = await fetchStudioJson(`/api/projects/${encodeURIComponent(pid)}/queue`, callId);
+    const qRes = await fetchStudioJson(studio, `/api/projects/${encodeURIComponent(pid)}/queue`, callId);
     if (!qRes.ok || !Array.isArray(qRes.data?.tasks)) {
       replyError(callId, 'QUEUE_UNAVAILABLE', `未能读取剧集 ${pid} 的任务箱：${qRes.error || '响应格式有误'}`);
       return;
@@ -616,12 +559,12 @@ async function handleDispatchGlobalInstruction(args, callId) {
   }
 }
 
-async function handleOpenNativePreview(args, callId) {
+async function handleOpenNativePreview(studio, args, callId) {
   if (typeof cindy.preview !== 'function') {
     replyError(callId, 'PREVIEW_UNAVAILABLE', '当前 Cindy 版本不支持原生预览接口。');
     return;
   }
-  const url = buildStudioUrl({
+  const url = buildStudioUrl(studio, {
     nativePreview: true,
     projectId: typeof args.projectId === 'string' ? args.projectId : '',
     view: args.view === 'library' ? 'library' : 'studio',
@@ -647,21 +590,32 @@ cindy.onHostMessage(async (msg) => {
   const callId = msg.callId;
 
   try {
+    const readTools = ['list_projects', 'get_project_bundle', 'get_pending_queue', 'open_native_preview'];
+    let studio;
+    if (readTools.includes(msg.tool)) {
+      const link = await resolveStudio(callId);
+      studio = link.studio;
+      if (!studio) return replyError(callId, 'STUDIO_UNAVAILABLE', link.message + ' 请打开 StageCut 分屏选择剧集库。');
+      if (args.expectedRoot && studio.dataRoot !== args.expectedRoot) throw new Error('剧集库已切换，请刷新分屏。');
+    }
     switch (msg.tool) {
+      case 'select_studio':
+        await selectStudio(args, callId);
+        break;
       case 'get_studio_state':
-        await handleGetStudioState(args, callId);
+        await showStudio(args, callId, false);
         break;
       case 'open_stagecut':
-        await handleOpenStageCut(args, callId);
+        await showStudio(args, callId, true);
         break;
       case 'list_projects':
-        await handleListProjects(callId);
+        await handleListProjects(studio, callId);
         break;
       case 'get_project_bundle':
-        await handleGetProjectBundle(args, callId);
+        await handleGetProjectBundle(studio, args, callId);
         break;
       case 'get_pending_queue':
-        await handleGetPendingQueue(args, callId);
+        await handleGetPendingQueue(studio, args, callId);
         break;
       case 'ensure_studio_running':
         await handleEnsureStudioRunning(callId);
@@ -673,7 +627,7 @@ cindy.onHostMessage(async (msg) => {
         await handleDispatchGlobalInstruction(args, callId);
         break;
       case 'open_native_preview':
-        await handleOpenNativePreview(args, callId);
+        await handleOpenNativePreview(studio, args, callId);
         break;
       default:
         replyError(callId, 'UNKNOWN_TOOL', `未知工具：${String(msg.tool)}`);

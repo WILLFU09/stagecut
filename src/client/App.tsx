@@ -385,7 +385,10 @@ const StudioShell: React.FC = () => {
     const connect = (): void => {
       if (disposed) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const socketUrl = new URL(`${proto}//${window.location.host}/ws`);
+      const linkedRoot = new URLSearchParams(window.location.search).get('studioRoot');
+      if (linkedRoot) socketUrl.searchParams.set('studioRoot', linkedRoot);
+      ws = new WebSocket(socketUrl);
 
       ws.onmessage = (ev) => {
         try {
@@ -690,6 +693,7 @@ const StudioShell: React.FC = () => {
           projectId: activeProject?.id ?? '',
           projectTitle: activeProject?.title ?? '',
           episodeId: activeEpisodeId,
+          shotId: selectedShotId,
           activeTab: showLibraryWall ? 'library' : activeTab,
         },
         '*',
@@ -697,7 +701,7 @@ const StudioShell: React.FC = () => {
     } catch {
       // Ignore postMessage restriction
     }
-  }, [activeEpisodeId, activeProject?.id, activeProject?.title, activeTab, showLibraryWall]);
+  }, [selectedShotId, activeEpisodeId, activeProject?.id, activeProject?.title, activeTab, showLibraryWall]);
 
   const handleSelectEpisode = async (nextEpId: string): Promise<void> => {
     setActiveEpisodeId(nextEpId);

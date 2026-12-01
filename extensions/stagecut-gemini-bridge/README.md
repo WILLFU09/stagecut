@@ -32,12 +32,12 @@ extensions/stagecut-gemini-bridge/
 3. Click **Load unpacked** (or **Reload ↻** on an existing install) and select this directory:
    `extensions/stagecut-gemini-bridge`
 4. Open and sign in to [https://flow.google.com/](https://flow.google.com/), [https://www.flowmusic.app/?utm_source=flow](https://www.flowmusic.app/?utm_source=flow), and [https://gemini.google.com/app](https://gemini.google.com/app).
-5. Start StageCut (`127.0.0.1:3210`). Click the **StageCut 全能外联连接器** toolbar icon to inspect live status across all 4 connectors.
+5. Start StageCut. The connector discovers local studios on ports 3210–3225 and the desktop integration ports 13210 and 13211 and remembers the chosen library. For a custom local port use the WebSocket address field. Click the **StageCut 全能外联连接器** toolbar icon to inspect live status across all 4 connectors.
 
 ## Security & MV3 Guarantees
 
 - **Strict permissions**: Only `["storage", "alarms", "tabs", "scripting", "debugger"]` — never `<all_urls>`.
-- **Scoped host permissions**: Restricted strictly to `flow.google.com`, `flowmusic.app`, `gemini.google.com`, `colab.research.google.com`, `googleusercontent.com`, `storage.googleapis.com`, `googleapis.com`, `labs.google`, `127.0.0.1:3210`, and `localhost:3210`.
+- **Scoped host permissions**: Restricted strictly to `flow.google.com`, `flowmusic.app`, `gemini.google.com`, `colab.research.google.com`, `googleusercontent.com`, `storage.googleapis.com`, `googleapis.com`, `labs.google`, `127.0.0.1`, and `localhost`.
 - **No persistent global memory in Service Worker**: Operational state uses `chrome.storage.session` and `chrome.storage.local` with `chrome.alarms` keepalive and exponential backoff reconnect.
 - **CDP Hardware-Level Flow Control (`v2.3.0`)**: Uses `chrome.debugger` (`Input.dispatchMouseEvent` & `Input.insertText`) with a strict Image/Video mode & aspect-ratio pre-submit guard, and automatically detaches as soon as the task submits.
 

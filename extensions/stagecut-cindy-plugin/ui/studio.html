@@ -197,11 +197,12 @@
         <div class="topbar-group">
           <span id="status-dot" class="dot" aria-hidden="true"></span>
           <span id="status-title" class="status-title">正在连接 StageCut…</span>
-          <span id="project-meta" class="meta">127.0.0.1:3210</span>
+          <span id="project-meta" class="meta">本机工作台</span>
           <span id="toast" class="toast" role="status" aria-live="polite"></span>
         </div>
 
         <div class="topbar-group">
+          <select id="studio-select" class="ctrl-select" aria-label="选择本机剧集库" title="选择本机剧集库" hidden></select>
           <select
             id="target-select"
             class="ctrl-select"
@@ -237,7 +238,7 @@
         ></iframe>
 
         <div id="offline-panel" class="offline-panel" hidden>
-          <h2>本机 StageCut 导演引擎未启动</h2>
+          <h2>连接本机工作台</h2>
           <p id="offline-desc">
             请点击下方按钮唤醒本机 StageCut 桌面端，或手动打开安装版/便携版 StageCut 后刷新。
           </p>
@@ -253,10 +254,13 @@
       import { App } from '@modelcontextprotocol/ext-apps';
 
       // Browser-reserved loopback hostname. The Host checks frame CSP by hostname.
-      const STUDIO_ORIGIN = 'http://stagecut.localhost:3210';
+      const studioSelect = document.getElementById('studio-select');
+      let studio = null;
+      let frameOrigin = '';
+      let refreshId = 0;
       const TOOL_OPTS = { timeout: 30 * 60 * 1000, maxTotalTimeout: 30 * 60 * 1000 };
 
-      const app = new App({ name: 'StageCut 导演台', version: '1.0.0' }, {}, { autoResize: false });
+      const app = new App({ name: 'StageCut 导演台', version: '1.0.1' }, {}, { autoResize: false });
       const lifetime = new AbortController();
 
       const statusDot = document.getElementById('status-dot');
@@ -279,6 +283,7 @@
       let isTaskScope = false;
       let activeProjectId = '';
       let activeProjectTitle = '';
+      let activePosition = '';
       let latestSummaryMarkdown = '';
       let frameLoadedUrl = '';
       let activeView;
@@ -302,9 +307,9 @@
           currentTheme = ctx.theme;
           document.documentElement.style.colorScheme = ctx.theme;
           try {
-            frameEl.contentWindow?.postMessage(
+            if (frameOrigin) frameEl.contentWindow?.postMessage(
               { type: 'stagecut:host_theme', theme: ctx.theme },
-              STUDIO_ORIGIN,
+              frameOrigin,
             );
           } catch {
             // Frame may still be loading
@@ -327,6 +332,8 @@
       }
 
       function setOnlineUi(url, titleText) {
+        btnAttachCtx.disabled = false;
+        btnOpenBrowser.disabled = false;
         offlinePanel.hidden = true;
         if (titleText) {
           projectMeta.textContent = titleText;
@@ -347,9 +354,20 @@
       }
 
       function setOfflineUi(msg) {
+        btnAttachCtx.disabled = true;
+        btnOpenBrowser.disabled = true;
         clearTimeout(frameTimer);
         frameReady = false;
         frameLoadedUrl = '';
+        frameOrigin = '';
+        studio = null;
+        activeProjectId = '';
+        activeProjectTitle = '';
+        latestSummaryMarkdown = '';
+        activePosition = '';
+        projectMeta.textContent = '本机工作台';
+        projectMeta.removeAttribute('title');
+        if (frameEl.getAttribute('src') !== 'about:blank') frameEl.src = 'about:blank';
         statusDot.className = 'dot offline';
         statusTitle.textContent = 'StageCut 本地服务离线';
         offlineDesc.textContent =
@@ -360,9 +378,10 @@
       function buildUrl(view = 'studio', projectId = '') {
         const params = new URLSearchParams();
         params.set('embed', 'cindy');
+        if (studio) params.set('studioRoot', studio.dataRoot);
         if (view === 'library') params.set('view', 'library');
         if (projectId) params.set('project', projectId);
-        return `${STUDIO_ORIGIN}/?${params.toString()}`;
+        return `${frameOrigin}/?${params.toString()}`;
       }
 
       async function callPluginTool(name, args = {}) {
@@ -411,33 +430,72 @@
         }
       }
 
-      async function refreshStudioState(forceReload = false) {
-        try {
-          const res = await callPluginTool('get_studio_state', {
-            ...(activeProjectId ? { projectId: activeProjectId } : {}),
-          });
-          const sc = res && res.structuredContent;
-          if (sc && sc.serverOnline) {
-            activeProjectId = sc.activeProjectId || activeProjectId;
-            activeProjectTitle = sc.activeProjectTitle || activeProjectTitle;
-            latestSummaryMarkdown = sc.summaryMarkdown || latestSummaryMarkdown;
-            activeView ??= sc.view || 'studio';
-            const targetUrl = forceReload
-              ? `${buildUrl(activeView, activeProjectId)}&t=${Date.now()}`
-              : frameLoadedUrl || buildUrl(activeView, activeProjectId);
-            setOnlineUi(
-              targetUrl,
-              activeProjectTitle ? `当前剧集：${activeProjectTitle}` : '127.0.0.1:3210',
-            );
-            return true;
-          }
-          setOfflineUi(sc && sc.error ? `引擎未就绪：${sc.error}` : '');
+      function useStudioResult(sc, forceReload = false) {
+        const options = sc?.studios ?? [];
+        const selected = sc?.studio;
+        const needsChoice = !selected && options.length > 0;
+        studioSelect.replaceChildren();
+        if (needsChoice) studioSelect.add(new Option('选择剧集库…', ''));
+        for (const item of options) {
+          const mode = { 'desktop-installed': '安装版', 'desktop-portable': '便携版' }[item.runtimeMode] || '网页版';
+          studioSelect.add(new Option(mode + ' · ' + item.projectsRoot + ' (' + item.port + ')', item.dataRoot));
+        }
+        studioSelect.hidden = options.length < 2 && !needsChoice;
+        studioSelect.value = selected?.dataRoot || '';
+        if (!sc?.serverOnline || !selected || !Number.isInteger(selected.port) ||
+            ![3210, 3211, 3212, 3213, 3214, 13210, 13211].includes(selected.port)) {
+          setOfflineUi(sc?.error || sc?.message);
           return false;
+        }
+        const changed = !studio || studio.dataRoot !== selected.dataRoot || studio.port !== selected.port;
+        if (changed) {
+          frameLoadedUrl = '';
+          activeProjectId = '';
+          activeProjectTitle = '';
+          activePosition = '';
+          activeView = sc.view;
+        }
+        studio = selected;
+        frameOrigin = 'http://stagecut.localhost:' + selected.port;
+        activeProjectId = sc.activeProjectId || activeProjectId;
+        activeProjectTitle = sc.activeProjectTitle || activeProjectTitle;
+        latestSummaryMarkdown = sc.summaryMarkdown || '';
+        activeView ??= sc.view || 'studio';
+        projectMeta.title = selected.projectsRoot;
+        const target = buildUrl(activeView, activeProjectId);
+        setOnlineUi(forceReload ? target + '&t=' + Date.now() : frameLoadedUrl || target,
+          activeProjectTitle || selected.projectsRoot);
+        return true;
+      }
+
+      async function refreshStudioState(forceReload = false) {
+        const request = ++refreshId;
+        try {
+          const res = await callPluginTool('get_studio_state', activeProjectId ? { projectId: activeProjectId } : {});
+          if (request !== refreshId || lifetime.signal.aborted) return false;
+          return useStudioResult(res?.structuredContent, forceReload);
         } catch (err) {
-          setOfflineUi(err instanceof Error ? err.message : '无法读取 StageCut 状态');
+          if (request === refreshId) setOfflineUi(err instanceof Error ? err.message : '无法识别本机工作台');
           return false;
         }
       }
+
+      studioSelect.addEventListener('change', async () => {
+        const dataRoot = studioSelect.value;
+        if (!dataRoot) return;
+        ++refreshId;
+        studioSelect.disabled = true;
+        setOfflineUi('正在连接所选剧集库…');
+        try {
+          const result = await callPluginTool('select_studio', { dataRoot });
+          if (result?.isError) throw new Error(result.content?.[0]?.text || '选择失败，请刷新。');
+          await refreshStudioState();
+        } catch (err) {
+          setOfflineUi(err instanceof Error ? err.message : '切换工作台失败');
+        } finally {
+          studioSelect.disabled = false;
+        }
+      });
 
       async function bootLocalStudio() {
         btnBoot.disabled = true;
@@ -461,7 +519,8 @@
         }
       }
 
-      async function handleInstructionFromStudio(text) {
+      async function handleInstructionFromStudio(instruction) {
+        const text = activePosition ? 'StageCut · ' + activePosition + '\n' + instruction : instruction;
         if (isTaskScope) {
           try {
             await app.sendMessage({
@@ -505,7 +564,7 @@
 
       // Listen for bidirectional messages from embedded StageCut iframe
       window.addEventListener('message', (event) => {
-        if (event.origin !== STUDIO_ORIGIN || event.source !== frameEl.contentWindow) return;
+        if (!studio || event.origin !== frameOrigin || event.source !== frameEl.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== 'object') return;
 
@@ -543,9 +602,9 @@
           if (typeof data.projectId === 'string') activeProjectId = data.projectId;
           if (typeof data.projectTitle === 'string') {
             activeProjectTitle = data.projectTitle;
-            projectMeta.textContent = data.projectTitle
-              ? `当前剧集：${data.projectTitle}`
-              : '全部剧集';
+            const position = [data.projectTitle, data.episodeId, data.shotId].filter(Boolean);
+            activePosition = [data.projectTitle, data.projectId, data.episodeId, data.shotId].filter(Boolean).join(' / ');
+            projectMeta.textContent = position.join(' · ') || studio.projectsRoot;
           }
           return;
         }
@@ -557,9 +616,9 @@
 
       frameEl.addEventListener('load', () => {
         try {
-          frameEl.contentWindow?.postMessage(
+          if (frameOrigin) frameEl.contentWindow?.postMessage(
             { type: 'stagecut:host_theme', theme: currentTheme },
-            STUDIO_ORIGIN,
+            frameOrigin,
           );
         } catch {
           // Ignore cross-frame timing race
@@ -569,9 +628,9 @@
       btnLibrary.addEventListener('click', () => {
         if (offlinePanel.hidden) {
           try {
-            frameEl.contentWindow?.postMessage(
+            if (frameOrigin) frameEl.contentWindow?.postMessage(
               { type: 'stagecut:host_navigate', view: 'library' },
-              STUDIO_ORIGIN,
+              frameOrigin,
             );
           } catch {
             frameEl.setAttribute('src', buildUrl('library'));
@@ -586,10 +645,10 @@
         if (!await refreshStudioState(false)) return;
         const text =
           latestSummaryMarkdown ||
-          `当前正在操作 StageCut 导演工作台 (${STUDIO_ORIGIN})。`;
+          `当前正在操作 StageCut 导演工作台 (${frameOrigin})。`;
         try {
           await app.updateModelContext({
-            content: [{ type: 'text', text }],
+            content: [{ type: 'text', text: [activePosition, text].filter(Boolean).join('\n') }],
           });
           showToast('已将当前剧集快照附加给对话 AI');
         } catch {
@@ -602,6 +661,7 @@
           const res = await callPluginTool('open_native_preview', {
             ...(activeProjectId ? { projectId: activeProjectId } : {}),
             view: activeView || 'studio',
+            ...(studio ? { expectedRoot: studio.dataRoot } : {}),
           });
           if (res && !res.isError) {
             showToast('已在 Cindy 原生预览页签打开');
@@ -622,28 +682,15 @@
       });
 
       btnOpenBrowser.addEventListener('click', () => {
-        void app.openLink({ url: 'http://127.0.0.1:3210' }).catch(() => showToast('可通过「原生预览」打开工作台'));
+        if (!studio) return showToast('请先选择在线工作台');
+        void app.openLink({ url: buildUrl(activeView, activeProjectId).replace(frameOrigin, studio.url).replace('embed=cindy&', '') }).catch(() => showToast('可通过「原生预览」打开工作台'));
       });
 
       btnBoot.addEventListener('click', () => void bootLocalStudio());
 
       app.onhostcontextchanged = () => applyHostContext(app.getHostContext());
       app.ontoolresult = (result) => {
-        const sc = result && result.structuredContent;
-        if (sc && typeof sc === 'object') {
-          if (sc.serverOnline) {
-            activeView = sc.view || 'studio';
-            activeProjectId = sc.activeProjectId || activeProjectId;
-            activeProjectTitle = sc.activeProjectTitle || activeProjectTitle;
-            latestSummaryMarkdown = sc.summaryMarkdown || latestSummaryMarkdown;
-            setOnlineUi(
-              buildUrl(activeView, activeProjectId),
-              activeProjectTitle ? `当前剧集：${activeProjectTitle}` : '127.0.0.1:3210',
-            );
-          } else {
-            setOfflineUi(sc.message || sc.error || '');
-          }
-        }
+        if (result?.structuredContent && !studioSelect.disabled) useStudioResult(result.structuredContent);
       };
       app.onteardown = async () => {
         lifetime.abort();

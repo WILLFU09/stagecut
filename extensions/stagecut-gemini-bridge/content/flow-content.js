@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const FLOW_SCRIPT_VERSION = '2.3.7';
+  const FLOW_SCRIPT_VERSION = '2.4.1';
   if (globalThis.__stagecutFlowContentVersion === FLOW_SCRIPT_VERSION) {
     return;
   }
@@ -20,6 +20,7 @@
   const knownReferenceMediaUrls = new Set();
   let passiveBaselineReady = false;
   let passiveObserver = null;
+  let lateVideo = null;
 
   function sendRuntimeMessageWithReply(payload) {
     return new Promise((resolve) => {
@@ -1656,6 +1657,17 @@
     }
   }
 
+  // Keep the generated result in its originating tab until the workstation confirms delivery.
+  // Retrying a receipt must never submit another generation.
+  async function deliverCollectedVideo(payload) {
+    const deadline = Date.now() + 100_000;
+    do {
+      const receipt = await sendRuntimeMessageWithReply(payload);
+      if (receipt?.ok || receipt?.terminal) return;
+      await sleep(2500);
+    } while (Date.now() < deadline);
+  }
+
   async function waitAndCollectGeneratedVideos(params) {
     const { requestId, baselineUrls = [] } = params;
     const baselineSet = new Set(baselineUrls);
@@ -1673,7 +1685,8 @@
           await sleep(1500);
           const settled = collectPageVideos().filter((v) => !baselineSet.has(v.src));
           const packed = await packageVideoItems(settled, 3);
-          safeSendRuntimeMessage({
+          for (const item of settled) seenPassiveMediaUrls.add(item.src);
+          await deliverCollectedVideo({
             type: 'ext:flow_video_done',
             requestId,
             ok: true,
@@ -1695,16 +1708,17 @@
         }
       }
 
-      safeSendRuntimeMessage({
-        type: 'ext:flow_video_done',
-        requestId,
-        ok: true,
-        openedOnly: true,
-        tabUrl: location.href,
-        inlineVideos: [],
-        videoUrls: [],
-        message: 'Flow 视频仍在渲染中，完成后会自动捕获入镜。'
-      });
+      // Mutations after the initial polling window may still deliver the same render.
+      // Keep the original request and pre-submit baseline; other gallery videos stay on the page.
+      const late = { requestId, baselineSet };
+      lateVideo = late;
+      safeSendRuntimeMessage({ type: 'ext:job_progress', requestId, statusText: 'Flow 仍在渲染，继续等待原镜头回片。' });
+      setTimeout(() => {
+        if (lateVideo !== late) return;
+        lateVideo = null;
+        void deliverCollectedVideo({ type: 'ext:flow_video_done', requestId, ok: true, openedOnly: true,
+          message: 'Flow 仍在渲染，完成后可从原镜头点击「吸取当前页视频」。' });
+      }, 100_000);
     } finally {
       activeFlowJobCount = Math.max(0, activeFlowJobCount - 1);
     }
@@ -1736,25 +1750,21 @@
 
     let debounceTimer = null;
     passiveObserver = new MutationObserver(() => {
-      if (!passiveBaselineReady || activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
+      if (!lateVideo || !passiveBaselineReady || activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
         if (activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
         void (async () => {
-          // NEVER passively push Flow gallery images — scrolling/lazy-loading/ref uploads in Flow's shared
-          // `所有媒体` library would cross-contaminate shots! Only passively capture long-running Veo videos.
-          const newVids = collectPageVideos().filter((v) => !seenPassiveMediaUrls.has(v.src));
-          if (newVids.length === 0) return;
+          const target = lateVideo;
+          if (!target) return;
+          const newVids = collectPageVideos().filter(item => !target.baselineSet.has(item.src));
+          if (!newVids.length) return;
+          lateVideo = null;
           const packedVids = await packageVideoItems(newVids, 2);
-          safeSendRuntimeMessage({
-            type: 'ext:passive_media',
-            connector: 'flow',
-            tabUrl: location.href,
-            inlineImages: [],
-            imageUrls: [],
-            ...packedVids
-          });
+          await deliverCollectedVideo({ type: 'ext:flow_video_done', requestId: target.requestId,
+            ok: true, tabUrl: location.href, ...packedVids });
+
         })();
       }, 2200);
     });

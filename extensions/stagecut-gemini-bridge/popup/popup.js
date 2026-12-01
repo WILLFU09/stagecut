@@ -131,7 +131,8 @@ function renderStatus(payload) {
     badge.textContent = '同步中';
   } else if (connected) {
     badge.className = 'status-pill status-pill--ready';
-    badge.textContent = '四端就绪';
+    const readyCount = [flowReady, musicReady, geminiLoggedIn, state.colabReady].filter(Boolean).length;
+    badge.textContent = '已联机 · ' + readyCount + '/4 就绪';
   } else {
     badge.className = 'status-pill status-pill--offline';
     badge.textContent = '未连接';
@@ -190,11 +191,24 @@ function renderStatus(payload) {
   }
 }
 
+function showLibraries(studios, activeRoot) {
+  if (!Array.isArray(studios)) return;
+  const select = $('studio-library');
+  const show = studios.length > 1 || (studios.length === 1 && studios[0].dataRoot !== activeRoot);
+  select.hidden = !show;
+  $('studio-library-label').hidden = !show;
+  if (document.activeElement === select) return;
+  select.replaceChildren(new Option('选择工作台…', ''));
+  for (const item of studios) select.add(new Option(item.projectsRoot + ' · ' + new URL(item.origin).port, item.dataRoot));
+  select.value = activeRoot || '';
+}
+
 async function refreshStatus() {
   try {
     const res = await sendRuntime({ type: 'popup:get_status' });
     if (res && res.ok) {
       renderStatus(res);
+      showLibraries(res.studios, res.activeRoot);
     }
   } catch (err) {
     setToast(err instanceof Error ? err.message : '读取状态失败');
@@ -203,6 +217,13 @@ async function refreshStatus() {
 
 document.addEventListener('DOMContentLoaded', () => {
   void refreshStatus();
+  void sendRuntime({ type: 'popup:list_studios' }).then(result => showLibraries(result?.studios, result?.activeRoot));
+  $('studio-library').addEventListener('change', async event => {
+    if (!event.target.value) return;
+    const result = await sendRuntime({ type: 'popup:reconnect', dataRoot: event.target.value });
+    setToast(result?.ok ? '已连接所选剧集库' : result?.error || '连接失败');
+    await refreshStatus();
+  });
 
   const pollId = setInterval(() => {
     void refreshStatus();
@@ -214,7 +235,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-open-stagecut').addEventListener('click', () => {
     void (async () => {
       try {
-        await sendRuntime({ type: 'popup:open_stagecut' });
+        const result = await sendRuntime({ type: 'popup:open_stagecut' });
+        if (!result?.ok) throw new Error(result?.error || '工作台未连接');
         window.close();
       } catch (err) {
         setToast(err instanceof Error ? err.message : '无法打开 StageCut');
@@ -273,7 +295,8 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.textContent = '正在刷新重连…';
       try {
         const res = await sendRuntime({ type: 'popup:reconnect' });
-        if (res && res.ok) {
+        if (!res?.ok) throw new Error(res?.error || '所选工作台尚未连接');
+        if (res) {
           renderStatus(res);
           setToast(res.state && res.state.connected ? '已连上 StageCut' : '重连尝试已发出');
         }
@@ -307,7 +330,8 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.disabled = true;
       try {
         const res = await sendRuntime({ type: 'popup:reconnect', wsUrl: raw });
-        if (res && res.ok) {
+        if (!res?.ok) throw new Error(res?.error || '所选工作台尚未连接');
+        if (res) {
           renderStatus(res);
           setToast(res.state && res.state.connected ? '地址已保存并连接成功' : '已保存，等待 StageCut 响应');
         }

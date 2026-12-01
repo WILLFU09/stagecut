@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "StageCut Universal Connector",
-  "version": "2.4.0",
-  "description": "Real-time Chrome/Edge MV3 four-way creative connector linking StageCut Studio (127.0.0.1:3210) with Google Flow, Flow Music, Gemini Web, and Google Colab.",
+  "version": "2.4.1",
+  "description": "Real-time Chrome/Edge MV3 four-way creative connector linking StageCut Studio on the local computer with Google Flow, Flow Music, Gemini Web, and Google Colab.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -37,8 +37,8 @@
     "https://storage.googleapis.com/*",
     "https://*.googleapis.com/*",
     "https://labs.google/*",
-    "http://127.0.0.1:3210/*",
-    "http://localhost:3210/*"
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js"

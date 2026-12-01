@@ -245,6 +245,7 @@ async function startOrAttachEngine() {
   const serverMod = loadServerModule();
   const baseOptions = {
     isProd: true,
+    providePluginEndpoint: true,
     host: HOST,
     runtimeMode: runtime.runtimeMode,
     appRoot: runtime.appRoot,
