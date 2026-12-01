@@ -21,6 +21,7 @@ import React, {
   useState,
 } from 'react';
 import { useI18n } from '../i18n';
+import { isImeComposing, showDialogFromPointer } from '../motion';
 import {
   clampPanOffset,
   clampZoom,
@@ -176,7 +177,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     if (open) {
       setPresent(true);
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) showDialogFromPointer(dialog);
       return;
     }
     if (!dialog.open) {
@@ -272,6 +273,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!open) return;
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return;
       if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         applyZoom(zoomStateRef.current.zoom * 1.28);
@@ -418,7 +420,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   {currentItem.title}
                 </h2>
                 {naturalSize ? (
-                  <span className="sc-badge sc-mono sc-tabular-nums">
+                  <span className="sc-badge sc-tabular-nums">
                     {naturalSize.width} × {naturalSize.height} px
                   </span>
                 ) : null}

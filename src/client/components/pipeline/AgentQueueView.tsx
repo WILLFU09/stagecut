@@ -37,6 +37,7 @@ import {
 import { useI18n } from '../../i18n';
 import { ConfirmDangerButton } from '../ConfirmDangerButton';
 import { useImageZoom } from '../ImageZoomLightbox';
+import { PorcelainSelect } from '../PorcelainSelect';
 import './pipeline.css';
 import {
   clearIngestFocusApi,
@@ -668,17 +669,16 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
           </div>
 
           <div className="sc-focus-controls">
-            <select
-              className="sc-select"
+            <PorcelainSelect
+              ariaLabel={isZh ? '自动入库目标镜头' : 'Target Shot'}
+              placeholder={isZh ? '选择目标镜头' : 'Select shot'}
               value={selectedShotId}
-              onChange={(e) => setSelectedShotId(e.target.value)}
-            >
-              {(localStoryboard?.shots ?? []).map((shot) => (
-                <option key={shot.id} value={shot.id}>
-                  #{shot.index} · {shot.title ?? shot.actionSummary.slice(0, 22)} ({shot.id})
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedShotId}
+              options={(localStoryboard?.shots ?? []).map((shot) => ({
+                value: shot.id,
+                label: `#${shot.index} · ${shot.title ?? shot.actionSummary.slice(0, 22)} (${shot.id})`,
+              }))}
+            />
 
             <button
               type="button"
@@ -787,18 +787,19 @@ export const AgentQueueView: React.FC<AgentQueueViewProps> = ({
         </div>
 
         <div className="sc-filter-pills">
-          <select
-            className="sc-select"
-            style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
+          <PorcelainSelect
+            size="sm"
+            ariaLabel={isZh ? '筛选任务类型' : 'Filter Task Type'}
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as CategoryFilter)}
-          >
-            <option value="all">{isZh ? '全部任务类型' : 'All Task Types'}</option>
-            <option value="bible">{isZh ? '角色与布景图' : 'Cast & Set Images'}</option>
-            <option value="keyframes">{isZh ? '分镜首尾帧' : 'Shot Frames'}</option>
-            <option value="media_audio">{isZh ? '视频与配音' : 'Video & Voice'}</option>
-            <option value="script_audit">{isZh ? '写剧本与防穿帮' : 'Script & Continuity'}</option>
-          </select>
+            onChange={(val) => setCategoryFilter(val as CategoryFilter)}
+            options={[
+              { value: 'all', label: isZh ? '全部任务类型' : 'All Task Types' },
+              { value: 'bible', label: isZh ? '角色与布景图' : 'Cast & Set Images' },
+              { value: 'keyframes', label: isZh ? '分镜首尾帧' : 'Shot Frames' },
+              { value: 'media_audio', label: isZh ? '视频与配音' : 'Video & Voice' },
+              { value: 'script_audit', label: isZh ? '写剧本与防穿帮' : 'Script & Continuity' },
+            ]}
+          />
 
           {counts.failed > 0 || counts.cancelled > 0 ? (
             <button

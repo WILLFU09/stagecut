@@ -713,6 +713,34 @@ export interface CoachStepNode {
   turns: CoachTurnMessage[];
 }
 
+export type StoryIdeationMode = 'expand_3' | 'polish' | 'surprise';
+
+export function isStoryIdeationMode(val: unknown): val is StoryIdeationMode {
+  return val === 'expand_3' || val === 'polish' || val === 'surprise';
+}
+
+export interface StoryPitchOption {
+  id: string;
+  title: string;
+  genre: string;
+  hook: string;
+  premise: string;
+  twist: string;
+  aspectRatio: AspectRatio;
+  filmStockPrompt: string;
+  shotCount: number;
+}
+
+export interface StoryIdeationResult {
+  source: 'gemini_web' | 'local_fallback';
+  mode: StoryIdeationMode;
+  options: StoryPitchOption[];
+  conversationUrl?: string;
+  note?: string;
+  fallbackReason?: 'offline' | 'not_logged_in' | 'manual_offline';
+  hasMoreOffline?: boolean;
+}
+
 export interface GeminiCoachSession {
   schemaVersion: number;
   projectId: string;

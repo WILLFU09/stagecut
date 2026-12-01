@@ -112,9 +112,11 @@ export function updateProjectApi(
 
 export function deleteProjectApi(
   projectId: string,
+  opts?: { onlyIfEmpty?: boolean },
 ): Promise<{ ok: boolean; deletedId: string }> {
+  const qs = opts?.onlyIfEmpty ? '?onlyIfEmpty=true' : '';
   return requestJson<{ ok: boolean; deletedId: string }>(
-    `/api/projects/${encodeURIComponent(projectId)}`,
+    `/api/projects/${encodeURIComponent(projectId)}${qs}`,
     { method: 'DELETE' },
   );
 }

@@ -44,6 +44,7 @@ import type {
 import { toMediaUrl } from '../../api';
 import { useImageZoom } from '../ImageZoomLightbox';
 import { useI18n } from '../../i18n';
+import { runViewTransition } from '../../motion';
 import type { WorkspaceTab } from '../HeaderBar';
 import { setIngestFocusApi } from '../pipeline/pipelineApi';
 import { AccessibleCopyButton } from './GeminiBridgeModal';
@@ -1077,9 +1078,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   const activeSpec = ASPECT_SPECS[session.aspectRatio ?? aspectRatio];
   const filmStockLabel = getDisplayFilmStockLabel(session.filmStockPrompt, isZh);
 
-  const isGeminiLiveMode =
-    session.sourceMode === 'gemini_web' ||
-    Boolean(bridgeStatus?.connected && bridgeStatus.geminiLoggedIn);
+  const isBridgeLiveNow = Boolean(bridgeStatus?.connected && bridgeStatus.geminiLoggedIn);
+  const isBridgeConnectedOnly = Boolean(bridgeStatus?.connected && !bridgeStatus.geminiLoggedIn);
 
   const isStreamingCurrentStep = Boolean(
     activeStep && streaming && streaming.stepNumber === activeStep.stepNumber,
@@ -1125,7 +1125,9 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
         episodeId,
         stepNumber: step.stepNumber,
       });
-      onSessionChange(updated);
+      runViewTransition('section', () => {
+        onSessionChange(updated);
+      });
     } catch (err) {
       onNotify(
         isZh
@@ -1508,19 +1510,27 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
           ) : null}
 
           <span
-            className={`sc-badge${isGeminiLiveMode ? ' sc-badge--ready' : ' sc-badge--tier1'}`}
+            className={`sc-badge${isBridgeLiveNow ? ' sc-badge--ready' : ' sc-badge--tier1'}`}
           >
-            {isGeminiLiveMode
+            {isBridgeLiveNow
               ? isZh
                 ? '网页 Gemini 实时带练'
                 : 'Gemini Web Live Coach'
-              : session.sourceMode === 'local_ollama'
-                ? isZh
-                  ? '本地 Ollama 推演'
-                  : 'Local Ollama Engine'
-                : isZh
-                  ? '本地推演引擎'
-                  : 'Local Studio Guide'}
+              : session.sourceMode === 'gemini_web'
+                ? isBridgeConnectedOnly
+                  ? isZh
+                    ? 'Gemini 方案 · 网页未登录'
+                    : 'Gemini Plan · Sign-in Needed'
+                  : isZh
+                    ? 'Gemini 方案 · 当前离线'
+                    : 'Gemini Plan · Offline'
+                : session.sourceMode === 'local_ollama'
+                  ? isZh
+                    ? '本地 Ollama 推演'
+                    : 'Local Ollama Engine'
+                  : isZh
+                    ? '本地推演引擎'
+                    : 'Local Studio Guide'}
           </span>
 
           {session.conversationUrl ? (

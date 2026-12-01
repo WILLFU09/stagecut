@@ -9,7 +9,7 @@
 1. **Local-First & Zero Paid API Keys**:
    - Projects live as plain-text JSON, Markdown, SVG/PNG, WAV, and MP4 files under `projects/<projectId>/`.
    - Zero mandatory external paid API keys (`OpenAI`, `fal.ai`, `Runway`, `ElevenLabs`, etc. are strictly forbidden in default flows).
-   - AI tasks flow through `projects/<projectId>/agent_queue.json` (`SCHEMA_VERSION = 1`) + Downloads Focus Auto-Ingest (`downloadsIngest.ts`) + optional pluggable local compute (`ComfyUI`, `CosyVoice`, `GPT-SoVITS`).
+   - AI tasks flow through `projects/<projectId>/agent_queue.json` (`SCHEMA_VERSION = 1`) + Downloads Focus Auto-Ingest (`downloadsIngest.ts`) + optional pluggable local compute (`ComfyUI`, `CosyVoice`, `GPT-SoVITS`). Pre-project live Story Ideation (`POST /api/story/ideate`) runs directly as an interactive browser-bridge turn (`_ideation/draft`) rather than an async project queue job.
 2. **End-to-End Strict TypeScript**:
    - Shared schemas & runtime normalizers (`normalizeProject`, `normalizeBible`, `normalizeStoryboard`, `normalizeStageLayout`, `normalizeQueue`, `normalizeSettings`) live in `src/shared/types.ts` and `src/shared/presets.ts`.
    - Never introduce `any` or `@ts-ignore`.

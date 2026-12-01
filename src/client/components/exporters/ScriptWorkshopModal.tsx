@@ -11,6 +11,7 @@ import React, { useEffect, useState } from 'react';
 import type { AspectRatio, ProjectMeta } from '../../../shared/types';
 import { useI18n } from '../../i18n';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
 import './exporters.css';
 import {
   runScriptWorkshopApi,
@@ -263,25 +264,28 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
 
       {/* Episode & Shot Controls */}
       <div className="sc-grid-2">
-        <label className="sc-field">
+        <div className="sc-field">
           <span className="sc-field__label">{isZh ? '保存到哪一集' : 'Save Destination'}</span>
-          <select
-            className="sc-select"
+          <PorcelainSelect
+            ariaLabel={isZh ? '保存到哪一集' : 'Save Destination'}
             value={createNewEpisode ? 'new' : 'current'}
-            onChange={(e) => setCreateNewEpisode(e.target.value === 'new')}
-          >
-            <option value="new">
-              {isZh
-                ? `新建独立一集（如 第 ${(project?.episodes.length ?? 1) + 1} 集）`
-                : 'Create as New Episode'}
-            </option>
-            <option value="current">
-              {isZh
-                ? `覆盖当前正在看的分集 (${currentEpisodeId})`
-                : `Replace Current Episode (${currentEpisodeId})`}
-            </option>
-          </select>
-        </label>
+            onChange={(val) => setCreateNewEpisode(val === 'new')}
+            options={[
+              {
+                value: 'new',
+                label: isZh
+                  ? `新建独立一集（如 第 ${(project?.episodes.length ?? 1) + 1} 集）`
+                  : 'Create as New Episode',
+              },
+              {
+                value: 'current',
+                label: isZh
+                  ? `覆盖当前正在看的分集 (${currentEpisodeId})`
+                  : `Replace Current Episode (${currentEpisodeId})`,
+              },
+            ]}
+          />
+        </div>
 
         <label className="sc-field">
           <span className="sc-field__label">
@@ -321,18 +325,19 @@ export const ScriptWorkshopModal: React.FC<ScriptWorkshopModalProps> = ({
             />
           </label>
 
-          <label className="sc-field">
+          <div className="sc-field">
             <span className="sc-field__label">{isZh ? '画面比例' : 'Aspect Ratio'}</span>
-            <select
-              className="sc-select"
+            <PorcelainSelect
+              ariaLabel={isZh ? '画面比例' : 'Aspect Ratio'}
               value={aspectRatio}
-              onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-            >
-              <option value="9:16">{isZh ? '9:16 竖屏短剧' : '9:16 Vertical'}</option>
-              <option value="16:9">{isZh ? '16:9 横屏短片' : '16:9 Widescreen'}</option>
-              <option value="2.39:1">{isZh ? '2.39:1 电影宽银幕' : '2.39:1 Scope'}</option>
-            </select>
-          </label>
+              onChange={(val) => setAspectRatio(val as AspectRatio)}
+              options={[
+                { value: '9:16', label: isZh ? '9:16 竖屏短剧' : '9:16 Vertical' },
+                { value: '16:9', label: isZh ? '16:9 横屏短片' : '16:9 Widescreen' },
+                { value: '2.39:1', label: isZh ? '2.39:1 电影宽银幕' : '2.39:1 Scope' },
+              ]}
+            />
+          </div>
         </div>
       </div>
 

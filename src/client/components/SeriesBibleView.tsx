@@ -33,6 +33,7 @@ import { useI18n } from '../i18n';
 import { ConfirmDangerButton } from './ConfirmDangerButton';
 import { useImageZoom } from './ImageZoomLightbox';
 import { ModalDialog } from './ModalDialog';
+import { PorcelainSelect } from './PorcelainSelect';
 
 export interface SeriesBibleViewProps {
   projectId: string;
@@ -1170,20 +1171,18 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
               </label>
             </div>
 
-            <label className="sc-field">
+            <div className="sc-field">
               <span className="sc-field__label">{t('labelDefaultVoice')}</span>
-              <select
-                className="sc-select"
+              <PorcelainSelect
+                ariaLabel={t('labelDefaultVoice')}
                 value={editingChar.defaultVoice}
-                onChange={(e) => setEditingChar({ ...editingChar, defaultVoice: e.target.value })}
-              >
-                {EDGE_TTS_VOICE_OPTIONS.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {isZh ? v.labelZh : v.labelEn}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(val) => setEditingChar({ ...editingChar, defaultVoice: val })}
+                options={EDGE_TTS_VOICE_OPTIONS.map((v) => ({
+                  value: v.id,
+                  label: isZh ? v.labelZh : v.labelEn,
+                }))}
+              />
+            </div>
 
             <label className="sc-field">
               <span className="sc-field__label">{t('labelBonePrompt')}</span>
@@ -1335,20 +1334,18 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
                 />
               </label>
 
-              <label className="sc-field">
+              <div className="sc-field">
                 <span className="sc-field__label">{t('labelRoomPreset')}</span>
-                <select
-                  className="sc-select"
+                <PorcelainSelect
+                  ariaLabel={t('labelRoomPreset')}
                   value={editingLoc.roomPreset}
-                  onChange={(e) => handleRoomPresetChange(e.target.value as RoomPresetId)}
-                >
-                  {Object.values(ROOM_PRESETS).map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {isZh ? preset.nameZh : preset.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(val) => handleRoomPresetChange(val as RoomPresetId)}
+                  options={Object.values(ROOM_PRESETS).map((preset) => ({
+                    value: preset.id,
+                    label: isZh ? preset.nameZh : preset.nameEn,
+                  }))}
+                />
+              </div>
             </div>
 
             <label className="sc-field">
@@ -1424,40 +1421,38 @@ export const SeriesBibleView: React.FC<SeriesBibleViewProps> = ({
             </label>
 
             <div className="sc-grid-2">
-              <label className="sc-field">
+              <div className="sc-field">
                 <span className="sc-field__label">{t('labelPropCategory')}</span>
-                <select
-                  className="sc-select"
+                <PorcelainSelect
+                  ariaLabel={t('labelPropCategory')}
                   value={editingProp.category}
-                  onChange={(e) =>
-                    setEditingProp({ ...editingProp, category: e.target.value as PropCategory })
+                  onChange={(val) =>
+                    setEditingProp({ ...editingProp, category: val as PropCategory })
                   }
-                >
-                  {PROP_CATEGORY_OPTIONS.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {isZh ? cat.labelZh : cat.labelEn}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={PROP_CATEGORY_OPTIONS.map((cat) => ({
+                    value: cat.id,
+                    label: isZh ? cat.labelZh : cat.labelEn,
+                  }))}
+                />
+              </div>
 
-              <label className="sc-field">
+              <div className="sc-field">
                 <span className="sc-field__label">{t('labelPropOwner')}</span>
-                <select
-                  className="sc-select"
+                <PorcelainSelect
+                  ariaLabel={t('labelPropOwner')}
                   value={editingProp.ownerCharacterId ?? ''}
-                  onChange={(e) =>
-                    setEditingProp({ ...editingProp, ownerCharacterId: e.target.value })
+                  onChange={(val) =>
+                    setEditingProp({ ...editingProp, ownerCharacterId: val })
                   }
-                >
-                  <option value="">{t('labelPropOwnerNone')}</option>
-                  {bible.characters.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={[
+                    { value: '', label: t('labelPropOwnerNone') },
+                    ...bible.characters.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    })),
+                  ]}
+                />
+              </div>
             </div>
 
             <label className="sc-field">

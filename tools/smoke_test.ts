@@ -963,7 +963,7 @@ async function main(): Promise<void> {
       bridgeWs.send(
         JSON.stringify({
           type: 'bridge:hello',
-          version: '1.0.0',
+          version: '2.3.8',
           geminiTabOpen: true,
           geminiLoggedIn: true,
           activeConversationUrl: smokeConversationUrl,

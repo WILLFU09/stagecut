@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import { showDialogFromPointer } from '../motion';
 
 // Scoped type augmentation for modern HTML <dialog closedby> attribute
 declare module 'react' {
@@ -62,7 +63,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 
     if (open) {
       setPresent(true);
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) showDialogFromPointer(dialog);
       return;
     }
     if (!dialog.open) {

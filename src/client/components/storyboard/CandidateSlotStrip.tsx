@@ -14,6 +14,7 @@ import { ASPECT_SPECS } from '../../../shared/presets';
 import type { AspectRatio, MediaCandidate, VideoCandidate } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
 import { useImageZoom, type ZoomGalleryItem } from '../ImageZoomLightbox';
+import { PorcelainSelect } from '../PorcelainSelect';
 import { formatCandidateSourceLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
 
@@ -259,20 +260,20 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
             },
           ].map((pane, idx) => (
             <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span className="sc-field__label">{pane.label}</span>
-                <select
-                  className="sc-select"
-                  style={{ width: 195, padding: '3px 7px', fontSize: 12 }}
-                  value={pane.selected.id}
-                  onChange={(e) => pane.onSelect(e.target.value)}
-                >
-                  {candidates.map((cand, cIdx) => (
-                    <option key={cand.id} value={cand.id}>
-                      v{cIdx + 1} · {formatCandidateSourceLabel(cand.source, lang)}
-                    </option>
-                  ))}
-                </select>
+                <div style={{ width: 195 }}>
+                  <PorcelainSelect
+                    size="sm"
+                    ariaLabel={pane.label}
+                    value={pane.selected.id}
+                    onChange={(val) => pane.onSelect(val)}
+                    options={candidates.map((cand, cIdx) => ({
+                      value: cand.id,
+                      label: `v${cIdx + 1} · ${formatCandidateSourceLabel(cand.source, lang)}`,
+                    }))}
+                  />
+                </div>
               </div>
 
               <div

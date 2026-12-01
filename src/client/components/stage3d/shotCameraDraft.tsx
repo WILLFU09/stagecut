@@ -132,7 +132,7 @@ export function ShotLensLabel({ projectId, episodeId, shot, isZh }: {
   const isB = (draft?.mode ?? shot.interpolationMode) === 'start_end' && draft?.slot === 'B';
   const rig = isB ? draft?.rigB ?? shot.cameraRigB : draft?.rigA ?? shot.cameraRigA;
   return (
-    <span className="sc-mono">
+    <span className="sc-code-id">
       {isB ? 'B · ' : ''}{rig?.focalLengthMm ?? shot.focalLengthMm}mm
       {hasCameraChanges(draft) && (isZh ? ' · 草稿' : ' · Draft')}
     </span>

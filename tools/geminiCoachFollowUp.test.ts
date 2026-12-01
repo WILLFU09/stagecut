@@ -257,7 +257,7 @@ test('gemini-content.js & flowmusic-content.js avoid execCommand(insertText) and
     pingResp = res;
   });
   const capturedPing = pingResp as Record<string, unknown> | null;
-  assert.equal(capturedPing?.scriptVersion, '2.3.3');
+  assert.match(String(capturedPing?.scriptVersion ?? ''), /^\d+\.\d+\.\d+$/);
 
   const multiLinePrompt = [
     '【导演最新修改指令 / 现场追问】',

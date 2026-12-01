@@ -559,44 +559,8 @@ export interface CreateProjectInput {
   stylePrompt?: string;
 }
 
-export async function createProject(input: CreateProjectInput): Promise<ProjectMeta> {
-  await ensureProjectsRoot();
-  const root = getProjectsRoot();
-  const baseSlug = sanitizeSlug(
-    input.id || input.title,
-    `剧集_${Date.now().toString(36)}`,
-  );
-  let finalId = baseSlug;
-  let suffix = 2;
-  while (
-    (await pathExists(path.join(root, finalId, STUDIO_DIRS.system, 'project.json'))) ||
-    (await pathExists(path.join(root, finalId, 'project.json')))
-  ) {
-    finalId = `${baseSlug}-${suffix}`;
-    suffix += 1;
-  }
-
-  const nowIso = new Date().toISOString();
-  const project = normalizeProject(
-    {
-      schemaVersion: SCHEMA_VERSION,
-      id: finalId,
-      title: input.title.trim() || '未命名剧集',
-      synopsis: input.synopsis?.trim() ?? '',
-      aspectRatio: input.aspectRatio ?? '9:16',
-      fps: input.fps ?? 24,
-      stylePrompt: input.stylePrompt,
-      defaultEpisodeId: 'ep01',
-      episodes: [{ id: 'ep01', title: '第 1 集 · 开篇', index: 1 }],
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    finalId,
-  );
-
-  await ensureProjectDirectoryTree(finalId, 'ep01', 'sc01');
-
-  const starterBible: SeriesBible = {
+function buildStarterBible(): SeriesBible {
+  return {
     schemaVersion: SCHEMA_VERSION,
     characters: [
       {
@@ -648,6 +612,46 @@ export async function createProject(input: CreateProjectInput): Promise<ProjectM
     ],
     props: [],
   };
+}
+
+export async function createProject(input: CreateProjectInput): Promise<ProjectMeta> {
+  await ensureProjectsRoot();
+  const root = getProjectsRoot();
+  const baseSlug = sanitizeSlug(
+    input.id || input.title,
+    `剧集_${Date.now().toString(36)}`,
+  );
+  let finalId = baseSlug;
+  let suffix = 2;
+  while (
+    (await pathExists(path.join(root, finalId, STUDIO_DIRS.system, 'project.json'))) ||
+    (await pathExists(path.join(root, finalId, 'project.json')))
+  ) {
+    finalId = `${baseSlug}-${suffix}`;
+    suffix += 1;
+  }
+
+  const nowIso = new Date().toISOString();
+  const project = normalizeProject(
+    {
+      schemaVersion: SCHEMA_VERSION,
+      id: finalId,
+      title: input.title.trim() || '未命名剧集',
+      synopsis: input.synopsis?.trim() ?? '',
+      aspectRatio: input.aspectRatio ?? '9:16',
+      fps: input.fps ?? 24,
+      stylePrompt: input.stylePrompt,
+      defaultEpisodeId: 'ep01',
+      episodes: [{ id: 'ep01', title: '第 1 集 · 开篇', index: 1 }],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    finalId,
+  );
+
+  await ensureProjectDirectoryTree(finalId, 'ep01', 'sc01');
+
+  const starterBible: SeriesBible = buildStarterBible();
 
   const actorA = {
     characterId: 'char_lead_a',
@@ -771,6 +775,153 @@ export async function updateProject(
   );
   await writeJsonAtomic(targetPath, updated);
   return updated;
+}
+
+async function strictPathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+      return false;
+    }
+    throw err;
+  }
+}
+
+export async function isProjectRollbackEmpty(projectId: string): Promise<boolean> {
+  // Fail closed on ANY I/O / permission error so protected rollback can NEVER delete an unreadable or modified project.
+  try {
+    const safeId = sanitizeSlug(projectId);
+    const project = await getProject(safeId);
+    if (!project) {
+      return false;
+    }
+    if (project.updatedAt !== project.createdAt) {
+      return false;
+    }
+    const projectDir = getProjectDir(safeId);
+    const epId = project.defaultEpisodeId || 'ep01';
+
+    // 1. Check canonical coach session filename (`gemini_coach.json`) across all episodes (new & legacy roots)
+    const episodeRoots = [
+      path.join(projectDir, STUDIO_DIRS.system, 'episodes'),
+      path.join(projectDir, 'episodes'),
+    ];
+    const episodeIds = new Set<string>([epId, ...project.episodes.map((e) => e.id)]);
+    for (const root of episodeRoots) {
+      try {
+        const dirs = await fs.readdir(root, { withFileTypes: true });
+        for (const d of dirs) {
+          if (d.isDirectory()) episodeIds.add(d.name);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+          return false;
+        }
+      }
+    }
+
+    for (const id of episodeIds) {
+      const coachCandidates = [
+        path.join(projectDir, STUDIO_DIRS.system, 'episodes', id, 'gemini_coach.json'),
+        path.join(projectDir, 'episodes', id, 'gemini_coach.json'),
+        path.join(projectDir, STUDIO_DIRS.system, 'episodes', id, 'gemini_coach_session.json'),
+        path.join(projectDir, 'episodes', id, 'gemini_coach_session.json'),
+      ];
+      for (const candidate of coachCandidates) {
+        if (await strictPathExists(candidate)) {
+          return false;
+        }
+      }
+
+      // 2. Check if any non-seed story_blueprint.json exists
+      const bpCandidates = [
+        path.join(projectDir, STUDIO_DIRS.system, 'episodes', id, 'story_blueprint.json'),
+        path.join(projectDir, 'episodes', id, 'story_blueprint.json'),
+      ];
+      for (const candidate of bpCandidates) {
+        if (await strictPathExists(candidate)) {
+          const rawText = await fs.readFile(candidate, 'utf8');
+          const parsed = JSON.parse(rawText) as unknown;
+          if (
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            !Array.isArray(parsed) &&
+            (parsed as Record<string, unknown>).generatedBy !== 'seed'
+          ) {
+            return false;
+          }
+        }
+      }
+    }
+
+    // 3. Check if Series Bible has been edited away from the untouched createProject starter defaults
+    const currentBible = await getBible(safeId);
+    if (JSON.stringify(normalizeBible(currentBible)) !== JSON.stringify(normalizeBible(buildStarterBible()))) {
+      return false;
+    }
+
+    // 4. Check if any generated scripts or director guides exist in 01_剧本与导演讲义
+    const scriptsDir = path.join(projectDir, STUDIO_DIRS.scripts);
+    try {
+      const entries = await fs.readdir(scriptsDir);
+      if (entries.some((name) => !name.startsWith('.'))) {
+        return false;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+        return false;
+      }
+    }
+
+    // 5. Check if storyboard has been edited beyond the exact createProject starter placeholder
+    const sb = await getStoryboard(safeId, epId);
+    if (sb.scenes.length !== 1 || sb.shots.length !== 1) {
+      return false;
+    }
+    const starterShot = sb.shots[0]!;
+    const isUntouchedStarterShot =
+      starterShot.id === 'shot_01' &&
+      starterShot.title === '双人卡座建立主镜' &&
+      starterShot.dialogue === '你比约定的时间早到了十分钟。' &&
+      starterShot.actionSummary === '街景冷暖光影透过落地窗洒在桌面，两人隔桌相对而坐。' &&
+      starterShot.shotSize === 'MS' &&
+      starterShot.focalLengthMm === 35 &&
+      starterShot.durationSec === 4 &&
+      starterShot.keyframeACandidates.length === 0 &&
+      starterShot.keyframeBCandidates.length === 0 &&
+      starterShot.videoCandidates.length === 0;
+    if (!isUntouchedStarterShot) {
+      return false;
+    }
+
+    // 6. Check if 3D stage layout has been edited beyond untouched starter blocking
+    const layout = await getStageLayout(safeId, epId, 'sc01');
+    if (layout.roomPreset !== 'neon_cafe_booth' || layout.actors.length !== 2) {
+      return false;
+    }
+    const a0 = layout.actors[0]!;
+    const a1 = layout.actors[1]!;
+    const isUntouchedStage =
+      a0.characterId === 'char_lead_a' &&
+      a0.bodyYawDeg === 0 &&
+      a0.pose === 'sitting_upright' &&
+      a0.headYawDeg === 0 &&
+      a0.headPitchDeg === 0 &&
+      a1.characterId === 'char_lead_b' &&
+      a1.bodyYawDeg === 180 &&
+      a1.pose === 'sitting_upright' &&
+      a1.headYawDeg === 0 &&
+      a1.headPitchDeg === 0;
+    if (!isUntouchedStage) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteProject(projectId: string): Promise<boolean> {

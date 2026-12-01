@@ -1,6 +1,8 @@
 import type { Request, Response } from 'express';
 import {
+  isAspectRatio,
   isCoachTargetRole,
+  isStoryIdeationMode,
   isStoryPhaseId,
   type BgmMuteWindow,
   type CoachTargetRole,
@@ -31,6 +33,7 @@ import {
 import {
   advanceToNextCoachStep,
   askCoachInCurrentStep,
+  CoachServiceError,
   executeCoachImageAction,
   getCoachSession,
   importManualStepReply,
@@ -47,6 +50,10 @@ import {
   saveStoryBlueprint,
   syncStoryBeat,
 } from '../services/storyDirectorService';
+import {
+  brainstormStoryPitches,
+  StoryIdeationError,
+} from '../services/storyIdeationService';
 import {
   getProjectDriveSyncStatus,
   openLocalProjectFolder,
@@ -458,6 +465,42 @@ export function registerM6Story(ctx: ServerContext): void {
     }
   });
 
+  app.post('/api/story/ideate', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const body = asRecord(req.body);
+      const mode = isStoryIdeationMode(body.mode) ? body.mode : 'expand_3';
+      const seedIdea = asOptionalString(body.seedIdea) ?? asOptionalString(body.premise) ?? '';
+      if (mode === 'polish' && !seedIdea) {
+        res.status(400).json({ error: '请先写下故事草稿或片段再进行润色提炼' });
+        return;
+      }
+      const excludeTitles = Array.isArray(body.excludeTitles)
+        ? body.excludeTitles.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        : undefined;
+      const result = await brainstormStoryPitches({
+        seedIdea,
+        mode,
+        aspectRatio: isAspectRatio(body.aspectRatio) ? body.aspectRatio : undefined,
+        shotCount: asOptionalNumber(body.shotCount),
+        filmStockPrompt: asOptionalString(body.filmStockPrompt),
+        conversationUrl: asOptionalString(body.conversationUrl),
+        newChat: body.newChat === true,
+        excludeTitles,
+        lang: body.lang === 'en' ? 'en' : 'zh',
+        preferGeminiWeb:
+          typeof body.preferGeminiWeb === 'boolean' ? body.preferGeminiWeb : undefined,
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof StoryIdeationError) {
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.post('/api/projects/:id/coach/init', async (req: Request, res: Response): Promise<void> => {
     try {
       const projectId = String(req.params.id ?? '');
@@ -484,11 +527,19 @@ export function registerM6Story(ctx: ServerContext): void {
         genre: asOptionalString(body.genre),
         filmStockPrompt: asOptionalString(body.filmStockPrompt),
         shotCount: asOptionalNumber(body.shotCount),
+        hook: asOptionalString(body.hook),
+        twist: asOptionalString(body.twist),
         preferGeminiWeb:
           typeof body.preferGeminiWeb === 'boolean' ? body.preferGeminiWeb : undefined,
+        conversationUrl: asOptionalString(body.conversationUrl),
+        newChat: body.newChat === true,
       });
       res.status(201).json(session);
     } catch (err) {
+      if (err instanceof CoachServiceError) {
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       res.status(500).json({ error: message });
     }
@@ -517,6 +568,10 @@ export function registerM6Story(ctx: ServerContext): void {
       });
       res.status(isAsync ? 202 : 200).json(session);
     } catch (err) {
+      if (err instanceof CoachServiceError) {
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       const code = /not initialized|not found/i.test(message) ? 404 : 500;
       res.status(code).json({ error: message });
@@ -543,6 +598,10 @@ export function registerM6Story(ctx: ServerContext): void {
         });
         res.status(body.asyncGemini === true ? 202 : 200).json(session);
       } catch (err) {
+        if (err instanceof CoachServiceError) {
+          res.status(err.httpStatus).json({ error: err.message, code: err.code });
+          return;
+        }
         const message = err instanceof Error ? err.message : String(err);
         const code = /not initialized|not found/i.test(message) ? 404 : 500;
         res.status(code).json({ error: message });

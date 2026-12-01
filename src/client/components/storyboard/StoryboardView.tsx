@@ -33,6 +33,7 @@ import {
 import { enqueueTasksApi, saveStoryboardApi, uploadAssetApi } from '../../api';
 import { useI18n } from '../../i18n';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
 import { getEffectiveShotDuration } from '../timeline/timelineMath';
 import {
   armIngestFocusApi,
@@ -1309,33 +1310,31 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
             </label>
 
             <div className="sc-grid-2">
-              <label className="sc-field">
+              <div className="sc-field">
                 <span className="sc-field__label">{m2t('fieldSceneLocation')}</span>
-                <select
-                  className="sc-select"
+                <PorcelainSelect
+                  ariaLabel={m2t('fieldSceneLocation')}
                   value={sceneModal.scene.locationId}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setSceneModal({
                       ...sceneModal,
-                      scene: { ...sceneModal.scene, locationId: e.target.value },
+                      scene: { ...sceneModal.scene, locationId: val },
                     })
                   }
-                >
-                  {bible.locations.map((loc) => {
+                  options={bible.locations.map((loc) => {
                     const presetSpec = ROOM_PRESETS[loc.roomPreset];
                     const presetTitle = presetSpec
                       ? lang === 'zh'
                         ? presetSpec.nameZh
                         : presetSpec.nameEn
                       : loc.roomPreset;
-                    return (
-                      <option key={loc.id} value={loc.id}>
-                        {loc.name} · {presetTitle}
-                      </option>
-                    );
+                    return {
+                      value: loc.id,
+                      label: `${loc.name} · ${presetTitle}`,
+                    };
                   })}
-                </select>
-              </label>
+                />
+              </div>
 
               <label className="sc-field">
                 <span className="sc-field__label">{m2t('fieldSceneTime')}</span>

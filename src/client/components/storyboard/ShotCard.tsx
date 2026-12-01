@@ -15,6 +15,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
 import type { AspectRatio, SeriesBible, ShotItem } from '../../../shared/types';
 import { toMediaUrl } from '../../api';
+import { isImeComposing } from '../../motion';
+import { PorcelainSelect } from '../PorcelainSelect';
 import { formatShotSizeLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
 
@@ -103,6 +105,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent): void => {
+      if (isImeComposing(e)) return;
       if (e.key === 'Escape') {
         setMenuOpen(false);
       }
@@ -454,19 +457,19 @@ export const ShotCard: React.FC<ShotCardProps> = ({
 
         {/* Inline Editable Speaker + Dialogue */}
         <div className="sc-shot-card__dialogue-row">
-          <select
-            className="sc-select"
-            aria-label={m2t('labelSpeaker')}
+          <PorcelainSelect
+            size="sm"
+            ariaLabel={m2t('labelSpeaker')}
             value={shot.speakerCharacterId ?? ''}
-            onChange={(e) => handleSpeakerChange(e.target.value)}
-          >
-            <option value="">{m2t('speakerNone')}</option>
-            {bible.characters.map((ch) => (
-              <option key={ch.id} value={ch.id}>
-                {ch.name}
-              </option>
-            ))}
-          </select>
+            onChange={handleSpeakerChange}
+            options={[
+              { value: '', label: m2t('speakerNone') },
+              ...bible.characters.map((ch) => ({
+                value: ch.id,
+                label: ch.name,
+              })),
+            ]}
+          />
 
           <input
             className="sc-input"
@@ -475,6 +478,7 @@ export const ShotCard: React.FC<ShotCardProps> = ({
             onChange={(e) => setDialogueDraft(e.target.value)}
             onBlur={commitDialogueIfChanged}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === 'Enter') {
                 e.currentTarget.blur();
               }

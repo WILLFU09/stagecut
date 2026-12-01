@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.3.7';
+const EXTENSION_VERSION = '2.3.8';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -465,37 +465,67 @@ function normalizeUrlForCompare(raw) {
   }
 }
 
-async function resolveOrOpenGeminiTab(conversationUrl, focusTab = false, waitTimeoutMs = 20000) {
-  const targetUrl =
-    conversationUrl && conversationUrl.startsWith('https://gemini.google.com/')
-      ? conversationUrl
-      : CONNECTOR_DEFAULTS.gemini;
+function isFreshGeminiAppUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.origin !== 'https://gemini.google.com') return false;
+    const pathname = u.pathname.replace(/\/+$/, '');
+    return pathname === '' || pathname === '/app' || /^\/u\/\d+\/app$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function resolveOrOpenGeminiTab(
+  conversationUrl,
+  focusTab = false,
+  waitTimeoutMs = 20000,
+  forceNewChat = false
+) {
+  const requestedUrl =
+    !forceNewChat &&
+    typeof conversationUrl === 'string' &&
+    conversationUrl.startsWith('https://gemini.google.com/')
+      ? conversationUrl.trim()
+      : '';
+  const targetUrl = requestedUrl || CONNECTOR_DEFAULTS.gemini;
 
   const tabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
   if (tabs.length > 0) {
-    let targetTab = conversationUrl
-      ? tabs.find((t) => normalizeUrlForCompare(t.url) === normalizeUrlForCompare(targetUrl))
-      : null;
-    if (!targetTab) {
+    let targetTab = null;
+
+    if (forceNewChat) {
+      // Never hijack or leak prompts into an existing project conversation tab (/app/<chatId>).
+      targetTab =
+        tabs.find((t) => isFreshGeminiAppUrl(t.url) && (!activeTurn || activeTurn.tabId !== t.id)) ||
+        null;
+    } else if (requestedUrl) {
+      targetTab =
+        tabs.find((t) => normalizeUrlForCompare(t.url) === normalizeUrlForCompare(targetUrl)) ||
+        tabs.find((t) => isFreshGeminiAppUrl(t.url) && (!activeTurn || activeTurn.tabId !== t.id)) ||
+        null;
+    } else {
       targetTab = tabs.find((t) => t.active) || tabs[0];
     }
 
-    const needsNav =
-      Boolean(conversationUrl) &&
-      normalizeUrlForCompare(targetTab.url) !== normalizeUrlForCompare(targetUrl);
+    if (targetTab) {
+      const needsNav =
+        Boolean(requestedUrl) &&
+        normalizeUrlForCompare(targetTab.url) !== normalizeUrlForCompare(targetUrl);
 
-    if (needsNav || focusTab) {
-      const updateProps = {};
-      if (needsNav) updateProps.url = targetUrl;
-      if (focusTab) updateProps.active = true;
-      await chrome.tabs.update(targetTab.id, updateProps);
-      if (focusTab && typeof targetTab.windowId === 'number') {
-        await chrome.windows.update(targetTab.windowId, { focused: true });
+      if (needsNav || focusTab) {
+        const updateProps = {};
+        if (needsNav) updateProps.url = targetUrl;
+        if (focusTab) updateProps.active = true;
+        await chrome.tabs.update(targetTab.id, updateProps);
+        if (focusTab && typeof targetTab.windowId === 'number') {
+          await chrome.windows.update(targetTab.windowId, { focused: true });
+        }
       }
+      if (waitTimeoutMs <= 0) return targetTab;
+      const settled = await waitForTabComplete(targetTab.id, waitTimeoutMs);
+      return settled || targetTab;
     }
-    if (waitTimeoutMs <= 0) return targetTab;
-    const settled = await waitForTabComplete(targetTab.id, waitTimeoutMs);
-    return settled || targetTab;
   }
 
   const created = await chrome.tabs.create({ url: targetUrl, active: focusTab });
@@ -692,6 +722,7 @@ async function handleSendPromptCommand(cmd) {
     episodeId,
     stepNumber,
     conversationUrl,
+    newChat,
     prompt,
     attachments,
     expectImage
@@ -707,14 +738,53 @@ async function handleSendPromptCommand(cmd) {
   await appendActivity(`Gemini 第 ${stepNumber || '?'} 步启动 (${expectImage ? '生图' : '对话'})`);
 
   try {
-    const tab = await resolveOrOpenGeminiTab(conversationUrl, false);
+    const requestedConversationUrl =
+      typeof conversationUrl === 'string' && conversationUrl.startsWith('https://gemini.google.com/')
+        ? conversationUrl.trim()
+        : '';
+    const shouldStartNewChat = Boolean(newChat) || !requestedConversationUrl;
+    let tab = await resolveOrOpenGeminiTab(
+      shouldStartNewChat ? '' : requestedConversationUrl,
+      false,
+      20000,
+      shouldStartNewChat
+    );
     if (!tab || typeof tab.id !== 'number') {
       throw new Error('Failed to open or locate Gemini Web tab');
     }
 
-    const injected = await ensureGeminiScriptInjected(tab.id);
+    let injected = await ensureGeminiScriptInjected(tab.id);
     if (!injected || !injected.ok) {
       throw new Error('Failed to inject gemini-content.js into Gemini Web tab');
+    }
+
+    // TOCTOU pre-send guard: re-verify the tab's live URL right before sending so a tab that
+    // navigated into another project's /app/<id> thread while loading can never receive the prompt.
+    let verifiedTab = await chrome.tabs.get(tab.id).catch(() => null);
+    if (shouldStartNewChat) {
+      if (!verifiedTab || !isFreshGeminiAppUrl(verifiedTab.url)) {
+        const freshCreated = await chrome.tabs.create({
+          url: CONNECTOR_DEFAULTS.gemini,
+          active: false
+        });
+        const settledFresh = await waitForTabComplete(freshCreated.id, 20000);
+        tab = settledFresh || freshCreated;
+        injected = await ensureGeminiScriptInjected(tab.id);
+        if (!injected || !injected.ok) {
+          throw new Error('Failed to inject gemini-content.js into isolated fresh Gemini tab');
+        }
+        verifiedTab = await chrome.tabs.get(tab.id).catch(() => null);
+        if (!verifiedTab || !isFreshGeminiAppUrl(verifiedTab.url)) {
+          throw new Error('GEMINI_NEW_CHAT_ISOLATION_FAILED: Target tab did not remain on a fresh Gemini chat');
+        }
+      }
+    } else if (requestedConversationUrl) {
+      if (
+        !verifiedTab ||
+        normalizeUrlForCompare(verifiedTab.url) !== normalizeUrlForCompare(requestedConversationUrl)
+      ) {
+        throw new Error('GEMINI_CONVERSATION_URL_MISMATCH: Target tab navigated away from requested conversation');
+      }
     }
 
     activeTurn = {

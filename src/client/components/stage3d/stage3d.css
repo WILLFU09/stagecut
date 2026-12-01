@@ -34,8 +34,9 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -151,10 +152,18 @@
   box-shadow: none;
 }
 
+.sc-btn.sc-stage3d-save-btn--saved,
 .sc-stage3d-save-btn--saved {
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.5);
-  color: #10b981;
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.sc-btn.sc-stage3d-save-btn--saved:hover:not(:disabled),
+.sc-stage3d-save-btn--saved:hover:not(:disabled) {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 /* 3-Camera Preset Quick-Preview Sub-Bar */
@@ -276,9 +285,10 @@
 }
 
 .sc-stage3d-pane {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -347,31 +357,30 @@
   position: relative;
   display: inline-grid;
   grid-template-columns: repeat(var(--seg-count), minmax(0, 1fr));
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-segmented);
+  box-shadow: var(--shadow-recessed);
   isolation: isolate;
 }
 
 .sc-stage3d-segmented--lenses {
   display: grid;
   width: 100%;
-  border-radius: 9px;
+  border-radius: 10px;
 }
 
 .sc-stage3d-segmented__thumb {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc((100% - 4px) / var(--seg-count));
-  border-radius: 6px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 1px 4px rgba(2, 6, 23, 0.14);
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--seg-count));
+  border-radius: 7px;
+  background: var(--bg-segmented-active);
+  box-shadow: var(--shadow-pill);
   transform: translateX(calc(var(--seg-index) * 100%));
-  transition: transform 220ms var(--sc-stage-ease);
+  transition: transform 280ms var(--ease-spring);
   z-index: 0;
   pointer-events: none;
 }
@@ -413,9 +422,10 @@
 
 .sc-stage3d-lens-pill {
   padding: 5px 8px;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--font-sans);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
 }
 
 .sc-stage3d-toggle-pill {
@@ -1012,10 +1022,11 @@
 .sc-stage3d-trajectory-pct {
   min-width: 36px;
   text-align: right;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
   color: var(--text-secondary);
 }
 
@@ -1191,10 +1202,11 @@
 }
 
 .sc-stage3d-slider-item__head code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--font-sans);
   color: var(--text-primary);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
 }
 
 .sc-stage3d-slider-item input[type='range'] {

@@ -60,14 +60,17 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-sb-sidebar {
   position: sticky;
-  top: 68px;
+  top: 72px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  padding: 15px;
+  border-radius: var(--radius-rail);
+  background: var(--glass-rail-bg);
+  backdrop-filter: saturate(195%) blur(26px);
+  -webkit-backdrop-filter: saturate(195%) blur(26px);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--shadow-rail);
 }
 
 @media (max-width: 1024px) {
@@ -229,10 +232,11 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 .sc-sb-toolbar {
   display: flex;
   flex-direction: column;
-  padding: 10px 14px;
+  padding: 11px 15px;
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-sb-toolbar__row {
@@ -391,7 +395,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-sb-floating-batch {
   position: sticky;
-  top: 66px;
+  top: 72px;
   z-index: 30;
   align-self: center;
   width: fit-content;
@@ -402,12 +406,13 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   flex-wrap: wrap;
   gap: 12px;
   padding: 8px 14px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
-  backdrop-filter: blur(16px) saturate(160%);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-card);
-  animation: sc-batch-bar-spring-in 0.28s var(--sc-ease-apple);
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-elevated);
+  backdrop-filter: saturate(200%) blur(28px);
+  -webkit-backdrop-filter: saturate(200%) blur(28px);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--shadow-glass);
+  animation: sc-batch-bar-spring-in 0.28s var(--ease-out);
 }
 
 @media (max-width: 720px) {
@@ -471,10 +476,11 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 11px 16px;
   border-radius: var(--radius-md);
-  background: var(--bg-card-header, var(--bg-surface));
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-scene-block__summary {
@@ -523,20 +529,20 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
 }
 
-/* Cinema Contact-Sheet Shot Card (Zero shadow at rest, directional lift on hover) */
+/* Cinema Contact-Sheet Shot Card (Single-Elevation Porcelain Card + Gravity Hover) */
 .sc-shot-card {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  box-shadow: none;
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
   transition:
-    border-color 0.2s var(--sc-ease-out-expo),
-    box-shadow 0.22s var(--sc-ease-out-expo),
-    transform 0.22s var(--sc-ease-out-expo);
+    border-color var(--dur-ui) var(--ease-out),
+    box-shadow var(--dur-ui) var(--ease-out),
+    transform var(--dur-ui) var(--ease-out);
 }
 
 .sc-shot-card .sc-badge {
@@ -547,8 +553,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 
 .sc-shot-card:hover {
   transform: translateY(-2px);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .sc-shot-card--menu-open {
@@ -556,22 +561,15 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 }
 
 .sc-shot-card--selected {
-  border-color: var(--accent);
-  outline: 1.5px solid var(--accent);
-  outline-offset: -1px;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent), var(--shadow-card);
 }
 
 .sc-shot-card--focused {
-  border-color: var(--success);
-  outline: 2px solid color-mix(in srgb, var(--success) 48%, transparent);
-  outline-offset: 1px;
+  box-shadow: inset 0 0 0 2px var(--success), var(--shadow-card);
 }
 
 .sc-shot-card--dragover {
-  border-color: var(--accent);
-  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  outline-offset: 1px;
+  box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-card-hover);
 }
 
 .sc-shot-card__top {
@@ -579,18 +577,19 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 11px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-card-header, var(--bg-elevated));
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--bg-card-header);
   border-top-left-radius: calc(var(--radius-md) - 1px);
   border-top-right-radius: calc(var(--radius-md) - 1px);
 }
 
 .sc-shot-card__index {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
   color: var(--accent);
   flex-shrink: 0;
 }
@@ -660,14 +659,16 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   top: calc(100% + 6px);
   right: 0;
   z-index: 40;
-  min-width: 176px;
+  min-width: 184px;
   padding: 5px;
-  border-radius: 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
+  border-radius: 14px;
+  background: var(--glass-bg-elevated);
+  backdrop-filter: saturate(200%) blur(32px);
+  -webkit-backdrop-filter: saturate(200%) blur(32px);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--shadow-glass);
   transform-origin: top right;
-  animation: sc-pop-in 0.18s var(--sc-ease-out-expo);
+  animation: sc-pop-in 0.18s var(--ease-out);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -735,12 +736,12 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   width: 100%;
   max-height: 360px;
   margin: 0 auto;
-  background: #070b13;
+  background: #121216;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .sc-aspect-viewport::after {
@@ -808,7 +809,12 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   height: 100%;
   object-fit: contain;
   display: block;
-  background: #050810;
+  background: #121216;
+  transition: transform 320ms var(--ease-out);
+}
+
+.sc-shot-card:hover .sc-aspect-viewport img {
+  transform: scale(1.028);
 }
 
 .sc-aspect-viewport__overlays {
@@ -824,26 +830,30 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   pointer-events: none;
 }
 
-/* HUD badges rendered over dark cinema video monitor */
+/* Dark smoked frosted HUD badges rendered over dark cinema video monitor */
 .sc-badge--hud {
-  background: rgba(11, 14, 20, 0.84);
-  backdrop-filter: blur(8px);
-  color: #f1f5f9;
-  border-color: rgba(148, 163, 184, 0.34);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  background: rgb(18 18 22 / 0.64);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgb(255 255 255 / 0.96);
+  border-color: rgb(255 255 255 / 0.16);
+  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.2);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
   font-size: 11px;
   letter-spacing: 0.01em;
 }
 
 .sc-badge--hud-lens {
   color: #7dd3fc;
-  border-color: rgba(56, 189, 248, 0.42);
+  border-color: rgba(125, 211, 252, 0.34);
 }
 
 .sc-badge--mono {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
 }
 
 .sc-aspect-viewport__pip-b {
@@ -854,7 +864,7 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   width: 68px;
   border-radius: var(--radius-sm);
   border: 1px solid rgba(251, 191, 36, 0.72);
-  background: #05080f;
+  background: #121216;
   overflow: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
@@ -864,12 +874,14 @@ dialog.sc-dialog:has(.sc-cabin-root) {
   position: absolute;
   bottom: 2px;
   right: 4px;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'case' 1;
   font-size: 9px;
   font-weight: 700;
   padding: 0 4px;
   border-radius: 3px;
-  background: rgba(11, 14, 20, 0.88);
+  background: rgb(18 18 22 / 0.84);
   color: #fbbf24;
 }
 
@@ -1233,6 +1245,27 @@ dialog.sc-dialog:has(.sc-cabin-root) {
 /* ============================================================================
    Reduced Motion Accessibility Compliance
    ============================================================================ */
+
+@media (prefers-reduced-transparency: reduce) {
+  .sc-sb-sidebar,
+  .sc-sb-floating-batch,
+  .sc-shot-popover,
+  .sc-badge--hud {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .sc-sb-sidebar,
+  .sc-sb-floating-batch,
+  .sc-shot-popover {
+    background: var(--surface-card) !important;
+    border-color: var(--hairline-strong) !important;
+  }
+
+  .sc-badge--hud {
+    background: rgb(18 18 22 / 0.88) !important;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .sc-sb-floating-batch,

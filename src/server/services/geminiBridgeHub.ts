@@ -40,6 +40,8 @@ export interface SendPromptToGeminiWebOptions {
   episodeId: string;
   stepNumber: number;
   conversationUrl?: string;
+  /** When true, strictly start/use a fresh Gemini chat tab rather than reusing an existing conversation thread. */
+  newChat?: boolean;
   prompt: string;
   attachments?: GeminiAttachmentPayload[];
   expectImage?: boolean;
@@ -155,6 +157,7 @@ const EXTENSION_DIR_PATH = path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-b
 const attachedWss = new WeakSet<WebSocketServer>();
 let activeContext: ServerContext | null = null;
 let activeBridgeSocket: WebSocket | null = null;
+let activeSocketHandshaked = false;
 let pingIntervalTimer: NodeJS.Timeout | null = null;
 let passiveMediaHandler: ((event: PassiveMediaCaptureEvent) => Promise<void> | void) | null = null;
 
@@ -705,12 +708,17 @@ function handleBridgeMessage(rawData: RawData): void {
   const msgType = asOptionalString(parsed.type);
   if (!msgType) return;
 
-  if (
-    msgType === 'bridge:hello' ||
-    msgType === 'bridge:state_update' ||
-    msgType === 'bridge:pong'
-  ) {
-    applyIncomingBridgeStateFields(parsed, msgType === 'bridge:hello');
+  if (msgType === 'bridge:hello') {
+    activeSocketHandshaked = true;
+    applyIncomingBridgeStateFields(parsed, true);
+    broadcastBridgeStatus();
+    return;
+  }
+
+  if (msgType === 'bridge:state_update' || msgType === 'bridge:pong') {
+    // Do not accept version/login state from a freshly opened socket before its own bridge:hello handshake.
+    if (!activeSocketHandshaked) return;
+    applyIncomingBridgeStateFields(parsed, false);
     broadcastBridgeStatus();
     return;
   }
@@ -1101,6 +1109,7 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
 
     const previousSocket = activeBridgeSocket;
     activeBridgeSocket = socket;
+    activeSocketHandshaked = false;
     if (
       previousSocket &&
       previousSocket !== socket &&
@@ -1113,9 +1122,25 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
       }
     }
 
+    // Reset connection-scoped extension version & login/tab claims until THIS socket sends bridge:hello.
     bridgeStatus = {
       ...bridgeStatus,
       connected: true,
+      extensionVersion: undefined,
+      geminiTabOpen: false,
+      geminiLoggedIn: false,
+      geminiThinking: false,
+      activeConversationUrl: undefined,
+      flowTabOpen: false,
+      flowReady: false,
+      flowActiveUrl: undefined,
+      flowMusicTabOpen: false,
+      flowMusicReady: false,
+      flowMusicActiveUrl: undefined,
+      colabTabOpen: false,
+      colabReady: false,
+      colabActiveUrl: undefined,
+      colabRuntimeState: 'idle',
       busy: pendingPromptRpcs.size > 0,
       lastError: undefined,
       updatedAt: new Date().toISOString(),
@@ -1130,6 +1155,7 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
     socket.on('close', () => {
       if (socket !== activeBridgeSocket) return;
       activeBridgeSocket = null;
+      activeSocketHandshaked = false;
       bridgeStatus = {
         ...bridgeStatus,
         connected: false,
@@ -1185,12 +1211,32 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
   });
 }
 
+export const MIN_ISOLATED_NEW_CHAT_EXT_VERSION = '2.3.8';
+
+export function supportsIsolatedNewChat(version?: string): boolean {
+  if (!version) return false;
+  const match = version.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major !== 2) return major > 2;
+  if (minor !== 3) return minor > 3;
+  return patch >= 8;
+}
+
 export async function sendPromptToGeminiWeb(
   opts: SendPromptToGeminiWebOptions,
 ): Promise<GeminiWebTurnResult> {
   if (!isBridgeConnected()) {
     throw new Error(
       '浏览器外联扩展尚未联机。请加载 extensions/stagecut-gemini-bridge 并确保状态绿灯。',
+    );
+  }
+
+  if (opts.newChat && !supportsIsolatedNewChat(bridgeStatus.extensionVersion)) {
+    throw new Error(
+      `GEMINI_EXTENSION_OUTDATED: 当前浏览器扩展版本（${bridgeStatus.extensionVersion || '未知'}）不支持新对话强隔离，请重新加载 extensions/stagecut-gemini-bridge（>= ${MIN_ISOLATED_NEW_CHAT_EXT_VERSION}）以防串入其他项目会话。`,
     );
   }
 
@@ -1252,7 +1298,8 @@ export async function sendPromptToGeminiWeb(
       projectId: opts.projectId,
       episodeId: opts.episodeId,
       stepNumber: opts.stepNumber,
-      conversationUrl: opts.conversationUrl,
+      conversationUrl: opts.newChat ? undefined : opts.conversationUrl,
+      newChat: Boolean(opts.newChat),
       prompt: opts.prompt,
       attachments: opts.attachments ?? [],
       expectImage: Boolean(opts.expectImage),

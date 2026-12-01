@@ -62,16 +62,21 @@ import {
   type StoryBlueprint,
   type Storyboard,
   type StoryCastDraft,
+  type StoryIdeationMode,
+  type StoryIdeationResult,
   type StoryLocationDraft,
   type StoryPhaseId,
   type StoryPhaseStatus,
+  type StoryPitchOption,
   type StoryPropDraft,
 } from '../../../shared/types';
 import { enqueueTasksApi, toMediaUrl, type EnqueueTaskDraft } from '../../api';
 import { useI18n } from '../../i18n';
+import { isImeComposing } from '../../motion';
 import { ConfirmDangerButton } from '../ConfirmDangerButton';
 import type { WorkspaceTab } from '../HeaderBar';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
 import { setIngestFocusApi, synthesizeShotTtsApi } from '../pipeline/pipelineApi';
 import {
   buildDeduplicatedShotQueueDrafts,
@@ -81,6 +86,7 @@ import type { CabinTab } from '../storyboard/ShotRefinementCabin';
 import {
   advanceStoryPhaseApi,
   generateStoryBlueprintApi,
+  ideateStoryWithGeminiApi,
   importGeminiBlueprintApi,
   initCoachSessionApi,
   saveStoryBlueprintApi,
@@ -88,6 +94,7 @@ import {
 } from './storyApi';
 import { GeminiCoachDesk } from './GeminiCoachDesk';
 import { LaunchpadViewfinder } from './LaunchpadViewfinder';
+import { GeminiBridgePill, StoryIdeationTray } from './StoryIdeationTray';
 import {
   buildAntigravityCoDirectorPrompt,
   buildGeminiWebMasterPrompt,
@@ -132,6 +139,7 @@ export interface StoryStudioViewProps {
   onOpenBridgeModal?: () => void;
   onOpenGeminiTab?: (conversationUrl?: string) => Promise<void> | void;
   onLaunchpadCoachStarted?: (project: ProjectMeta, stepNumber: number) => void;
+  onLaunchpadCoachRollback?: (orphanProjectId: string) => Promise<void> | void;
   onLaunchpadCoachReady?: (project: ProjectMeta, session: GeminiCoachSession) => Promise<void>;
   onStudioModeChange?: (mode: 'coach' | 'classic') => void;
   onCreateProjectFromLaunchpad?: (params: {
@@ -256,6 +264,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   onOpenBridgeModal,
   onOpenGeminiTab,
   onLaunchpadCoachStarted,
+  onLaunchpadCoachRollback,
   onLaunchpadCoachReady,
   onStudioModeChange,
   onCreateProjectFromLaunchpad,
@@ -313,10 +322,36 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     blueprint?.currentPhase === 'shoot_deliver',
   );
 
-  // Gemini Web Bridge Modal
+  // Gemini Web Bridge Modal & Lightweight Story Ideation State
   const [geminiModalOpen, setGeminiModalOpen] = useState<boolean>(false);
   const [geminiPasteText, setGeminiPasteText] = useState<string>('');
   const [geminiImporting, setGeminiImporting] = useState<boolean>(false);
+  const [ideationBusyMode, setIdeationBusyMode] = useState<StoryIdeationMode | null>(null);
+  const [ideationResult, setIdeationResult] = useState<StoryIdeationResult | null>(null);
+  const [selectedPitchId, setSelectedPitchId] = useState<string | null>(null);
+  const [appliedPitchMeta, setAppliedPitchMeta] = useState<{
+    id: string;
+    title: string;
+    shotCount: number;
+    hook: string;
+    twist: string;
+    aspectRatio: AspectRatio;
+  } | null>(null);
+  const [ideationConversationUrl, setIdeationConversationUrl] = useState<string | undefined>(
+    undefined,
+  );
+  const [ideationForceNewChat, setIdeationForceNewChat] = useState<boolean>(false);
+  const seenPitchTitlesRef = useRef<string[]>([]);
+  const ideationSeedRef = useRef<string>('');
+  const ideationReqSeqRef = useRef<number>(0);
+  const ideationScopeKey = `${isLaunchpad ? 'launchpad' : projectId}:${episodeId}`;
+  const ideationScopeRef = useRef<string>(ideationScopeKey);
+  ideationScopeRef.current = ideationScopeKey;
+  const rollingBackLaunchpadRef = useRef<boolean>(false);
+
+  const geminiConnected = Boolean(bridgeStatus?.connected);
+  const geminiLoggedIn = Boolean(bridgeStatus?.geminiLoggedIn);
+  const geminiReady = geminiConnected && geminiLoggedIn;
 
   const workspaceAnchorRef = useRef<HTMLDivElement | null>(null);
 
@@ -379,12 +414,16 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setIsDirty(false);
       setComposerExpanded(true);
       setViewingPhase('outline');
-      setLaunchpadTitle('');
-      setSelectedGenre('');
-      setSelectedFilmStock('');
       setStudioMode('coach');
       setRestartCoachOpen(false);
       setCoachBooting(false);
+      if (rollingBackLaunchpadRef.current) {
+        rollingBackLaunchpadRef.current = false;
+        return;
+      }
+      setLaunchpadTitle('');
+      setSelectedGenre('');
+      setSelectedFilmStock('');
     }
   }, [isLaunchpad]);
 
@@ -396,6 +435,23 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setRestartCoachOpen(false);
     }
   }, [projectId]);
+
+  // Scope isolation: reset ideation cards/chat & invalidate any in-flight request when switching project/episode
+  const prevIdeationScopeRef = useRef<string>(ideationScopeKey);
+  useEffect(() => {
+    if (ideationScopeKey === prevIdeationScopeRef.current) return;
+    prevIdeationScopeRef.current = ideationScopeKey;
+    if (rollingBackLaunchpadRef.current) return;
+    ideationReqSeqRef.current += 1;
+    setIdeationBusyMode(null);
+    setIdeationResult(null);
+    setSelectedPitchId(null);
+    setAppliedPitchMeta(null);
+    setIdeationConversationUrl(undefined);
+    setIdeationForceNewChat(false);
+    seenPitchTitlesRef.current = [];
+    ideationSeedRef.current = '';
+  }, [ideationScopeKey]);
 
   useEffect(() => {
     onStudioModeChange?.(studioMode);
@@ -433,8 +489,24 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   const handleStartCoachSession = async (
     preferGeminiWeb: boolean,
     allowLegacyFallback = false,
+    overrides?: {
+      premise?: string;
+      title?: string;
+      genre?: string;
+      filmStockPrompt?: string;
+      aspectRatio?: AspectRatio;
+      shotCount?: number;
+      hook?: string;
+      twist?: string;
+      conversationUrl?: string;
+    },
   ): Promise<void> => {
+    if (coachBooting || generating || ideationBusyMode !== null) {
+      return;
+    }
+
     const cleanPremise =
+      overrides?.premise?.trim() ||
       premiseInput.trim() ||
       draftBp?.rawPremise.trim() ||
       (allowLegacyFallback ? draftBp?.logline.trim() || stylePrompt.trim() : '');
@@ -444,21 +516,54 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       return;
     }
 
+    // Preflight before creating any project on disk so busy/unauthenticated bridge never spawns orphan projects.
+    if (preferGeminiWeb) {
+      if (bridgeStatus?.busy) {
+        onNotify(
+          isZh
+            ? '网页 Gemini 正在处理上一条指令，请等当前任务完成后再开拍。'
+            : 'Gemini Web is busy with another task. Please wait a moment.',
+        );
+        return;
+      }
+      if (geminiConnected && !geminiLoggedIn) {
+        onNotify(
+          isZh
+            ? '浏览器扩展已在线，请先点顶部「去登录网页 Gemini」完成登录，或点「先在本机开始制作」。'
+            : 'Extension is connected — sign in to Gemini Web first, or start locally.',
+        );
+        return;
+      }
+    }
+
+    const effectiveTitleInput = overrides?.title?.trim() ?? launchpadTitle.trim();
+    const effectiveGenreInput = overrides?.genre?.trim() ?? selectedGenre.trim();
+    const effectiveFilmInput = overrides?.filmStockPrompt?.trim() ?? selectedFilmStock.trim();
+    const effectiveLaunchpadAspect = overrides?.aspectRatio ?? launchpadAspect;
+    const effectiveShots = overrides?.shotCount ?? selectedShotCount;
+    const effectiveHook = overrides?.hook?.trim() || appliedPitchMeta?.hook || undefined;
+    const effectiveTwist = overrides?.twist?.trim() || appliedPitchMeta?.twist || undefined;
+    const inheritedChatUrl = ideationForceNewChat
+      ? undefined
+      : overrides?.conversationUrl ?? ideationConversationUrl;
+    const shouldStartNewChat = Boolean(preferGeminiWeb && (!inheritedChatUrl || ideationForceNewChat));
+
     setCoachBooting(true);
+    let newlyCreatedProject: ProjectMeta | null = null;
+    let sessionCommitted = false;
     try {
       let targetProjectId = projectId;
       let targetEpisodeId = episodeId;
-      let newlyCreatedProject: ProjectMeta | null = null;
 
       if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
         const inferredTitle =
-          launchpadTitle.trim() ||
-          inferProjectTitleFromPremise(cleanPremise, selectedGenre, isZh);
+          effectiveTitleInput ||
+          inferProjectTitleFromPremise(cleanPremise, effectiveGenreInput, isZh);
         newlyCreatedProject = await onCreateProjectFromLaunchpad({
           title: inferredTitle,
           synopsis: cleanPremise.slice(0, 140),
-          aspectRatio: launchpadAspect,
-          stylePrompt: selectedFilmStock.trim(),
+          aspectRatio: effectiveLaunchpadAspect,
+          stylePrompt: effectiveFilmInput,
         });
         targetProjectId = newlyCreatedProject.id;
         targetEpisodeId = newlyCreatedProject.defaultEpisodeId;
@@ -471,28 +576,54 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       const createdSession = await initCoachSessionApi(targetProjectId, {
         episodeId: targetEpisodeId,
         rawPremise: cleanPremise,
-        genre: selectedGenre.trim() || undefined,
-        filmStockPrompt: selectedFilmStock.trim() || undefined,
-        shotCount: activePace.shotCount,
+        genre: effectiveGenreInput || undefined,
+        filmStockPrompt: effectiveFilmInput || undefined,
+        shotCount: effectiveShots,
+        hook: effectiveHook,
+        twist: effectiveTwist,
         preferGeminiWeb,
+        conversationUrl: preferGeminiWeb && !shouldStartNewChat ? inheritedChatUrl : undefined,
+        newChat: shouldStartNewChat,
       });
+
+      // Mark committed IMMEDIATELY after initCoachSessionApi returns 201:
+      // any subsequent UI refresh/GET error must NEVER roll back or delete this project!
+      sessionCommitted = true;
 
       setRestartCoachOpen(false);
       setComposerExpanded(false);
       setStudioMode('coach');
+      ideationReqSeqRef.current += 1;
+      setIdeationResult(null);
+      setSelectedPitchId(null);
+      setAppliedPitchMeta(null);
+      setIdeationConversationUrl(undefined);
+      setIdeationForceNewChat(false);
+      seenPitchTitlesRef.current = [];
+      ideationSeedRef.current = '';
 
       if (newlyCreatedProject && onLaunchpadCoachReady) {
         setLaunchpadTitle('');
-        await onLaunchpadCoachReady(newlyCreatedProject, createdSession);
-        onNotify(
-          preferGeminiWeb
-            ? isZh
-              ? `已连线网页 Gemini 创建《${newlyCreatedProject.title}》并开启 Step 1`
-              : `Created "${newlyCreatedProject.title}" live with Gemini Web`
-            : isZh
-              ? `已创建《${newlyCreatedProject.title}》并开启逐步导演讲义台`
-              : `Created "${newlyCreatedProject.title}" and opened Step-by-Step Coach`,
-        );
+        try {
+          await onLaunchpadCoachReady(newlyCreatedProject, createdSession);
+          onNotify(
+            preferGeminiWeb
+              ? isZh
+                ? `已连线网页 Gemini 创建《${newlyCreatedProject.title}》并开启 Step 1`
+                : `Created "${newlyCreatedProject.title}" live with Gemini Web`
+              : isZh
+                ? `已创建《${newlyCreatedProject.title}》并开启逐步导演讲义台`
+                : `Created "${newlyCreatedProject.title}" and opened Step-by-Step Coach`,
+          );
+        } catch {
+          // Project & coach session are safely persisted on disk; keep project intact and mount session directly.
+          onCoachSessionChange?.(createdSession);
+          onNotify(
+            isZh
+              ? `《${newlyCreatedProject.title}》已创建并保存，部分面板刷新超时，刷新页面即可同步完整素材`
+              : `"${newlyCreatedProject.title}" was created and saved; refresh to finish loading workspace panels`,
+          );
+        }
       } else {
         onCoachSessionChange?.(createdSession);
         onNotify(
@@ -506,7 +637,10 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         );
       }
     } catch (err) {
-      onCoachSessionChange?.(null);
+      if (newlyCreatedProject && !sessionCommitted) {
+        rollingBackLaunchpadRef.current = true;
+        await onLaunchpadCoachRollback?.(newlyCreatedProject.id);
+      }
       onNotify(
         isZh
           ? `启动逐步导学失败：${err instanceof Error ? err.message : String(err)}`
@@ -518,6 +652,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   };
 
   const handleGenerateBlueprint = async (): Promise<void> => {
+    if (coachBooting || generating || ideationBusyMode !== null) {
+      return;
+    }
     const cleanPremise = premiseInput.trim() || draftBp?.rawPremise.trim() || '';
     if (!cleanPremise) {
       premiseTextareaRef.current?.focus();
@@ -526,10 +663,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     }
 
     setGenerating(true);
+    let newlyCreatedProject: ProjectMeta | null = null;
+    let blueprintCommitted = false;
     try {
       let targetProjectId = projectId;
       let targetEpisodeId = episodeId;
-      let newlyCreatedProject: ProjectMeta | null = null;
 
       if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
         const inferredTitle =
@@ -551,9 +689,11 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         genre: selectedGenre.trim() || undefined,
         filmStockPrompt: selectedFilmStock.trim() || undefined,
         targetDurationSec: activePace.targetDurationSec,
-        shotCount: activePace.shotCount,
+        shotCount: selectedShotCount,
         preferOllama: true,
       });
+      blueprintCommitted = true;
+
       lastBpSyncSignature.current = `${created.projectId}:${created.episodeId}:${created.updatedAt}:${created.currentPhase}`;
       setDraftBp(created);
       setIsDirty(false);
@@ -562,12 +702,21 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setComposerExpanded(false);
       if (newlyCreatedProject && onLaunchpadReady) {
         setLaunchpadTitle('');
-        await onLaunchpadReady(newlyCreatedProject, created);
-        onNotify(
-          isZh
-            ? `已为你建好《${newlyCreatedProject.title}》并铺开 12 步制片手册`
-            : `Created "${newlyCreatedProject.title}" and mapped your 12-step production playbook`,
-        );
+        try {
+          await onLaunchpadReady(newlyCreatedProject, created);
+          onNotify(
+            isZh
+              ? `已为你建好《${newlyCreatedProject.title}》并铺开 12 步制片手册`
+              : `Created "${newlyCreatedProject.title}" and mapped your 12-step production playbook`,
+          );
+        } catch {
+          onBlueprintChange(created);
+          onNotify(
+            isZh
+              ? `《${newlyCreatedProject.title}》已创建并保存，刷新页面即可同步完整素材`
+              : `"${newlyCreatedProject.title}" created and saved; refresh to sync panels`,
+          );
+        }
       } else {
         onBlueprintChange(created);
         onNotify(
@@ -577,6 +726,10 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         );
       }
     } catch (err) {
+      if (newlyCreatedProject && !blueprintCommitted) {
+        rollingBackLaunchpadRef.current = true;
+        await onLaunchpadCoachRollback?.(newlyCreatedProject.id);
+      }
       onNotify(
         isZh
           ? `生成制片流程失败：${err instanceof Error ? err.message : String(err)}`
@@ -634,12 +787,13 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
   };
 
   const handleImportFromGemini = async (): Promise<void> => {
-    if (!geminiPasteText.trim()) return;
+    if (!geminiPasteText.trim() || coachBooting || generating || ideationBusyMode !== null) return;
     setGeminiImporting(true);
+    let newlyCreatedProject: ProjectMeta | null = null;
+    let importCommitted = false;
     try {
       let targetProjectId = projectId;
       let targetEpisodeId = episodeId;
-      let newlyCreatedProject: ProjectMeta | null = null;
 
       if ((isLaunchpad || !targetProjectId) && onCreateProjectFromLaunchpad) {
         const hintText =
@@ -666,6 +820,8 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         genre: selectedGenre,
         filmStockPrompt: selectedFilmStock.trim(),
       });
+      importCommitted = true;
+
       lastBpSyncSignature.current = `${imported.projectId}:${imported.episodeId}:${imported.updatedAt}:${imported.currentPhase}`;
       setDraftBp(imported);
       setIsDirty(false);
@@ -678,12 +834,21 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       setStudioMode('classic');
       if (newlyCreatedProject && onLaunchpadReady) {
         setLaunchpadTitle('');
-        await onLaunchpadReady(newlyCreatedProject, imported);
-        onNotify(
-          isZh
-            ? `已为你建好《${newlyCreatedProject.title}》并导入 Gemini 定制方案`
-            : `Created "${newlyCreatedProject.title}" and imported Gemini blueprint`,
-        );
+        try {
+          await onLaunchpadReady(newlyCreatedProject, imported);
+          onNotify(
+            isZh
+              ? `已为你建好《${newlyCreatedProject.title}》并导入 Gemini 定制方案`
+              : `Created "${newlyCreatedProject.title}" and imported Gemini blueprint`,
+          );
+        } catch {
+          onBlueprintChange(imported);
+          onNotify(
+            isZh
+              ? `《${newlyCreatedProject.title}》已导入保存，刷新页面即可同步完整素材`
+              : `"${newlyCreatedProject.title}" imported and saved; refresh to sync panels`,
+          );
+        }
       } else {
         onBlueprintChange(imported);
         onNotify(
@@ -693,6 +858,10 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         );
       }
     } catch (err) {
+      if (newlyCreatedProject && !importCommitted) {
+        rollingBackLaunchpadRef.current = true;
+        await onLaunchpadCoachRollback?.(newlyCreatedProject.id);
+      }
       onNotify(
         isZh
           ? `导入解析失败：${err instanceof Error ? err.message : String(err)}`
@@ -1015,9 +1184,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
 
   const handleComposerFormSubmit = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    if (coachBooting || generating) return;
+    if (coachBooting || generating || ideationBusyMode !== null) return;
     if (isLaunchpad || restartCoachOpen) {
-      void handleStartCoachSession(geminiConnected);
+      void handleStartCoachSession(geminiReady);
     } else {
       void handleGenerateBlueprint();
     }
@@ -1113,13 +1282,181 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
     stylePrompt,
   ]);
 
+  const handleRunIdeation = async (
+    mode: StoryIdeationMode,
+    refresh = false,
+  ): Promise<void> => {
+    if (ideationBusyMode || coachBooting || generating) return;
+    const effectiveSeed = refresh ? ideationSeedRef.current : premiseInput.trim();
+    if (mode === 'polish' && !effectiveSeed) {
+      premiseTextareaRef.current?.focus();
+      onNotify(isZh ? '请先输入草稿或小说片段，再一键提炼' : 'Enter a rough draft first');
+      return;
+    }
+    if (!refresh) {
+      ideationSeedRef.current = premiseInput.trim();
+      seenPitchTitlesRef.current = [];
+    }
+    const reqSeq = ++ideationReqSeqRef.current;
+    const reqScope = ideationScopeRef.current;
+    const reuseConversationUrl =
+      refresh && !ideationForceNewChat ? ideationConversationUrl : undefined;
+    const forceNewChat = ideationForceNewChat || !reuseConversationUrl;
+
+    setIdeationBusyMode(mode);
+    try {
+      const res = await ideateStoryWithGeminiApi({
+        seedIdea: effectiveSeed,
+        mode,
+        aspectRatio: effectiveAspect,
+        shotCount: selectedShotCount,
+        filmStockPrompt: selectedFilmStock.trim() || undefined,
+        conversationUrl: reuseConversationUrl,
+        newChat: forceNewChat,
+        excludeTitles: refresh ? seenPitchTitlesRef.current : undefined,
+        lang,
+        preferGeminiWeb: true,
+      });
+
+      // Drop stale response if user switched project/episode, cancelled chat, or triggered a newer request.
+      if (reqSeq !== ideationReqSeqRef.current || reqScope !== ideationScopeRef.current) {
+        return;
+      }
+
+      setIdeationResult(res);
+      setSelectedPitchId(null);
+      // Keep the currently applied draft's hook/twist intact when the user is only browsing "换一批".
+      if (!refresh) {
+        setAppliedPitchMeta(null);
+      }
+      if (res.source === 'gemini_web' && res.conversationUrl) {
+        setIdeationConversationUrl(res.conversationUrl);
+        setIdeationForceNewChat(false);
+      } else {
+        setIdeationConversationUrl(undefined);
+      }
+
+      const nextSeen = new Set([
+        ...seenPitchTitlesRef.current,
+        ...res.options.map((o) => o.title),
+      ]);
+      seenPitchTitlesRef.current = Array.from(nextSeen);
+
+      if (res.source === 'gemini_web') {
+        onNotify(
+          mode === 'polish'
+            ? isZh
+              ? '网页 Gemini 已提炼出可直接开拍的故事梗概'
+              : 'Gemini Web polished your pitch'
+            : isZh
+              ? `网页 Gemini 已为你构思 ${res.options.length} 个故事方向，点选即可采用`
+              : `Gemini Web generated ${res.options.length} story directions`,
+        );
+      } else if (res.options.length === 0 && res.note) {
+        onNotify(res.note);
+      } else if (res.fallbackReason === 'not_logged_in') {
+        onNotify(
+          isZh
+            ? '扩展已在线但网页 Gemini 未登录，已先展示本地样板（点顶部胶囊即可登录）'
+            : 'Extension connected, Gemini Web not signed in — showing local starters',
+        );
+      } else {
+        onNotify(
+          isZh
+            ? '已生成本地灵感样板；连接网页 Gemini 后可实时定制扩写'
+            : 'Generated local starter pitches',
+        );
+      }
+    } catch (err) {
+      if (reqSeq !== ideationReqSeqRef.current || reqScope !== ideationScopeRef.current) {
+        return;
+      }
+      onNotify(
+        isZh
+          ? `故事构想请求失败：${err instanceof Error ? err.message : String(err)}`
+          : `Story ideation failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      if (reqSeq === ideationReqSeqRef.current) {
+        setIdeationBusyMode(null);
+      }
+    }
+  };
+
+  const applyPitchToComposer = (pitch: StoryPitchOption, silent = false): void => {
+    setPremiseInput(pitch.premise);
+    setLaunchpadTitle(pitch.title);
+    setSelectedGenre(pitch.genre);
+    setSelectedFilmStock(pitch.filmStockPrompt);
+    setSelectedShotCount(pitch.shotCount);
+    const resolvedAspect: AspectRatio = isLaunchpad ? pitch.aspectRatio : aspectRatio;
+    if (isLaunchpad) {
+      setLaunchpadAspect(pitch.aspectRatio);
+    }
+    if (draftBp) {
+      updateDraft((prev) => ({
+        ...prev,
+        rawPremise: pitch.premise,
+        genre: pitch.genre,
+        filmStockPrompt: pitch.filmStockPrompt,
+        openingHook3s: pitch.hook || prev.openingHook3s,
+        endingCliffhanger: pitch.twist || prev.endingCliffhanger,
+      }));
+    }
+    setSelectedPitchId(pitch.id);
+    setAppliedPitchMeta({
+      id: pitch.id,
+      title: pitch.title,
+      shotCount: pitch.shotCount,
+      hook: pitch.hook,
+      twist: pitch.twist,
+      aspectRatio: resolvedAspect,
+    });
+    if (!silent) {
+      if (!isLaunchpad) {
+        onNotify(
+          isZh
+            ? `已填入《${pitch.title}》到草稿（保留工程画幅 ${aspectRatio} · ${pitch.shotCount} 镜），确认后点右下角重建本集计划`
+            : `Filled "${pitch.title}" (kept locked ${aspectRatio}, ${pitch.shotCount} shots)`,
+        );
+      } else {
+        onNotify(
+          ideationConversationUrl && !ideationForceNewChat
+            ? isZh
+              ? `已填入《${pitch.title}》（${pitch.aspectRatio} · ${pitch.shotCount} 镜），开拍时将延续本轮 Gemini 对话记忆`
+              : `Applied "${pitch.title}" (${pitch.aspectRatio}, ${pitch.shotCount} shots) with inherited Gemini chat`
+            : isZh
+              ? `已填入《${pitch.title}》（${pitch.aspectRatio} · ${pitch.shotCount} 镜），可直接微调或点右下角开拍`
+              : `Applied "${pitch.title}" (${pitch.aspectRatio}, ${pitch.shotCount} shots)`,
+        );
+      }
+    }
+  };
+
+  const handleStartFromPitch = (pitch: StoryPitchOption): void => {
+    if (!isLaunchpad || coachBooting || generating || ideationBusyMode !== null) return;
+    applyPitchToComposer(pitch, true);
+    void handleStartCoachSession(geminiReady, false, {
+      premise: pitch.premise,
+      title: pitch.title,
+      genre: pitch.genre,
+      filmStockPrompt: pitch.filmStockPrompt,
+      aspectRatio: pitch.aspectRatio,
+      shotCount: pitch.shotCount,
+      hook: pitch.hook,
+      twist: pitch.twist,
+      conversationUrl: ideationForceNewChat ? undefined : ideationConversationUrl,
+    });
+  };
+
   const activeCoachSession = coachSession ?? optimisticStreamingSession;
-  const geminiConnected = Boolean(bridgeStatus?.connected);
   const startLabel = !isLaunchpad
-    ? (isZh ? '重新制定拍摄计划' : 'Rebuild shooting plan')
-    : geminiConnected
-      ? (isZh ? '用 Gemini 开始制作' : 'Start with Gemini')
-      : (isZh ? '开始制作' : 'Start project');
+    ? (isZh ? '重建本集拍摄计划' : 'Rebuild episode plan')
+    : geminiReady
+      ? ideationConversationUrl && !ideationForceNewChat
+        ? (isZh ? '延续构想对话开拍' : 'Shoot in Same Gemini Chat')
+        : (isZh ? '用 Gemini 开始制作' : 'Start with Gemini')
+      : (isZh ? '先在本机开始制作' : 'Start locally');
   const showCoachDeskMode = !isLaunchpad && studioMode === 'coach' && !restartCoachOpen;
   const showComposerSection = isLaunchpad || studioMode === 'classic' || restartCoachOpen;
 
@@ -1220,9 +1557,9 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               <button
                 type="button"
                 className="sc-btn sc-btn--primary sc-story-generate-btn"
-                disabled={coachBooting}
+                disabled={coachBooting || generating || ideationBusyMode !== null}
                 onClick={() =>
-                  void handleStartCoachSession(geminiConnected, true)
+                  void handleStartCoachSession(geminiReady, true)
                 }
               >
                 {coachBooting ? (
@@ -1240,7 +1577,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                     ? isZh
                       ? '正在开启导师讲义台…'
                       : 'Opening Coach Desk…'
-                    : geminiConnected
+                    : geminiReady
                       ? isZh
                         ? '用 Gemini 制定计划'
                         : 'Plan with Gemini'
@@ -1250,15 +1587,27 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 </span>
               </button>
 
-              {!geminiConnected && onOpenBridgeModal ? (
+              {!geminiReady && onOpenBridgeModal ? (
                 <button
                   type="button"
                   className="sc-btn sc-btn--pill"
-                  onClick={onOpenBridgeModal}
+                  onClick={() => {
+                    if (geminiConnected && !geminiLoggedIn && onOpenGeminiTab) {
+                      void onOpenGeminiTab('https://gemini.google.com/app');
+                    } else {
+                      onOpenBridgeModal();
+                    }
+                  }}
                 >
                   <Plug size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>
-                    {isZh ? '连接 Gemini' : 'Connect Gemini'}
+                    {geminiConnected && !geminiLoggedIn
+                      ? isZh
+                        ? '去登录网页 Gemini'
+                        : 'Sign in to Gemini'
+                      : isZh
+                        ? '连接 Gemini'
+                        : 'Connect Gemini'}
                   </span>
                 </button>
               ) : null}
@@ -1350,10 +1699,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
               {isLaunchpad ? (
                 <div className="sc-draft-heading">
                   <label htmlFor={`${formUid}-premise`}>{isZh ? '故事构想' : 'Story idea'}</label>
-                  <button type="button" className="sc-btn sc-btn--ghost sc-btn--sm" onClick={() => setGeminiModalOpen(true)}>
-                    <FileText size={15} aria-hidden="true" />
-                    {isZh ? '导入已有方案' : 'Import a plan'}
-                  </button>
+                  <div className="sc-draft-heading__actions">
+                    <GeminiBridgePill
+                      bridgeStatus={bridgeStatus}
+                      conversationUrl={ideationConversationUrl}
+                      onOpenBridgeModal={onOpenBridgeModal}
+                      onOpenGeminiTab={
+                        onOpenGeminiTab ? (url) => void onOpenGeminiTab(url) : undefined
+                      }
+                    />
+                    <button type="button" className="sc-btn sc-btn--ghost sc-btn--sm" onClick={() => setGeminiModalOpen(true)}>
+                      <FileText size={15} aria-hidden="true" />
+                      {isZh ? '导入已有方案' : 'Import a plan'}
+                    </button>
+                  </div>
                 </div>
               ) : (
               <div className="sc-story-composer__top">
@@ -1371,25 +1730,35 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   </p>
                 </div>
 
-                {restartCoachOpen && coachSession ? (
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    onClick={() => setRestartCoachOpen(false)}
-                  >
-                    <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{isZh ? '取消并返回讲义台' : 'Back to Coach Desk'}</span>
-                  </button>
-                ) : !isLaunchpad && draftBp && draftBp.logline.trim() ? (
-                  <button
-                    type="button"
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
-                    onClick={() => setComposerExpanded(false)}
-                  >
-                    <span>{isZh ? '收起' : 'Collapse'}</span>
-                    <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                ) : null}
+                <div className="sc-draft-heading__actions">
+                  <GeminiBridgePill
+                    bridgeStatus={bridgeStatus}
+                    conversationUrl={ideationConversationUrl}
+                    onOpenBridgeModal={onOpenBridgeModal}
+                    onOpenGeminiTab={
+                      onOpenGeminiTab ? (url) => void onOpenGeminiTab(url) : undefined
+                    }
+                  />
+                  {restartCoachOpen && coachSession ? (
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => setRestartCoachOpen(false)}
+                    >
+                      <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{isZh ? '取消并返回讲义台' : 'Back to Coach Desk'}</span>
+                    </button>
+                  ) : !isLaunchpad && draftBp && draftBp.logline.trim() ? (
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--sm"
+                      onClick={() => setComposerExpanded(false)}
+                    >
+                      <span>{isZh ? '收起' : 'Collapse'}</span>
+                      <ChevronUp size={13} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
               </div>
               )}
 
@@ -1404,10 +1773,24 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   className="sc-story-textarea"
                   rows={3}
                   value={premiseInput}
-                  onChange={(e) => setPremiseInput(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPremiseInput(nextVal);
+                    // Preserve original ideation seed while browsing/refining current ideation batch;
+                    // update seed only when no active ideation batch is open or user clears the input.
+                    if (!ideationResult || !nextVal.trim()) {
+                      ideationSeedRef.current = nextVal.trim();
+                    }
+                    setSelectedPitchId(null);
+                    if (!nextVal.trim()) {
+                      setAppliedPitchMeta(null);
+                    }
+                  }}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                       e.preventDefault();
+                      if (coachBooting || generating || ideationBusyMode !== null) return;
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
@@ -1418,6 +1801,35 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                   }
                 />
               </div>
+
+              <StoryIdeationTray
+                premiseText={premiseInput}
+                bridgeStatus={bridgeStatus}
+                busyMode={ideationBusyMode}
+                result={ideationResult}
+                selectedPitchId={selectedPitchId}
+                inheritedConversationUrl={ideationForceNewChat ? undefined : ideationConversationUrl}
+                lockedAspectRatio={isLaunchpad ? undefined : aspectRatio}
+                allowDirectShoot={isLaunchpad}
+                disabled={coachBooting || generating}
+                onRunIdeation={(mode, refresh) => void handleRunIdeation(mode, refresh)}
+                onApplyPitch={(pitch) => applyPitchToComposer(pitch)}
+                onStartFromPitch={isLaunchpad ? handleStartFromPitch : undefined}
+                onDismissResult={() => setIdeationResult(null)}
+                onClearInheritedChat={() => {
+                  ideationReqSeqRef.current += 1;
+                  setIdeationBusyMode(null);
+                  setIdeationConversationUrl(undefined);
+                  setIdeationForceNewChat(true);
+                  onNotify(
+                    isZh
+                      ? '已取消延续旧对话，下一次请求将自动新开空白 Gemini 对话'
+                      : 'Cleared inherited thread — next turn will open a fresh Gemini chat',
+                  );
+                }}
+                onOpenBridgeModal={onOpenBridgeModal}
+                onOpenGeminiTab={onOpenGeminiTab ? (url) => void onOpenGeminiTab(url) : undefined}
+              />
 
               <details className="sc-disclosure sc-composer-more">
                 <summary>
@@ -1471,6 +1883,25 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           </label>
                         </div>
                       ))}
+                      {!STORY_PACE_OPTIONS.some((p) => p.shotCount === selectedShotCount) ? (
+                        <div className="sc-radio-pill-item">
+                          <input
+                            type="radio"
+                            id={`${formUid}-shots-custom`}
+                            name="shotCount"
+                            value={selectedShotCount}
+                            checked
+                            onChange={() => undefined}
+                            className="sc-visually-hidden"
+                          />
+                          <label
+                            htmlFor={`${formUid}-shots-custom`}
+                            className="sc-story-option-pill sc-story-option-pill--active sc-tabular"
+                          >
+                            {isZh ? `${selectedShotCount} 镜（选稿推荐）` : `${selectedShotCount} shots (Pitch)`}
+                          </label>
+                        </div>
+                      ) : null}
                     </div>
                   </fieldset>
 
@@ -1505,24 +1936,21 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                 {isLaunchpad || restartCoachOpen ? (
                   <>
                     <div className="sc-story-composer__cta-group">
-                      {geminiConnected ? (
+                      {geminiReady ? (
                         <button
                           type="button" className="sc-btn sc-btn--ghost"
-                          disabled={coachBooting} onClick={() => void handleStartCoachSession(false)}
+                          disabled={coachBooting || generating || ideationBusyMode !== null}
+                          onClick={() => void handleStartCoachSession(false)}
                         >
                           {isLaunchpad
-                            ? (isZh ? '在本机制作' : 'Start locally')
+                            ? (isZh ? '在本机离线制作' : 'Start locally')
                             : (isZh ? '在本机重新制定' : 'Rebuild locally')}
-                        </button>
-                      ) : !isLaunchpad && onOpenBridgeModal ? (
-                        <button type="button" className="sc-btn sc-btn--ghost" onClick={onOpenBridgeModal}>
-                          <Plug size={14} aria-hidden="true" />
-                          {isZh ? '连接 Gemini' : 'Connect Gemini'}
                         </button>
                       ) : null}
                       <button
                         type="submit" className="sc-btn sc-btn--primary sc-story-generate-btn"
-                        aria-keyshortcuts="Control+Enter Meta+Enter" disabled={coachBooting}
+                        aria-keyshortcuts="Control+Enter Meta+Enter"
+                        disabled={coachBooting || generating || ideationBusyMode !== null}
                       >
                         <span>{coachBooting ? (isZh ? '正在准备…' : 'Starting…') : startLabel}</span>
                         {coachBooting
@@ -2248,22 +2676,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               />
                             </label>
 
-                            <label className="sc-field">
+                            <div className="sc-field">
                               <span className="sc-field__label">
                                 {isZh ? '默认配音音色' : 'Dialogue Voice'}
                               </span>
-                              <select
-                                className="sc-select"
+                              <PorcelainSelect
+                                ariaLabel={isZh ? '默认配音音色' : 'Dialogue Voice'}
                                 value={cast.defaultVoice}
-                                onChange={(e) => patchCast({ defaultVoice: e.target.value })}
-                              >
-                                {EDGE_TTS_VOICE_OPTIONS.map((v) => (
-                                  <option key={v.id} value={v.id}>
-                                    {isZh ? v.labelZh : v.labelEn}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
+                                onChange={(val) => patchCast({ defaultVoice: val })}
+                                options={EDGE_TTS_VOICE_OPTIONS.map((v) => ({
+                                  value: v.id,
+                                  label: isZh ? v.labelZh : v.labelEn,
+                                }))}
+                              />
+                            </div>
                           </div>
 
                           <label className="sc-field">
@@ -2663,20 +3089,20 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                 value={prop.name}
                                 onChange={(e) => patchProp({ name: e.target.value })}
                               />
-                              <select
-                                className="sc-select"
-                                style={{ width: 120, flexShrink: 0 }}
-                                value={prop.category}
-                                onChange={(e) =>
-                                  patchProp({ category: e.target.value as PropCategory })
-                                }
-                              >
-                                {PROP_CATEGORY_OPTIONS.map((opt) => (
-                                  <option key={opt.id} value={opt.id}>
-                                    {isZh ? opt.labelZh : opt.labelEn}
-                                  </option>
-                                ))}
-                              </select>
+                              <div style={{ width: 130, flexShrink: 0 }}>
+                                <PorcelainSelect
+                                  size="sm"
+                                  ariaLabel={isZh ? '道具分类' : 'Prop Category'}
+                                  value={prop.category}
+                                  onChange={(val) =>
+                                    patchProp({ category: val as PropCategory })
+                                  }
+                                  options={PROP_CATEGORY_OPTIONS.map((opt) => ({
+                                    value: opt.id,
+                                    label: isZh ? opt.labelZh : opt.labelEn,
+                                  }))}
+                                />
+                              </div>
                               <ConfirmDangerButton
                                 confirmLabel={isZh ? '确认删除?' : 'Delete?'}
                                 cancelLabel={isZh ? '取消' : 'Cancel'}
@@ -2871,24 +3297,18 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                               <span>{kindBadge.label}</span>
                             </span>
 
-                            <select
-                              className="sc-select"
-                              style={{ width: 'auto', height: 28, padding: '0 24px 0 8px', fontSize: 12 }}
-                              aria-label={isZh ? '节拍戏剧功能' : 'Beat Function'}
+                            <PorcelainSelect
+                              size="sm"
+                              ariaLabel={isZh ? '节拍戏剧功能' : 'Beat Function'}
                               value={beat.beatType}
-                              onChange={(e) =>
-                                patchBeat({ beatType: e.target.value as StoryBeatKind })
+                              onChange={(val) =>
+                                patchBeat({ beatType: val as StoryBeatKind })
                               }
-                            >
-                              {BEAT_KIND_OPTIONS.map((k) => {
+                              options={BEAT_KIND_OPTIONS.map((k) => {
                                 const b = formatBeatKindBadge(k, isZh);
-                                return (
-                                  <option key={k} value={k}>
-                                    {b.label}
-                                  </option>
-                                );
+                                return { value: k, label: b.label };
                               })}
-                            </select>
+                            />
 
                             <span className="sc-badge sc-badge--tier1">{lensBadge}</span>
                             <span className="sc-badge">
@@ -3007,63 +3427,65 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                           {/* Right Column: System-Inferred Optics, 180° Blocking & Foley */}
                           <div className="sc-beat-col sc-beat-col--camera">
                             <div className="sc-grid-2">
-                              <label className="sc-field">
+                              <div className="sc-field">
                                 <span className="sc-field__label">
                                   {isZh ? '景别与焦段' : 'Framing & Lens'}
                                 </span>
                                 <div style={{ display: 'flex', gap: 6 }}>
-                                  <select
-                                    className="sc-select"
-                                    value={beat.shotSize}
-                                    onChange={(e) =>
-                                      patchBeat({ shotSize: e.target.value as ShotSize })
-                                    }
-                                  >
-                                    {SHOT_SIZE_LIST.map((sz) => (
-                                      <option key={sz} value={sz}>
-                                        {formatPlainShotSize(sz, isZh)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    className="sc-select sc-tabular"
-                                    style={{ width: 92, flexShrink: 0 }}
-                                    value={beat.focalLengthMm}
-                                    onChange={(e) =>
-                                      patchBeat({
-                                        focalLengthMm: Number(e.target.value) as FocalLengthMm,
-                                      })
-                                    }
-                                  >
-                                    {FOCAL_LENGTH_OPTIONS.map((mm) => (
-                                      <option key={mm} value={mm}>
-                                        {mm}mm
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <PorcelainSelect
+                                      size="sm"
+                                      ariaLabel={isZh ? '景别' : 'Shot Size'}
+                                      value={beat.shotSize}
+                                      onChange={(val) =>
+                                        patchBeat({ shotSize: val as ShotSize })
+                                      }
+                                      options={SHOT_SIZE_LIST.map((sz) => ({
+                                        value: sz,
+                                        label: formatPlainShotSize(sz, isZh),
+                                      }))}
+                                    />
+                                  </div>
+                                  <div style={{ width: 92, flexShrink: 0 }}>
+                                    <PorcelainSelect
+                                      size="sm"
+                                      ariaLabel={isZh ? '焦段' : 'Focal Length'}
+                                      value={String(beat.focalLengthMm)}
+                                      onChange={(val) =>
+                                        patchBeat({
+                                          focalLengthMm: Number(val) as FocalLengthMm,
+                                        })
+                                      }
+                                      options={FOCAL_LENGTH_OPTIONS.map((mm) => ({
+                                        value: String(mm),
+                                        label: `${mm}mm`,
+                                      }))}
+                                    />
+                                  </div>
                                 </div>
-                              </label>
+                              </div>
 
-                              <label className="sc-field">
+                              <div className="sc-field">
                                 <span className="sc-field__label">
                                   {isZh ? '机位方案与时长' : 'Camera & Duration'}
                                 </span>
                                 <div style={{ display: 'flex', gap: 6 }}>
-                                  <select
-                                    className="sc-select"
-                                    value={beat.cameraPreset}
-                                    onChange={(e) =>
-                                      patchBeat({
-                                        cameraPreset: e.target.value as CameraPresetType,
-                                      })
-                                    }
-                                  >
-                                    {CAMERA_PRESET_LIST.map((cp) => (
-                                      <option key={cp} value={cp}>
-                                        {formatPlainCameraPreset(cp, isZh)}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <PorcelainSelect
+                                      size="sm"
+                                      ariaLabel={isZh ? '机位方案' : 'Camera Preset'}
+                                      value={beat.cameraPreset}
+                                      onChange={(val) =>
+                                        patchBeat({
+                                          cameraPreset: val as CameraPresetType,
+                                        })
+                                      }
+                                      options={CAMERA_PRESET_LIST.map((cp) => ({
+                                        value: cp,
+                                        label: formatPlainCameraPreset(cp, isZh),
+                                      }))}
+                                    />
+                                  </div>
                                   <input
                                     type="number"
                                     min={2}
@@ -3079,7 +3501,7 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
                                     }
                                   />
                                 </div>
-                              </label>
+                              </div>
                             </div>
 
                             <div className="sc-story-pills-wrap">

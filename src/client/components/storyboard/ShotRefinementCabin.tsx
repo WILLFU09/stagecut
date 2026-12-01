@@ -40,6 +40,7 @@ import {
 import { useI18n } from '../../i18n';
 import { useImageZoom } from '../ImageZoomLightbox';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
 import { CandidateSlotStrip, type CandidateSlotKind } from './CandidateSlotStrip';
 import {
   splitShotStemsApi,
@@ -607,59 +608,57 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {/* Quick Framing Strip right above the 3D Viewport */}
             <div className="sc-cabin-quick-framing">
-              <label className="sc-cabin-quick-framing__item">
+              <div className="sc-cabin-quick-framing__item">
                 <span>{m2t('fieldShotSize')}</span>
-                <select
-                  className="sc-select sc-select--compact"
+                <PorcelainSelect
+                  size="sm"
+                  ariaLabel={m2t('fieldShotSize')}
                   value={draft.shotSize}
-                  onChange={(e) =>
-                    setDraft({ ...draft, shotSize: e.target.value as ShotSize })
-                  }
-                >
-                  {SHOT_SIZE_LIST.map((sz) => (
-                    <option key={sz} value={sz}>
-                      {formatShotSizeLabel(sz, lang)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(val) => setDraft({ ...draft, shotSize: val as ShotSize })}
+                  options={SHOT_SIZE_LIST.map((sz) => ({
+                    value: sz,
+                    label: formatShotSizeLabel(sz, lang),
+                  }))}
+                />
+              </div>
 
-              <label className="sc-cabin-quick-framing__item">
+              <div className="sc-cabin-quick-framing__item">
                 <span>{m2t('fieldFocalLength')}</span>
-                <select
-                  className="sc-select sc-select--compact"
-                  value={draft.focalLengthMm}
-                  onChange={(e) =>
+                <PorcelainSelect
+                  size="sm"
+                  ariaLabel={m2t('fieldFocalLength')}
+                  value={String(draft.focalLengthMm)}
+                  onChange={(val) =>
                     setDraft({
                       ...draft,
-                      focalLengthMm: Number(e.target.value) as FocalLengthMm,
+                      focalLengthMm: Number(val) as FocalLengthMm,
                     })
                   }
-                >
-                  {FOCAL_LENGTH_OPTIONS.map((mm) => (
-                    <option key={mm} value={mm}>
-                      {mm}mm
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={FOCAL_LENGTH_OPTIONS.map((mm) => ({
+                    value: String(mm),
+                    label: `${mm}mm`,
+                  }))}
+                />
+              </div>
 
-              <label className="sc-cabin-quick-framing__item">
+              <div className="sc-cabin-quick-framing__item">
                 <span>{m2t('fieldInterpMode')}</span>
-                <select
-                  className="sc-select sc-select--compact"
+                <PorcelainSelect
+                  size="sm"
+                  ariaLabel={m2t('fieldInterpMode')}
                   value={draft.interpolationMode}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setDraft({
                       ...draft,
-                      interpolationMode: e.target.value as InterpolationMode,
+                      interpolationMode: val as InterpolationMode,
                     })
                   }
-                >
-                  <option value="single">{m2t('interpSingle')}</option>
-                  <option value="start_end">{m2t('interpStartEnd')}</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'single', label: m2t('interpSingle') },
+                    { value: 'start_end', label: m2t('interpStartEnd') },
+                  ]}
+                />
+              </div>
 
               <label className="sc-cabin-quick-framing__item">
                 <span>{m2t('fieldDurationSec')}</span>
@@ -784,26 +783,26 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
               <strong>{m2t('audioSectionTitle')}</strong>
 
               <div className="sc-grid-2">
-                <label className="sc-field">
+                <div className="sc-field">
                   <span className="sc-field__label">{m2t('labelSpeaker')}</span>
-                  <select
-                    className="sc-select"
+                  <PorcelainSelect
+                    ariaLabel={m2t('labelSpeaker')}
                     value={draft.speakerCharacterId ?? ''}
-                    onChange={(e) => {
-                      const nextId = e.target.value || undefined;
+                    onChange={(val) => {
+                      const nextId = val || undefined;
                       const ch = bible.characters.find((c) => c.id === nextId);
                       if (ch?.defaultVoice) setTtsVoice(ch.defaultVoice);
                       setDraft({ ...draft, speakerCharacterId: nextId });
                     }}
-                  >
-                    <option value="">{m2t('speakerNone')}</option>
-                    {bible.characters.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={[
+                      { value: '', label: m2t('speakerNone') },
+                      ...bible.characters.map((ch) => ({
+                        value: ch.id,
+                        label: ch.name,
+                      })),
+                    ]}
+                  />
+                </div>
 
                 <label className="sc-field">
                   <span className="sc-field__label">{m2t('fieldDialogue')}</span>
@@ -820,17 +819,15 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 <div className="sc-field">
                   <span className="sc-field__label">{m2t('labelTtsVoice')}</span>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <select
-                      className="sc-select"
+                    <PorcelainSelect
+                      ariaLabel={m2t('labelTtsVoice')}
                       value={ttsVoice}
-                      onChange={(e) => setTtsVoice(e.target.value)}
-                    >
-                      {EDGE_TTS_VOICE_OPTIONS.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {lang === 'zh' ? v.labelZh : v.labelEn}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setTtsVoice}
+                      options={EDGE_TTS_VOICE_OPTIONS.map((v) => ({
+                        value: v.id,
+                        label: lang === 'zh' ? v.labelZh : v.labelEn,
+                      }))}
+                    />
                     <button
                       type="button"
                       className={`sc-btn sc-btn--primary${
@@ -858,15 +855,16 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                 <div className="sc-field">
                   <span className="sc-field__label">{m2t('labelStemMode')}</span>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <select
-                      className="sc-select"
+                    <PorcelainSelect
+                      ariaLabel={m2t('labelStemMode')}
                       value={stemMode}
-                      onChange={(e) => setStemMode(e.target.value as StemSplitRequestMode)}
-                    >
-                      <option value="auto">{m2t('stemModeAuto')}</option>
-                      <option value="demucs_htdemucs">{m2t('stemModeDemucs')}</option>
-                      <option value="ffmpeg_fast">{m2t('stemModeFfmpeg')}</option>
-                    </select>
+                      onChange={(val) => setStemMode(val as StemSplitRequestMode)}
+                      options={[
+                        { value: 'auto', label: m2t('stemModeAuto') },
+                        { value: 'demucs_htdemucs', label: m2t('stemModeDemucs') },
+                        { value: 'ffmpeg_fast', label: m2t('stemModeFfmpeg') },
+                      ]}
+                    />
                     <button
                       type="button"
                       className={`sc-btn${
@@ -1011,42 +1009,36 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                   </div>
 
                   <div className="sc-grid-2">
-                    <label className="sc-field">
+                    <div className="sc-field">
                       <span className="sc-field__label">{m2t('fieldShotSize')}</span>
-                      <select
-                        className="sc-select"
+                      <PorcelainSelect
+                        ariaLabel={m2t('fieldShotSize')}
                         value={draft.shotSize}
-                        onChange={(e) =>
-                          setDraft({ ...draft, shotSize: e.target.value as ShotSize })
-                        }
-                      >
-                        {SHOT_SIZE_LIST.map((sz) => (
-                          <option key={sz} value={sz}>
-                            {formatShotSizeLabel(sz, lang)} ({sz})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        onChange={(val) => setDraft({ ...draft, shotSize: val as ShotSize })}
+                        options={SHOT_SIZE_LIST.map((sz) => ({
+                          value: sz,
+                          label: `${formatShotSizeLabel(sz, lang)} (${sz})`,
+                        }))}
+                      />
+                    </div>
 
-                    <label className="sc-field">
+                    <div className="sc-field">
                       <span className="sc-field__label">{m2t('fieldCameraPreset')}</span>
-                      <select
-                        className="sc-select"
+                      <PorcelainSelect
+                        ariaLabel={m2t('fieldCameraPreset')}
                         value={draft.cameraPreset}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setDraft({
                             ...draft,
-                            cameraPreset: e.target.value as CameraPresetType,
+                            cameraPreset: val as CameraPresetType,
                           })
                         }
-                      >
-                        {CAMERA_PRESET_OPTIONS.map((preset) => (
-                          <option key={preset} value={preset}>
-                            {formatCameraPresetLabel(preset, lang)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={CAMERA_PRESET_OPTIONS.map((preset) => ({
+                          value: preset,
+                          label: formatCameraPresetLabel(preset, lang),
+                        }))}
+                      />
+                    </div>
                   </div>
 
                   <label className="sc-field">
@@ -1129,28 +1121,26 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
 
                 {/* Right Column: Scene Location, Cast Wardrobe & 3D Blockouts */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <label className="sc-field">
+                  <div className="sc-field">
                     <span className="sc-field__label">{m2t('fieldLocation')}</span>
-                    <select
-                      className="sc-select"
+                    <PorcelainSelect
+                      ariaLabel={m2t('fieldLocation')}
                       value={draft.locationId}
-                      onChange={(e) => setDraft({ ...draft, locationId: e.target.value })}
-                    >
-                      {bible.locations.map((loc) => {
+                      onChange={(val) => setDraft({ ...draft, locationId: val })}
+                      options={bible.locations.map((loc) => {
                         const roomSpec = ROOM_PRESETS[loc.roomPreset];
                         const roomName = roomSpec
                           ? lang === 'zh'
                             ? roomSpec.nameZh
                             : roomSpec.nameEn
                           : loc.roomPreset;
-                        return (
-                          <option key={loc.id} value={loc.id}>
-                            {loc.name} · {roomName}
-                          </option>
-                        );
+                        return {
+                          value: loc.id,
+                          label: `${loc.name} · ${roomName}`,
+                        };
                       })}
-                    </select>
-                  </label>
+                    />
+                  </div>
 
                   <div className="sc-field">
                     <span className="sc-field__label">{m2t('fieldCharactersAndWardrobe')}</span>
@@ -1170,26 +1160,26 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                             </label>
 
                             {checked ? (
-                              <select
-                                className="sc-select"
-                                style={{ width: 195, padding: '4px 8px', fontSize: 12 }}
-                                value={selectedVar}
-                                onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    variantMap: {
-                                      ...draft.variantMap,
-                                      [ch.id]: e.target.value,
-                                    },
-                                  })
-                                }
-                              >
-                                {ch.variants.map((v) => (
-                                  <option key={v.id} value={v.id}>
-                                    {v.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <div style={{ width: 195 }}>
+                                <PorcelainSelect
+                                  size="sm"
+                                  ariaLabel={ch.name}
+                                  value={selectedVar}
+                                  onChange={(val) =>
+                                    setDraft({
+                                      ...draft,
+                                      variantMap: {
+                                        ...draft.variantMap,
+                                        [ch.id]: val,
+                                      },
+                                    })
+                                  }
+                                  options={ch.variants.map((v) => ({
+                                    value: v.id,
+                                    label: v.name,
+                                  }))}
+                                />
+                              </div>
                             ) : null}
                           </div>
                         );

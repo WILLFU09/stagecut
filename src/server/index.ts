@@ -323,6 +323,23 @@ export async function createStageCutServer(
     '/api/projects/:id',
     wrapAsync(async (req: Request, res: Response) => {
       const projectId = String(req.params.id ?? '');
+      const onlyIfEmpty =
+        req.query.onlyIfEmpty === 'true' || req.query.onlyIfEmpty === '1';
+      if (onlyIfEmpty) {
+        const existing = await projectStore.getProject(projectId);
+        if (!existing) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const empty = await projectStore.isProjectRollbackEmpty(projectId);
+        if (!empty) {
+          res.status(409).json({
+            error: 'Project already contains committed story/coach data and cannot be auto-rolled back',
+            code: 'PROJECT_NOT_EMPTY',
+          });
+          return;
+        }
+      }
       const ok = ctx.withPausedSyncHub
         ? await ctx.withPausedSyncHub(() => projectStore.deleteProject(projectId))
         : await projectStore.deleteProject(projectId);

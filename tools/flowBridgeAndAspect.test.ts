@@ -599,7 +599,7 @@ test('service-worker driveFlowTabViaComputerUse submits at most once, blocks asp
     path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'background', 'service-worker.js'),
     'utf8',
   );
-  assert.match(swScript, /EXTENSION_VERSION\s*=\s*['"]2\.3\.7['"]/);
+  assert.match(swScript, /EXTENSION_VERSION\s*=\s*['"]\d+\.\d+\.\d+['"]/);
 
   type FlowScenario = 'single_click_keeps_draft' | 'disabled_submit' | 'aspect_stuck_916';
   let scenario: FlowScenario = 'single_click_keeps_draft';

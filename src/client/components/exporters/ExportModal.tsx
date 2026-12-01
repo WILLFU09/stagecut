@@ -24,6 +24,7 @@ import type {
 import { fetchHardware, fetchSettings, fetchStoryboard } from '../../api';
 import { useI18n } from '../../i18n';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
 import './exporters.css';
 import {
   exportFcpxmlApi,
@@ -541,25 +542,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   ? `高级：指定视频编码器（当前默认自动加速）`
                   : `Advanced: Video Encoder (${activeEncoderName})`}
               </summary>
-              <label className="sc-field" style={{ marginTop: 8 }}>
-                <select
-                  className="sc-select"
-                  style={{ padding: '5px 8px', fontSize: 12 }}
+              <div className="sc-field" style={{ marginTop: 8 }}>
+                <PorcelainSelect
+                  size="sm"
+                  ariaLabel={isZh ? '指定视频编码器' : 'Video Encoder'}
                   value={encoderChoice}
-                  onChange={(e) => setEncoderChoice(e.target.value as EncoderOverride)}
-                >
-                  <option value="auto">
-                    {isZh
-                      ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
-                      : `Automatic (${localHw?.preferredEncoder ?? 'libx264'})`}
-                  </option>
-                  <option value="h264_nvenc">NVIDIA NVENC (h264_nvenc)</option>
-                  <option value="h264_videotoolbox">Apple VideoToolbox</option>
-                  <option value="h264_amf">AMD AMF (h264_amf)</option>
-                  <option value="h264_qsv">Intel QuickSync (h264_qsv)</option>
-                  <option value="libx264">CPU 通用软件编码 (libx264)</option>
-                </select>
-              </label>
+                  onChange={(val) => setEncoderChoice(val as EncoderOverride)}
+                  options={[
+                    {
+                      value: 'auto',
+                      label: isZh
+                        ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
+                        : `Automatic (${localHw?.preferredEncoder ?? 'libx264'})`,
+                    },
+                    { value: 'h264_nvenc', label: 'NVIDIA NVENC (h264_nvenc)' },
+                    { value: 'h264_videotoolbox', label: 'Apple VideoToolbox' },
+                    { value: 'h264_amf', label: 'AMD AMF (h264_amf)' },
+                    { value: 'h264_qsv', label: 'Intel QuickSync (h264_qsv)' },
+                    { value: 'libx264', label: 'CPU 通用软件编码 (libx264)' },
+                  ]}
+                />
+              </div>
             </details>
           </div>
 

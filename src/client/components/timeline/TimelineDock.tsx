@@ -23,6 +23,7 @@ import {
   type Storyboard,
 } from '../../../shared/types';
 import { saveStoryboardApi, toMediaUrl } from '../../api';
+import { isImeComposing } from '../../motion';
 import { formatShotSizeLabel, useM2I18n } from '../storyboard/m2I18n';
 import {
   clampShotDuration,
@@ -138,6 +139,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   // Spacebar shortcut to Play / Pause when focus is not inside form fields or an open <dialog>
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
+      if (isImeComposing(e)) return;
       if (e.code !== 'Space' && e.key !== ' ') return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (slices.length === 0) return;

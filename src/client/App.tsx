@@ -42,6 +42,8 @@ import { ScriptWorkshopModal } from './components/exporters/ScriptWorkshopModal'
 import { HeaderBar, type WorkspaceTab } from './components/HeaderBar';
 import { ImageZoomProvider } from './components/ImageZoomLightbox';
 import { ModalDialog } from './components/ModalDialog';
+import { SegmentedControl } from './components/SegmentedControl';
+import { runViewTransition } from './motion';
 import { AgentQueueView } from './components/pipeline/AgentQueueView';
 import {
   clearIngestFocusApi,
@@ -362,7 +364,14 @@ const StudioShell: React.FC = () => {
             msg.type === 'bible:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) void fetchBible(projectId).then(setBible);
+            if (projectId) {
+              void fetchBible(projectId)
+                .then((nextBible) => {
+                  if (activeRef.current.projectId !== projectId) return;
+                  setBible(nextBible);
+                })
+                .catch(() => undefined);
+            }
           } else if (
             (msg.type === 'storyboard:updated' ||
               msg.type === 'media:ingested' ||
@@ -393,9 +402,12 @@ const StudioShell: React.FC = () => {
             msg.type === 'blueprint:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) {
-              void fetchStoryBlueprintApi(projectId, msg.episodeId ?? episodeId)
+            if (projectId && (!msg.episodeId || msg.episodeId === episodeId)) {
+              const targetEp = msg.episodeId ?? episodeId;
+              void fetchStoryBlueprintApi(projectId, targetEp)
                 .then((bp) => {
+                  const cur = activeRef.current;
+                  if (cur.projectId !== projectId || cur.episodeId !== targetEp) return;
                   setStoryBlueprint(bp);
                   setStoryViewingPhase(bp.currentPhase);
                 })
@@ -405,12 +417,22 @@ const StudioShell: React.FC = () => {
             msg.type === 'queue:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) void fetchQueue(projectId).then(setQueue);
+            if (projectId) {
+              void fetchQueue(projectId)
+                .then((q) => {
+                  if (activeRef.current.projectId !== projectId) return;
+                  setQueue(q);
+                })
+                .catch(() => undefined);
+            }
           } else if (msg.type === 'settings:updated') {
             void fetchSettings().then(setSettings);
             if (projectId) {
               void fetchDriveSyncStatusApi(projectId)
-                .then(setDriveSyncStatus)
+                .then((ds) => {
+                  if (activeRef.current.projectId !== projectId) return;
+                  setDriveSyncStatus(ds);
+                })
                 .catch(() => undefined);
             }
           } else if (msg.type === 'hardware:updated') {
@@ -443,10 +465,12 @@ const StudioShell: React.FC = () => {
             msg.type === 'coach:updated' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            if (projectId) {
+            if (projectId && (!msg.episodeId || msg.episodeId === episodeId)) {
               const targetEp = msg.episodeId ?? episodeId;
               void fetchCoachSessionApi(projectId, targetEp)
                 .then((nextSession) => {
+                  const cur = activeRef.current;
+                  if (cur.projectId !== projectId || cur.episodeId !== targetEp) return;
                   setCoachSession(nextSession);
                   if (!nextSession || typeof nextSession.streamingStepNumber !== 'number') {
                     setStreamingCoach(null);
@@ -458,28 +482,42 @@ const StudioShell: React.FC = () => {
             msg.type === 'gemini:turn_done' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            setStreamingCoach(null);
-            if (projectId) {
-              void fetchCoachSessionApi(projectId, msg.episodeId ?? episodeId)
-                .then(setCoachSession)
-                .catch(() => undefined);
+            if (!msg.episodeId || msg.episodeId === episodeId) {
+              setStreamingCoach(null);
+              if (projectId) {
+                const targetEp = msg.episodeId ?? episodeId;
+                void fetchCoachSessionApi(projectId, targetEp)
+                  .then((nextSession) => {
+                    const cur = activeRef.current;
+                    if (cur.projectId !== projectId || cur.episodeId !== targetEp) return;
+                    setCoachSession(nextSession);
+                  })
+                  .catch(() => undefined);
+              }
             }
           } else if (
             msg.type === 'gemini:turn_error' &&
             (!msg.projectId || msg.projectId === projectId)
           ) {
-            setStreamingCoach(null);
-            if (projectId) {
-              void fetchCoachSessionApi(projectId, msg.episodeId ?? episodeId)
-                .then(setCoachSession)
-                .catch(() => undefined);
+            if (!msg.episodeId || msg.episodeId === episodeId) {
+              setStreamingCoach(null);
+              if (projectId) {
+                const targetEp = msg.episodeId ?? episodeId;
+                void fetchCoachSessionApi(projectId, targetEp)
+                  .then((nextSession) => {
+                    const cur = activeRef.current;
+                    if (cur.projectId !== projectId || cur.episodeId !== targetEp) return;
+                    setCoachSession(nextSession);
+                  })
+                  .catch(() => undefined);
+              }
+              const errPayload = msg.payload?.error;
+              const errMsg =
+                typeof errPayload === 'string' && errPayload.trim()
+                  ? errPayload.trim()
+                  : msg.message?.trim() || '网页 Gemini 响应遇到异常，请重试';
+              showToast(errMsg);
             }
-            const errPayload = msg.payload?.error;
-            const errMsg =
-              typeof errPayload === 'string' && errPayload.trim()
-                ? errPayload.trim()
-                : msg.message?.trim() || '网页 Gemini 响应遇到异常，请重试';
-            showToast(errMsg);
           }
         } catch {
           // Ignore malformed WS message
@@ -570,14 +608,24 @@ const StudioShell: React.FC = () => {
   };
 
   const handleSaveBible = async (nextBible: SeriesBible): Promise<void> => {
-    if (!activeProjectId) return;
-    const saved = await saveBibleApi(activeProjectId, nextBible);
+    const targetProjectId = activeProjectId;
+    if (!targetProjectId) return;
+    const saved = await saveBibleApi(targetProjectId, nextBible);
+    if (activeRef.current.projectId !== targetProjectId) return;
     setBible(saved);
   };
 
   const handleSaveStoryboard = async (nextSb: Storyboard): Promise<void> => {
-    if (!activeProjectId) return;
-    const saved = await saveStoryboardApi(activeProjectId, activeEpisodeId, nextSb);
+    const targetProjectId = activeProjectId;
+    const targetEpisodeId = activeEpisodeId;
+    if (!targetProjectId) return;
+    const saved = await saveStoryboardApi(targetProjectId, targetEpisodeId, nextSb);
+    if (
+      activeRef.current.projectId !== targetProjectId ||
+      activeRef.current.episodeId !== targetEpisodeId
+    ) {
+      return;
+    }
     setStoryboard(saved);
   };
 
@@ -791,6 +839,16 @@ const StudioShell: React.FC = () => {
   const cabinShot: ShotItem | null =
     cabinShotId && storyboard ? (storyboard.shots.find((s) => s.id === cabinShotId) ?? null) : null;
 
+  const handleSelectWorkspaceTab = useCallback(
+    (nextTab: WorkspaceTab) => {
+      if (nextTab === activeTab) return;
+      runViewTransition('section', () => {
+        setActiveTab(nextTab);
+      });
+    },
+    [activeTab],
+  );
+
   return (
     <div className="sc-app">
       <HeaderBar
@@ -809,7 +867,7 @@ const StudioShell: React.FC = () => {
         onSelectProject={(id) => void handleSelectProject(id)}
         onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
         onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectWorkspaceTab}
         onClearFocusShot={() => void handleClearFocusShot()}
         onOpenNewProject={() => setNewProjOpen(true)}
         onOpenWorkshop={() => setWorkshopModalOpen(true)}
@@ -922,28 +980,50 @@ const StudioShell: React.FC = () => {
                 setCoachSession(null);
                 setStreamingCoach({ stepNumber, markdown: '' });
               }}
+              onLaunchpadCoachRollback={async (orphanProjectId) => {
+                setStreamingCoach(null);
+                setCoachSession(null);
+                setActiveProjectId('');
+                setActiveEpisodeId('ep01');
+                try {
+                  await deleteProjectApi(orphanProjectId, { onlyIfEmpty: true });
+                  setProjects((prev) => prev.filter((p) => p.id !== orphanProjectId));
+                } catch {
+                  // Project already has committed data (409) or already removed — never drop it from UI list
+                  const refreshed = await fetchProjects().catch(() => null);
+                  if (refreshed) setProjects(refreshed);
+                }
+              }}
               onLaunchpadCoachReady={async (createdProj, createdCoach) => {
                 const epId = createdProj.defaultEpisodeId;
                 const [projList, bibleData, sbData, queueData, bpData, driveData] = await Promise.all([
-                  fetchProjects(),
-                  fetchBible(createdProj.id),
-                  fetchStoryboard(createdProj.id, epId),
-                  fetchQueue(createdProj.id),
+                  fetchProjects().catch(() => null),
+                  fetchBible(createdProj.id).catch(() => null),
+                  fetchStoryboard(createdProj.id, epId).catch(() => null),
+                  fetchQueue(createdProj.id).catch(() => null),
                   fetchStoryBlueprintApi(createdProj.id, epId).catch(() => null),
                   fetchDriveSyncStatusApi(createdProj.id).catch(() => null),
                 ]);
-                const firstShot = sbData.shots[0] ?? null;
-                const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
 
-                setProjects(projList);
+                if (projList) {
+                  setProjects(projList);
+                } else {
+                  setProjects((prev) =>
+                    prev.some((p) => p.id === createdProj.id) ? prev : [createdProj, ...prev],
+                  );
+                }
                 setActiveProjectId(createdProj.id);
                 setActiveEpisodeId(epId);
                 setActiveTab('story');
-                setBible(bibleData);
-                setStoryboard(sbData);
-                setQueue(queueData);
-                setFallbackSceneId(scId);
-                setSelectedShotId(firstShot?.id ?? null);
+                if (bibleData) setBible(bibleData);
+                if (sbData) {
+                  const firstShot = sbData.shots[0] ?? null;
+                  const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
+                  setStoryboard(sbData);
+                  setFallbackSceneId(scId);
+                  setSelectedShotId(firstShot?.id ?? null);
+                }
+                if (queueData) setQueue(queueData);
                 setCoachSession(createdCoach);
                 setStreamingCoach(null);
                 setDriveSyncStatus(driveData);
@@ -955,24 +1035,32 @@ const StudioShell: React.FC = () => {
               onLaunchpadReady={async (createdProj, createdBp) => {
                 const epId = createdProj.defaultEpisodeId;
                 const [projList, bibleData, sbData, queueData, driveData] = await Promise.all([
-                  fetchProjects(),
-                  fetchBible(createdProj.id),
-                  fetchStoryboard(createdProj.id, epId),
-                  fetchQueue(createdProj.id),
+                  fetchProjects().catch(() => null),
+                  fetchBible(createdProj.id).catch(() => null),
+                  fetchStoryboard(createdProj.id, epId).catch(() => null),
+                  fetchQueue(createdProj.id).catch(() => null),
                   fetchDriveSyncStatusApi(createdProj.id).catch(() => null),
                 ]);
-                const firstShot = sbData.shots[0] ?? null;
-                const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
 
-                setProjects(projList);
+                if (projList) {
+                  setProjects(projList);
+                } else {
+                  setProjects((prev) =>
+                    prev.some((p) => p.id === createdProj.id) ? prev : [createdProj, ...prev],
+                  );
+                }
                 setActiveProjectId(createdProj.id);
                 setActiveEpisodeId(epId);
                 setActiveTab('story');
-                setBible(bibleData);
-                setStoryboard(sbData);
-                setQueue(queueData);
-                setFallbackSceneId(scId);
-                setSelectedShotId(firstShot?.id ?? null);
+                if (bibleData) setBible(bibleData);
+                if (sbData) {
+                  const firstShot = sbData.shots[0] ?? null;
+                  const scId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
+                  setStoryboard(sbData);
+                  setFallbackSceneId(scId);
+                  setSelectedShotId(firstShot?.id ?? null);
+                }
+                if (queueData) setQueue(queueData);
                 setStoryBlueprint(createdBp);
                 setStoryViewingPhase(createdBp.currentPhase);
                 setDriveSyncStatus(driveData);
@@ -1116,22 +1204,26 @@ const StudioShell: React.FC = () => {
                   {activeScene?.title ?? activeSceneId}{activeStageShot ? ` / #${activeStageShot.index} ${activeStageShot.title || activeStageShot.id}` : ''}
                 </span>
                 <div className="sc-segmented" style={{ flexWrap: 'wrap' }}>
-                  {storyboard.shots.map((sh) => (
-                    <button
-                      key={sh.id}
-                      type="button"
-                      className={`sc-segmented__btn${
-                        sh.id === activeStageShot?.id ? ' sc-segmented__btn--active' : ''
-                      }`}
-                      aria-pressed={sh.id === activeStageShot?.id}
-                      onClick={() => setSelectedShotId(sh.id)}
-                    >
-                      <span>
-                        #{sh.index} {sh.title ?? sh.id} ·
-                      </span>
-                      <ShotLensLabel projectId={activeProject.id} episodeId={activeEpisodeId} shot={sh} isZh={isZh} />
-                    </button>
-                  ))}
+                  {storyboard.shots.map((sh) => {
+                    const cleanShotTitle =
+                      (sh.title ?? sh.id).replace(/\s*\d+\s*mm$/i, '').trim() || sh.id;
+                    return (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        className={`sc-segmented__btn${
+                          sh.id === activeStageShot?.id ? ' sc-segmented__btn--active' : ''
+                        }`}
+                        aria-pressed={sh.id === activeStageShot?.id}
+                        onClick={() => setSelectedShotId(sh.id)}
+                      >
+                        <span>
+                          #{sh.index} {cleanShotTitle} ·
+                        </span>
+                        <ShotLensLabel projectId={activeProject.id} episodeId={activeEpisodeId} shot={sh} isZh={isZh} />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}
@@ -1255,24 +1347,32 @@ const StudioShell: React.FC = () => {
           />
         </label>
 
-        <label className="sc-field">
+        <div className="sc-field">
           <span className="sc-field__label">{t('fieldAspectRatio')}</span>
-          <select
-            className="sc-select"
+          <SegmentedControl
+            fullWidth
+            ariaLabel={t('fieldAspectRatio')}
             value={newProjAspect}
-            onChange={(e) => setNewProjAspect(e.target.value as AspectRatio)}
-          >
-            <option value="9:16">
-              {isZh ? '9:16 竖屏短剧（手机全屏）' : '9:16 Vertical Short Drama'}
-            </option>
-            <option value="16:9">
-              {isZh ? '16:9 横屏短片（标准高清）' : '16:9 Widescreen HD'}
-            </option>
-            <option value="2.39:1">
-              {isZh ? '2.39:1 电影宽银幕' : '2.39:1 Cinema Scope'}
-            </option>
-          </select>
-        </label>
+            onChange={(val) => setNewProjAspect(val)}
+            options={[
+              {
+                value: '9:16',
+                label: isZh ? '9:16 竖屏短剧' : '9:16 Vertical',
+                title: isZh ? '9:16 竖屏短剧（手机全屏）' : '9:16 Vertical Short Drama',
+              },
+              {
+                value: '16:9',
+                label: isZh ? '16:9 横屏高清' : '16:9 Wide HD',
+                title: isZh ? '16:9 横屏短片（标准高清）' : '16:9 Widescreen HD',
+              },
+              {
+                value: '2.39:1',
+                label: isZh ? '2.39:1 宽银幕' : '2.39:1 Scope',
+                title: isZh ? '2.39:1 电影宽银幕' : '2.39:1 Cinema Scope',
+              },
+            ]}
+          />
+        </div>
 
         <label className="sc-field">
           <span className="sc-field__label">{t('fieldProjectSynopsis')}</span>

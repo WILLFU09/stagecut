@@ -62,6 +62,8 @@ export interface GenerateStoryBlueprintOptions {
   shotCount?: number;
   preferOllama?: boolean;
   dispatchToAgentQueue?: boolean;
+  /** When false, return the normalized draft in memory without writing story_blueprint.json or queuing tasks. */
+  persist?: boolean;
 }
 
 export interface AdvanceStoryPhaseOptions {
@@ -1327,7 +1329,7 @@ function buildLocalDramaturgyBlueprint(params: {
   const primaryProp = propDrafts[0]!;
   const secondaryProp = propDrafts[1] ?? primaryProp;
 
-  const requestedBeats = Math.max(4, Math.min(10, Math.round(params.shotCount ?? 5)));
+  const requestedBeats = Math.max(4, Math.min(12, Math.round(params.shotCount ?? 5)));
   const totalActDur = structured.acts.reduce((acc, a) => acc + (a.durationSec ?? 0), 0);
   const targetDurationSec =
     params.targetDurationSec ?? (totalActDur > 0 ? totalActDur : Math.max(16, requestedBeats * 4));
@@ -1992,22 +1994,56 @@ export async function generateStoryBlueprint(
         project.id,
         episodeId,
       );
+      // Preserve explicit shotCount requested by the director even when local Ollama returns fewer/more beats.
+      const targetShotCount = localBlueprint.beats.length;
+      let alignedBeats = merged.beats;
+      if (typeof opts.shotCount === 'number' && Number.isFinite(opts.shotCount)) {
+        if (merged.beats.length > targetShotCount) {
+          alignedBeats = merged.beats
+            .slice(0, targetShotCount)
+            .map((b, i) => ({ ...b, index: i + 1 }));
+        } else if (merged.beats.length < targetShotCount) {
+          const extra = localBlueprint.beats.slice(merged.beats.length, targetShotCount);
+          alignedBeats = [...merged.beats, ...extra].map((b, i) => ({
+            ...b,
+            id: b.id || `beat_${String(i + 1).padStart(2, '0')}`,
+            index: i + 1,
+          }));
+        }
+      }
+      const alignedMerged: StoryBlueprint = {
+        ...merged,
+        beats: alignedBeats,
+      };
       const refreshedSop = buildMasterProducerSop({
         projectId: project.id,
         episodeId,
         aspectRatio: project.aspectRatio,
-        filmStockPrompt: merged.filmStockPrompt ?? DEFAULT_FILM_STOCK,
-        castDrafts: merged.castDrafts,
-        locationDrafts: merged.locationDrafts,
-        beatCount: merged.beats.length,
+        filmStockPrompt: alignedMerged.filmStockPrompt ?? DEFAULT_FILM_STOCK,
+        castDrafts: alignedMerged.castDrafts,
+        locationDrafts: alignedMerged.locationDrafts,
+        beatCount: alignedMerged.beats.length,
         allCompleted: false,
       });
       finalBlueprint = {
-        ...merged,
+        ...alignedMerged,
         masterSopSteps: refreshedSop.masterSopSteps,
         sopMarkdown: refreshedSop.sopMarkdown,
       };
     }
+  }
+
+  if (opts.persist === false) {
+    return normalizeStoryBlueprint(
+      {
+        ...finalBlueprint,
+        projectId: project.id,
+        episodeId,
+        updatedAt: new Date().toISOString(),
+      },
+      project.id,
+      episodeId,
+    );
   }
 
   const saved = await saveStoryBlueprint(project.id, finalBlueprint, episodeId);

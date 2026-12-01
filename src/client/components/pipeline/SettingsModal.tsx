@@ -27,6 +27,8 @@ import { fetchHardware, fetchSettings, updateSettings } from '../../api';
 import { useI18n } from '../../i18n';
 import { ConfirmDangerButton } from '../ConfirmDangerButton';
 import { ModalDialog } from '../ModalDialog';
+import { PorcelainSelect } from '../PorcelainSelect';
+import { SegmentedControl } from '../SegmentedControl';
 import './pipeline.css';
 import {
   testComfyUiApi,
@@ -442,32 +444,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </label>
 
-          <label className="sc-field">
+          <div className="sc-field">
             <span className="sc-field__label">
               {isZh ? '合成 MP4 样片加速方式' : 'MP4 Export Acceleration'}
             </span>
-            <select
-              className="sc-select"
+            <PorcelainSelect
+              ariaLabel={isZh ? '合成 MP4 样片加速方式' : 'MP4 Export Acceleration'}
               value={draft.preferredEncoderOverride}
-              onChange={(e) =>
+              onChange={(val) =>
                 setDraft({
                   ...draft,
-                  preferredEncoderOverride: e.target.value as EncoderOverride,
+                  preferredEncoderOverride: val as EncoderOverride,
                 })
               }
-            >
-              <option value="auto">
-                {isZh
-                  ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
-                  : `Automatic Best (${localHw?.preferredEncoder ?? 'libx264'})`}
-              </option>
-              <option value="h264_nvenc">NVIDIA 显卡硬件加速 (h264_nvenc)</option>
-              <option value="h264_videotoolbox">Apple 芯片硬件加速 (VideoToolbox)</option>
-              <option value="h264_amf">AMD 显卡硬件加速 (h264_amf)</option>
-              <option value="h264_qsv">Intel 核显硬件加速 (QuickSync)</option>
-              <option value="libx264">CPU 通用软件编码 (libx264)</option>
-            </select>
-          </label>
+              options={[
+                {
+                  value: 'auto',
+                  label: isZh
+                    ? `自动选择最快方式 (${localHw?.preferredEncoder ?? 'libx264'})`
+                    : `Automatic Best (${localHw?.preferredEncoder ?? 'libx264'})`,
+                },
+                { value: 'h264_nvenc', label: 'NVIDIA 显卡硬件加速 (h264_nvenc)' },
+                { value: 'h264_videotoolbox', label: 'Apple 芯片硬件加速 (VideoToolbox)' },
+                { value: 'h264_amf', label: 'AMD 显卡硬件加速 (h264_amf)' },
+                { value: 'h264_qsv', label: 'Intel 核显硬件加速 (QuickSync)' },
+                { value: 'libx264', label: 'CPU 通用软件编码 (libx264)' },
+              ]}
+            />
+          </div>
         </div>
       </div>
 
@@ -598,21 +602,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="sc-field__label">
                     {isZh ? '声音引擎与服务地址' : 'Voice Engine & URL'}
                   </span>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <select
-                      className="sc-select"
-                      style={{ width: 138 }}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <SegmentedControl
+                      size="sm"
+                      ariaLabel={isZh ? '声音引擎' : 'Voice Engine'}
                       value={draft.voiceCloneEngine}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setDraft({
                           ...draft,
-                          voiceCloneEngine: e.target.value as VoiceCloneEngine,
+                          voiceCloneEngine: val as VoiceCloneEngine,
                         })
                       }
-                    >
-                      <option value="cosyvoice">CosyVoice</option>
-                      <option value="gpt-sovits">GPT-SoVITS</option>
-                    </select>
+                      options={[
+                        { value: 'cosyvoice', label: 'CosyVoice' },
+                        { value: 'gpt-sovits', label: 'GPT-SoVITS' },
+                      ]}
+                    />
 
                     <input
                       className="sc-input sc-mono"

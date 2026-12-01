@@ -31,6 +31,7 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
+import { PorcelainSelect } from '../PorcelainSelect';
 import {
   ASPECT_SPECS,
   compute180DegreeRig,
@@ -1049,21 +1050,20 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
               <span className="sc-stage3d-shot-pill__title">{shot.title ?? shot.id}</span>
             </span>
 
-            <label className="sc-stage3d-room-picker">
+            <div className="sc-stage3d-room-picker">
               <span className="sc-stage3d-room-picker__label">{txt.roomPresetLabel}</span>
-              <select
-                className="sc-select sc-stage3d-room-select"
-                aria-label={txt.roomPresetLabel}
+              <PorcelainSelect
+                size="sm"
+                className="sc-stage3d-room-select"
+                ariaLabel={txt.roomPresetLabel}
                 value={localLayout.roomPreset}
-                onChange={(e) => handleRoomPresetChange(e.target.value)}
-              >
-                {ROOM_IDS.map((pid) => (
-                  <option key={pid} value={pid}>
-                    {txt.roomNames[pid]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={handleRoomPresetChange}
+                options={ROOM_IDS.map((pid) => ({
+                  value: pid,
+                  label: txt.roomNames[pid],
+                }))}
+              />
+            </div>
           </div>
 
           <div className="sc-stage3d-topbar__right">
@@ -1152,31 +1152,31 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 {localLayout.actors.length >= 3 ? (
                   <div className="sc-stage3d-pair-picker">
                     <span>{txt.axisPairLabel}</span>
-                    <select
-                      className="sc-select sc-stage3d-mini-select"
+                    <PorcelainSelect
+                      size="sm"
+                      className="sc-stage3d-mini-select"
+                      ariaLabel={`${txt.axisPairLabel} A`}
                       value={axisActorAId}
-                      onChange={(e) => setAxisActorAId(e.target.value)}
-                    >
-                      {localLayout.actors.map((a) => (
-                        <option key={a.characterId} value={a.characterId}>
-                          {a.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setAxisActorAId}
+                      options={localLayout.actors.map((a) => ({
+                        value: a.characterId,
+                        label: a.label,
+                      }))}
+                    />
                     <span aria-hidden="true">↔</span>
-                    <select
-                      className="sc-select sc-stage3d-mini-select"
+                    <PorcelainSelect
+                      size="sm"
+                      className="sc-stage3d-mini-select"
+                      ariaLabel={`${txt.axisPairLabel} B`}
                       value={axisActorBId}
-                      onChange={(e) => setAxisActorBId(e.target.value)}
-                    >
-                      {localLayout.actors
+                      onChange={setAxisActorBId}
+                      options={localLayout.actors
                         .filter((a) => a.characterId !== axisActorAId)
-                        .map((a) => (
-                          <option key={a.characterId} value={a.characterId}>
-                            {a.label}
-                          </option>
-                        ))}
-                    </select>
+                        .map((a) => ({
+                          value: a.characterId,
+                          label: a.label,
+                        }))}
+                    />
                   </div>
                 ) : null}
 
@@ -1426,17 +1426,17 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   {selectedActor && partnerOptions.length >= 1 ? (
                     <div className="sc-stage3d-lookat-group">
                       {partnerOptions.length >= 2 ? (
-                        <select
-                          className="sc-select sc-stage3d-mini-select"
+                        <PorcelainSelect
+                          size="sm"
+                          className="sc-stage3d-mini-select"
+                          ariaLabel={txt.btnLookAtPartner}
                           value={lookAtPartnerId || partnerOptions[0].characterId}
-                          onChange={(e) => setLookAtPartnerId(e.target.value)}
-                        >
-                          {partnerOptions.map((p) => (
-                            <option key={p.characterId} value={p.characterId}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setLookAtPartnerId}
+                          options={partnerOptions.map((p) => ({
+                            value: p.characterId,
+                            label: p.label,
+                          }))}
+                        />
                       ) : null}
 
                       <button
@@ -1638,19 +1638,20 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
 
                     {unplacedCharacters.length > 0 ? (
                       <div className="sc-stage3d-add-cast-inline">
-                        <select
-                          className="sc-select sc-stage3d-mini-select"
+                        <PorcelainSelect
+                          size="sm"
+                          className="sc-stage3d-mini-select"
+                          ariaLabel={txt.btnAddActor}
                           value={addCharacterPick}
-                          onChange={(e) => setAddCharacterPick(e.target.value)}
-                        >
-                          <option value="">{txt.addActorPlaceholder}</option>
-                          {unplacedCharacters.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.heightCm}
-                              {txt.heightBadgeUnit})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setAddCharacterPick}
+                          options={[
+                            { value: '', label: txt.addActorPlaceholder },
+                            ...unplacedCharacters.map((c) => ({
+                              value: c.id,
+                              label: `${c.name} (${c.heightCm}${txt.heightBadgeUnit})`,
+                            })),
+                          ]}
+                        />
                         <button
                           type="button"
                           className="sc-btn sc-btn--sm sc-stage3d-tactile"

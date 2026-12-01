@@ -16,6 +16,8 @@ import {
   type StageLayout,
   type StoryBeatItem,
   type StoryBlueprint,
+  type StoryIdeationMode,
+  type StoryIdeationResult,
   type Storyboard,
   type StoryPhaseId,
 } from '../../../shared/types';
@@ -306,6 +308,24 @@ export async function fetchCoachSessionApi(
   return normalizeGeminiCoachSession(raw, projectId, episodeId);
 }
 
+export async function ideateStoryWithGeminiApi(payload: {
+  seedIdea?: string;
+  mode: StoryIdeationMode;
+  aspectRatio?: '9:16' | '16:9' | '2.39:1';
+  shotCount?: number;
+  filmStockPrompt?: string;
+  conversationUrl?: string;
+  newChat?: boolean;
+  excludeTitles?: string[];
+  lang?: 'zh' | 'en';
+  preferGeminiWeb?: boolean;
+}): Promise<StoryIdeationResult> {
+  return requestJson<StoryIdeationResult>('/api/story/ideate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function initCoachSessionApi(
   projectId: string,
   payload: {
@@ -314,7 +334,11 @@ export async function initCoachSessionApi(
     genre?: string;
     filmStockPrompt?: string;
     shotCount?: number;
+    hook?: string;
+    twist?: string;
     preferGeminiWeb?: boolean;
+    conversationUrl?: string;
+    newChat?: boolean;
   },
 ): Promise<GeminiCoachSession> {
   const epId = payload.episodeId ?? 'ep01';

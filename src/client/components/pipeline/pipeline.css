@@ -17,8 +17,9 @@
   gap: 14px;
   padding: 18px 20px;
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
 }
 
 .sc-pipeline-hero__info {
@@ -31,8 +32,8 @@
 .sc-pipeline-hero__title {
   margin: 0;
   font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-weight: 650;
+  letter-spacing: -0.012em;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -71,17 +72,18 @@
 }
 
 .sc-focus-banner {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
   transition:
-    background-color var(--dur-base) var(--ease-apple-out),
-    border-color var(--dur-base) var(--ease-apple-out);
+    background-color var(--dur-ui) var(--ease-out),
+    border-color var(--dur-ui) var(--ease-out);
 }
 
 .sc-focus-banner--armed {
@@ -114,7 +116,8 @@
   min-width: 0;
 }
 
-.sc-focus-controls .sc-select {
+.sc-focus-controls .sc-select,
+.sc-focus-controls .sc-porcelain-select {
   width: auto;
   min-width: 0;
   max-width: 100%;
@@ -122,9 +125,10 @@
 }
 
 .sc-dropzone {
-  border: 1.5px dashed var(--border-strong);
+  border: 1.5px dashed var(--hairline-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -170,8 +174,9 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 12px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
   border-radius: var(--radius-md);
 }
 
@@ -224,15 +229,16 @@
 }
 
 .sc-task-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  transition: border-color var(--dur-fast) var(--ease-apple-out);
+  transition: box-shadow var(--dur-ui) var(--ease-out), border-color var(--dur-ui) var(--ease-out);
 }
 
 .sc-task-card--completed {

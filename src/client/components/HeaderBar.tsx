@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS, STUDIO_DIRS } from '../../shared/presets';
 import type {
   AspectRatio,
@@ -31,7 +31,9 @@ import type {
   ProjectMeta,
 } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { useTheme } from '../theme';
+import { IconSwap, isImeComposing, usePresence } from '../motion';
+import { ACCENT_PRESETS, useTheme } from '../theme';
+import { PorcelainSelect, type PorcelainSelectOption } from './PorcelainSelect';
 
 export type WorkspaceTab = 'story' | 'bible' | 'storyboard' | 'stage3d' | 'queue';
 
@@ -105,16 +107,27 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenBridgeModal,
 }) => {
   const { lang, toggleLang, t } = useI18n();
-  const { resolvedTheme, toggleTheme } = useTheme();
+  const { resolvedTheme, toggleTheme, accent, setAccent } = useTheme();
   const isZh = lang === 'zh';
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
   const toolsId = useId();
+  const toolsPresence = usePresence(toolsOpen, 160);
   const activeIndex = WORKSPACES.findIndex((tab) => tab.id === activeTab);
   const themeLabel = resolvedTheme === 'dark'
-    ? (isZh ? '切换到浅色外观' : 'Switch to light appearance')
-    : (isZh ? '切换到深色外观' : 'Switch to dark appearance');
+    ? (isZh ? '切换到瓷白浅色' : 'Switch to Porcelain Light')
+    : (isZh ? '切换到深邃暗色' : 'Switch to Obsidian Dark');
+
+  useEffect(() => {
+    const syncScroll = (): void => {
+      setScrolled(window.scrollY > 8);
+    };
+    syncScroll();
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    return () => window.removeEventListener('scroll', syncScroll);
+  }, []);
 
   useEffect(() => {
     if (!toolsOpen) return;
@@ -122,7 +135,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       if (event.target instanceof Node && !toolsRef.current?.contains(event.target)) setToolsOpen(false);
     };
     const dismissOnEscape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (isImeComposing(event) || event.key !== 'Escape') return;
       setToolsOpen(false);
       toolsButtonRef.current?.focus();
     };
@@ -133,6 +146,25 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       document.removeEventListener('keydown', dismissOnEscape);
     };
   }, [toolsOpen]);
+
+  const projectOptions = useMemo<PorcelainSelectOption[]>(
+    () => projects.map((p) => ({ value: p.id, label: p.title })),
+    [projects],
+  );
+
+  const episodeOptions = useMemo<PorcelainSelectOption[]>(
+    () => (activeProject?.episodes ?? []).map((ep) => ({ value: ep.id, label: ep.title })),
+    [activeProject],
+  );
+
+  const aspectOptions = useMemo<PorcelainSelectOption[]>(
+    () =>
+      (['9:16', '16:9', '2.39:1'] as const).map((ratio) => ({
+        value: ratio,
+        label: formatPlainAspect(ratio, lang),
+      })),
+    [lang],
+  );
 
   const bridgeConnected = Boolean(bridgeStatus?.connected);
   const bridgeLoggedIn = Boolean(bridgeStatus?.geminiLoggedIn);
@@ -180,60 +212,54 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     : `Sync entire project to ${resolvedDriveTarget}`;
 
   return (
-    <header className={`sc-header${activeProject ? ' sc-header--project' : ''}`}>
+    <header
+      className={`sc-header${activeProject ? ' sc-header--project' : ''}`}
+      data-scrolled={scrolled ? 'true' : undefined}
+    >
       {/* Left: Cinema Film-Gate Brand + Active Project Context */}
       <div className="sc-header__left">
         <div className="sc-brand" title={t('appSubtitle')}>
-          <span className="sc-brand__mark"><Clapperboard size={20} strokeWidth={1.8} aria-hidden="true" /></span>
+          <span className="sc-brand__mark"><Clapperboard size={18} strokeWidth={1.85} aria-hidden="true" /></span>
           <span>StageCut</span>
         </div>
 
         {activeProject ? (
           <>
-            <select
-              className="sc-header-select sc-header-select--project"
-              aria-label={isZh ? '切换剧集' : 'Active Project'}
+            <PorcelainSelect
+              variant="header"
+              size="sm"
+              className="sc-header-select--project"
+              ariaLabel={isZh ? '切换剧集' : 'Active Project'}
               title={activeProject.title}
               value={activeProject.id}
-              onChange={(e) => onSelectProject(e.target.value)}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+              options={projectOptions}
+              onChange={onSelectProject}
+            />
 
             {activeProject.episodes.length > 1 ? (
-              <select
-                className="sc-header-select sc-header-select--episode"
-                aria-label={isZh ? '切换分集' : 'Active Episode'}
+              <PorcelainSelect
+                variant="header"
+                size="sm"
+                className="sc-header-select--episode"
+                ariaLabel={isZh ? '切换分集' : 'Active Episode'}
                 value={activeEpisodeId}
-                onChange={(e) => onSelectEpisode(e.target.value)}
-              >
-                {activeProject.episodes.map((ep) => (
-                  <option key={ep.id} value={ep.id}>
-                    {ep.title}
-                  </option>
-                ))}
-              </select>
+                options={episodeOptions}
+                onChange={onSelectEpisode}
+              />
             ) : null}
 
             {aspectSpec ? (
               onChangeAspectRatio ? (
-                <select
-                  className="sc-header-select sc-header-select--aspect"
-                  aria-label={isZh ? '画面比例' : 'Aspect Ratio'}
+                <PorcelainSelect
+                  variant="header"
+                  size="sm"
+                  className="sc-header-select--aspect"
+                  ariaLabel={isZh ? '画面比例' : 'Aspect Ratio'}
                   title={isZh ? aspectSpec.labelZh : aspectSpec.labelEn}
                   value={activeProject.aspectRatio}
-                  onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)}
-                >
-                  {(['9:16', '16:9', '2.39:1'] as const).map((ratio) => (
-                    <option key={ratio} value={ratio}>
-                      {formatPlainAspect(ratio, lang)}
-                    </option>
-                  ))}
-                </select>
+                  options={aspectOptions}
+                  onChange={(val) => onChangeAspectRatio(val as AspectRatio)}
+                />
               ) : (
                 <span
                   className="sc-badge"
@@ -268,6 +294,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             aria-label={isZh ? '工作区' : 'Workspaces'}
             style={{ '--active-workspace': activeIndex } as React.CSSProperties}
             onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
               let index = activeIndex;
               switch (event.key) {
                 case 'ArrowRight': index = (index + 1) % WORKSPACES.length; break;
@@ -344,7 +371,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button" className="sc-header-round"
           title={themeLabel} aria-label={themeLabel} onClick={toggleTheme}
         >
-          {resolvedTheme === 'dark' ? <Sun key="sun" size={17} aria-hidden="true" /> : <Moon key="moon" size={17} aria-hidden="true" />}
+          <IconSwap swapKey={resolvedTheme}>
+            {resolvedTheme === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+          </IconSwap>
         </button>
         <div
           className="sc-tools" ref={toolsRef}
@@ -363,56 +392,127 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           >
             <MoreHorizontal size={19} aria-hidden="true" />
           </button>
-          <div
-            id={toolsId} className="sc-tools__panel" hidden={!toolsOpen}
-            onClickCapture={(event) => {
-              if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) {
-                toolsButtonRef.current?.focus();
-                setToolsOpen(false);
-              }
-            }}
-          >
-            {activeProject ? (
-              <>
-                <button type="button" onClick={onOpenWorkshop}>
-                  <Sparkles aria-hidden="true" />{t('btnScriptWorkshop')}
-                </button>
-                {onSyncToGoogleDrive ? (
-                  <button type="button" disabled={driveSyncBusy} title={driveSyncTooltip} onClick={() => void onSyncToGoogleDrive()}>
-                    {driveSyncBusy ? <RefreshCw className="sc-icon-spin" aria-hidden="true" />
-                      : driveSyncedFlash ? <Check aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
-                    {driveSyncBusy ? (isZh ? '同步中…' : 'Syncing…') : driveSyncedFlash ? (isZh ? '已同步到 G 盘' : 'Synced to Drive') : (isZh ? '同步到 G 盘' : 'Sync to Drive')}
+          {toolsPresence.mounted ? (
+            <div
+              id={toolsId}
+              className="sc-tools__panel pop-surface"
+              data-leaving={toolsPresence.leaving ? 'true' : undefined}
+              onClickCapture={(event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest('button:not(:disabled):not([data-keep-open="true"])')
+                ) {
+                  toolsButtonRef.current?.focus();
+                  setToolsOpen(false);
+                }
+              }}
+            >
+              {activeProject ? (
+                <>
+                  <button type="button" onClick={onOpenWorkshop}>
+                    <Sparkles aria-hidden="true" />{t('btnScriptWorkshop')}
                   </button>
-                ) : null}
-                {onOpenGoogleDriveFolder ? (
-                  <button type="button" title={resolvedDriveTarget} onClick={() => void onOpenGoogleDriveFolder()}>
-                    <FolderOpen aria-hidden="true" />{isZh ? '打开 G 盘剧集目录' : 'Open Drive folder'}
+                  {onSyncToGoogleDrive ? (
+                    <button type="button" disabled={driveSyncBusy} title={driveSyncTooltip} onClick={() => void onSyncToGoogleDrive()}>
+                      {driveSyncBusy ? <RefreshCw className="sc-icon-spin" aria-hidden="true" />
+                        : driveSyncedFlash ? <Check aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
+                      {driveSyncBusy ? (isZh ? '同步中…' : 'Syncing…') : driveSyncedFlash ? (isZh ? '已同步到 G 盘' : 'Synced to Drive') : (isZh ? '同步到 G 盘' : 'Sync to Drive')}
+                    </button>
+                  ) : null}
+                  {onOpenGoogleDriveFolder ? (
+                    <button type="button" title={resolvedDriveTarget} onClick={() => void onOpenGoogleDriveFolder()}>
+                      <FolderOpen aria-hidden="true" />{isZh ? '打开 G 盘剧集目录' : 'Open Drive folder'}
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => {
+                    window.location.assign(`/api/projects/${encodeURIComponent(activeProject.id)}/episodes/${encodeURIComponent(activeEpisodeId)}/colab-color-match.ipynb`);
+                  }}>
+                    <Download aria-hidden="true" />{isZh ? '下载 Colab 校色笔记本' : 'Download Colab color matching notebook'}
                   </button>
-                ) : null}
-                <button type="button" onClick={() => {
-                  window.location.assign(`/api/projects/${encodeURIComponent(activeProject.id)}/episodes/${encodeURIComponent(activeEpisodeId)}/colab-color-match.ipynb`);
-                }}>
-                  <Download aria-hidden="true" />{isZh ? '下载 Colab 校色笔记本' : 'Download Colab color matching notebook'}
+                  <hr />
+                </>
+              ) : null}
+              {onOpenBridgeModal ? (
+                <button type="button" title={bridgeTooltip} onClick={onOpenBridgeModal}>
+                  <Plug aria-hidden="true" />{bridgeLabel}<span className={bridgeDotClass} aria-hidden="true" />
                 </button>
-                <hr />
-              </>
-            ) : null}
-            {onOpenBridgeModal ? (
-              <button type="button" title={bridgeTooltip} onClick={onOpenBridgeModal}>
-                <Plug aria-hidden="true" />{bridgeLabel}<span className={bridgeDotClass} aria-hidden="true" />
+              ) : null}
+              <button type="button" title={gpuTooltip} onClick={onOpenHardware}>
+                <Cpu aria-hidden="true" />{isZh ? '视频加速详情' : 'Video acceleration'}
               </button>
-            ) : null}
-            <button type="button" title={gpuTooltip} onClick={onOpenHardware}>
-              <Cpu aria-hidden="true" />{isZh ? '视频加速详情' : 'Video acceleration'}
-            </button>
-            <button type="button" onClick={onOpenSettings}>
-              <Settings aria-hidden="true" />{t('btnSettings')}
-            </button>
-            <hr />
-            <button type="button" onClick={toggleLang} aria-label={t('langSwitchTitle')}>
-              <Languages aria-hidden="true" />{isZh ? 'English' : '简体中文'}
-            </button>
-          </div>
+              <button type="button" onClick={onOpenSettings}>
+                <Settings aria-hidden="true" />{t('btnSettings')}
+              </button>
+              <hr />
+              <div className="sc-tools__accent-row">
+                <span className="sc-tools__accent-label">{isZh ? '光场主题色' : 'Accent'}</span>
+                <div
+                  className="sc-accent-bar"
+                  role="radiogroup"
+                  aria-label={isZh ? '光场主题色' : 'Accent color'}
+                  onKeyDown={(event) => {
+                    if (isImeComposing(event)) return;
+                    const curIdx = Math.max(
+                      0,
+                      ACCENT_PRESETS.findIndex((p) => p.id === accent),
+                    );
+                    let nextIdx = curIdx;
+                    switch (event.key) {
+                      case 'ArrowRight':
+                      case 'ArrowDown':
+                        nextIdx = (curIdx + 1) % ACCENT_PRESETS.length;
+                        break;
+                      case 'ArrowLeft':
+                      case 'ArrowUp':
+                        nextIdx = (curIdx - 1 + ACCENT_PRESETS.length) % ACCENT_PRESETS.length;
+                        break;
+                      case 'Home':
+                        nextIdx = 0;
+                        break;
+                      case 'End':
+                        nextIdx = ACCENT_PRESETS.length - 1;
+                        break;
+                      default:
+                        return;
+                    }
+                    event.preventDefault();
+                    const nextPreset = ACCENT_PRESETS[nextIdx];
+                    if (nextPreset) {
+                      setAccent(nextPreset.id);
+                      event.currentTarget
+                        .querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                        [nextIdx]?.focus();
+                    }
+                  }}
+                >
+                  {ACCENT_PRESETS.map((preset) => {
+                    const isSelected = accent === preset.id;
+                    const label = isZh ? preset.labelZh : preset.labelEn;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="radio"
+                        tabIndex={isSelected ? 0 : -1}
+                        aria-checked={isSelected}
+                        aria-label={label}
+                        title={label}
+                        data-keep-open="true"
+                        data-active={isSelected ? 'true' : undefined}
+                        className="sc-accent-dot"
+                        style={{ '--dot-color': preset.swatch } as React.CSSProperties}
+                        onClick={() => setAccent(preset.id)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              <hr />
+              <button type="button" onClick={toggleLang} aria-label={t('langSwitchTitle')}>
+                <Languages aria-hidden="true" />{isZh ? 'English' : '简体中文'}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </header>
