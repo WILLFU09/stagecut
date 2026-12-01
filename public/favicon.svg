@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- 1. Anodized Obsidian Titanium Squircle Base -->
+    <linearGradient id="sc-base-bg" x1="56" y1="28" x2="456" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#283249"/>
+      <stop offset="44%" stop-color="#131826"/>
+      <stop offset="100%" stop-color="#080A11"/>
+    </linearGradient>
+
+    <!-- Seamless Optical Ambient Fields (Cinema Teal & Orange) -->
+    <radialGradient id="sc-glow-blue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(122 104) rotate(36) scale(340 290)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#0EA5E9" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="sc-glow-amber" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(404 422) rotate(220) scale(340 280)">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28"/>
+      <stop offset="52%" stop-color="#D97706" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#D97706" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Seamless Top Liquid-Glass Specular Dome (Zero Hard Edge) -->
+    <radialGradient id="sc-top-sheen" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(256 26) scale(290 175)">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="52%" stop-color="#E0F2FE" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Precision Glass Rim Highlight -->
+    <linearGradient id="sc-rim-stroke" x1="88" y1="28" x2="424" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.40"/>
+      <stop offset="36%" stop-color="#93C5FD" stop-opacity="0.16"/>
+      <stop offset="72%" stop-color="#F59E0B" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FDE68A" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- 2. Floating Cinema Clapperboard Body -->
+    <linearGradient id="sc-slate-body" x1="116" y1="120" x2="396" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E263A"/>
+      <stop offset="55%" stop-color="#111623"/>
+      <stop offset="100%" stop-color="#0A0D16"/>
+    </linearGradient>
+
+    <linearGradient id="sc-slate-border" x1="108" y1="108" x2="404" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.65"/>
+      <stop offset="48%" stop-color="#F59E0B" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Diagonal Glass Reflection Inside Viewfinder -->
+    <linearGradient id="sc-glass-glare" x1="92" y1="184" x2="332" y2="396" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.025"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- 3. Brushed Cinema Gold Clapper Header Bar -->
+    <linearGradient id="sc-gold-bar" x1="92" y1="106" x2="420" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF3C4"/>
+      <stop offset="28%" stop-color="#FBBF24"/>
+      <stop offset="74%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+
+    <linearGradient id="sc-stripe-cut" x1="0" y1="104" x2="0" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B2336"/>
+      <stop offset="100%" stop-color="#0B0E17"/>
+    </linearGradient>
+
+    <!-- 4. Faceted Prism Play Glyph -->
+    <linearGradient id="sc-play-top" x1="208" y1="220" x2="330" y2="294" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="38%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+
+    <linearGradient id="sc-play-bottom" x1="210" y1="292" x2="328" y2="366" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+
+    <radialGradient id="sc-play-aura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 294) scale(116 96)">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.26"/>
+      <stop offset="60%" stop-color="#F59E0B" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 5. Studio Blue Optical Lens Indicator Jewel -->
+    <radialGradient id="sc-lens-dot" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(373 138) rotate(45) scale(23)">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="34%" stop-color="#38BDF8"/>
+      <stop offset="78%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </radialGradient>
+
+    <radialGradient id="sc-lens-halo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(377 144) scale(36)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.54"/>
+      <stop offset="56%" stop-color="#38BDF8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Generous Unclipped Drop Shadows -->
+    <filter id="sc-base-shadow" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="9" stdDeviation="11" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+
+    <filter id="sc-slate-shadow" x="28" y="28" width="456" height="456" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#02040A" flood-opacity="0.62"/>
+    </filter>
+
+    <filter id="sc-play-shadow" x="140" y="180" width="248" height="236" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#000000" flood-opacity="0.50"/>
+    </filter>
+
+    <!-- Clip Paths -->
+    <clipPath id="sc-squircle-clip">
+      <rect x="28" y="28" width="456" height="456" rx="108"/>
+    </clipPath>
+
+    <clipPath id="sc-slate-clip">
+      <rect x="92" y="106" width="328" height="302" rx="44"/>
+    </clipPath>
+
+    <clipPath id="sc-header-clip">
+      <path d="M92 150 C92 125.7 111.7 106 136 106 H376 C400.3 106 420 125.7 420 150 V182 H92 Z"/>
+    </clipPath>
+
+    <!-- Optically Centered Rounded Play Prism -->
+    <clipPath id="sc-play-clip">
+      <path d="M210 233.6 C210 222.3 222.4 215.4 232.1 221.2 L326.8 278.1 C336.2 283.8 336.2 297.4 326.8 303.1 L232.1 360.0 C222.4 365.8 210 358.9 210 347.6 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Layer 1: Squircle Housing -->
+  <g filter="url(#sc-base-shadow)">
+    <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#sc-base-bg)"/>
+  </g>
+
+  <g clip-path="url(#sc-squircle-clip)">
+    <!-- Optical Ambient Lighting -->
+    <rect x="28" y="28" width="456" height="456" fill="url(#sc-glow-blue)"/>
+    <rect x="28" y="28" width="456" height="456" fill="url(#sc-glow-amber)"/>
+    <!-- Seamless Liquid-Glass Top Sheen -->
+    <rect x="28" y="28" width="456" height="230" fill="url(#sc-top-sheen)"/>
+  </g>
+
+  <!-- Crisp Precision Outer Bevel -->
+  <rect x="29.5" y="29.5" width="453" height="453" rx="106.5" stroke="url(#sc-rim-stroke)" stroke-width="3"/>
+
+  <!-- Layer 2: Floating Cinema Slate / Stage Gate -->
+  <g filter="url(#sc-slate-shadow)">
+    <rect x="92" y="106" width="328" height="302" rx="44" fill="url(#sc-slate-body)"/>
+  </g>
+
+  <g clip-path="url(#sc-slate-clip)">
+    <!-- Soft Internal Warm Cinema Glow Behind Play Prism -->
+    <rect x="92" y="182" width="328" height="226" fill="url(#sc-play-aura)"/>
+    <!-- Subtle Diagonal Optical Glass Reflection -->
+    <polygon points="92,182 322,182 190,408 92,408" fill="url(#sc-glass-glare)"/>
+
+    <!-- Clapperboard Gold Header Bar -->
+    <g clip-path="url(#sc-header-clip)">
+      <rect x="92" y="106" width="328" height="76" fill="url(#sc-gold-bar)"/>
+      <!-- 3 Crisp Diagonal Director Clapper Cuts -->
+      <polygon points="134,100 176,100 146,188 104,188" fill="url(#sc-stripe-cut)"/>
+      <polygon points="214,100 256,100 226,188 184,188" fill="url(#sc-stripe-cut)"/>
+      <polygon points="294,100 336,100 306,188 264,188" fill="url(#sc-stripe-cut)"/>
+      <!-- Top Hairline Metallic Specular -->
+      <rect x="92" y="106" width="328" height="3.5" fill="#FFFFFF" fill-opacity="0.40"/>
+    </g>
+
+    <!-- Recessed Hinge Divider Between Clapper & Viewfinder -->
+    <rect x="92" y="180" width="328" height="4" fill="#070910"/>
+    <rect x="92" y="184" width="328" height="1.5" fill="#FFFFFF" fill-opacity="0.15"/>
+
+    <!-- Minimal Optical Viewfinder Corner Reticles -->
+    <g stroke="#CBD5E1" stroke-opacity="0.34" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M124 226 V210 H140"/>
+      <path d="M388 226 V210 H372"/>
+      <path d="M124 358 V374 H140"/>
+      <path d="M388 358 V374 H372"/>
+    </g>
+  </g>
+
+  <!-- Refined Outer Metallic Rim Around Slate -->
+  <rect x="93.5" y="107.5" width="325" height="299" rx="42.5" stroke="url(#sc-slate-border)" stroke-width="3"/>
+
+  <!-- Layer 3: Optical Studio Blue Lens / Live Indicator Jewel -->
+  <circle cx="377" cy="144" r="32" fill="url(#sc-lens-halo)"/>
+  <circle cx="377" cy="144" r="19" fill="#0A0E18" stroke="#FFF3C4" stroke-opacity="0.45" stroke-width="2"/>
+  <circle cx="377" cy="144" r="13.5" fill="url(#sc-lens-dot)"/>
+  <circle cx="373" cy="139.5" r="3.6" fill="#FFFFFF" fill-opacity="0.86"/>
+
+  <!-- Layer 4: Faceted Gold Play / Cut Prism (Clean Apex Bisector) -->
+  <g filter="url(#sc-play-shadow)">
+    <g clip-path="url(#sc-play-clip)">
+      <!-- Base Lower Facet -->
+      <rect x="204" y="212" width="144" height="160" fill="url(#sc-play-bottom)"/>
+      <!-- Upper Lit Facet Meeting Apex Cleanly -->
+      <polygon points="204,212 348,212 348,290.6 204,290.6" fill="url(#sc-play-top)"/>
+      <!-- Razor-Fine Crest Highlight Along Center Bisector -->
+      <line x1="210" y1="290.6" x2="335" y2="290.6" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.5"/>
+      <!-- Upper Edge Specular -->
+      <path d="M210 233.6 C210 222.3 222.4 215.4 232.1 221.2 L326.8 278.1" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>
