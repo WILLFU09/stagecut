@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 export type ViewTransitionKind = 'reflow' | 'section' | 'rail' | 'theme';
 
 type DocumentWithViewTransition = Document & {
-  startViewTransition?: (update: () => void) => { finished: Promise<void> };
+  startViewTransition?: (update: () => void) => { ready: Promise<void>; finished: Promise<void> };
 };
 
 let transitionSeq = 0;
@@ -48,6 +48,12 @@ export function runViewTransition(kind: ViewTransitionKind, update: () => void):
   try {
     const transition = doc.startViewTransition(() => {
       flushSync(update);
+    });
+    // Chromium rejects ready on a superseded animation, even when its DOM update succeeds.
+    void transition.ready.catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        console.warn('[StageCut] View transition unavailable', error);
+      }
     });
     void transition.finished
       .catch(() => {

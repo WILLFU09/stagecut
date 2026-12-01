@@ -2,12 +2,18 @@
   "name": "stagecut",
   "version": "0.1.0",
   "description": "Open-source local-first AI cinema & short-drama director workstation with dual-screen Three.js 3D stage, Series Bible continuity lock, multi-GPU adaptive pipeline, and NLE exporters.",
+  "author": "StageCut Contributors",
   "license": "MIT",
   "type": "module",
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "tsx src/server/index.ts",
     "build": "vite build",
+    "build:server": "node tools/build_server.mjs",
+    "build:icons": "node tools/build_icons.mjs",
     "start": "tsx src/server/index.ts --prod",
+    "desktop:dev": "npm run build && npm run build:server && electron .",
+    "dist:win": "npm run build && npm run build:server && npm run build:icons && electron-builder --win --config electron-builder.yml",
     "typecheck": "tsc --noEmit",
     "test:smoke": "tsx tools/smoke_test.ts",
     "install:plugin": "node tools/install_antigravity_plugin.mjs"
@@ -35,6 +41,9 @@
     "@types/three": "^0.169.0",
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"

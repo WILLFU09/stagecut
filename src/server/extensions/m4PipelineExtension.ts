@@ -36,6 +36,10 @@ export function registerM4Pipeline(ctx: ServerContext): void {
     void downloadsIngest.close();
   });
 
+  ctx.registerCleanup?.(async () => {
+    await Promise.allSettled([syncHub.close(), downloadsIngest.close()]);
+  });
+
   // Retarget downloads watcher and SyncHub root immediately whenever `/api/settings` is updated
   ctx.app.use('/api/settings', (req: Request, res: Response, next: NextFunction) => {
     if (req.method === 'PUT' || req.method === 'POST') {

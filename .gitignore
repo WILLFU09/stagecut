@@ -1,5 +1,6 @@
 node_modules/
 dist/
+release/
 .uv-cache/
 tools/python/.venv/
 /projects/*
@@ -10,3 +11,4 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+extensions/stagecut-cindy-plugin/*.cindy

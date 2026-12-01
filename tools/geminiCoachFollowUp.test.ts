@@ -51,7 +51,7 @@ test('gemini-content.js & flowmusic-content.js avoid execCommand(insertText) and
     'utf8',
   );
 
-  assert.match(geminiScript, /SCRIPT_VERSION\s*=\s*['"]2\.3\.3['"]/);
+  assert.match(geminiScript, /SCRIPT_VERSION\s*=\s*['"]2\.4\.0['"]/);
   assert.match(musicScript, /SCRIPT_VERSION\s*=\s*['"]2\.3\.3['"]/);
   assert.doesNotMatch(
     geminiScript,

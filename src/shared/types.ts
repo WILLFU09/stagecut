@@ -758,6 +758,10 @@ export interface GeminiCoachSession {
   directorySpec: StorySopSpecRow[];
   activeStepNumber: number;
   steps: CoachStepNode[];
+  /** Lifecycle status for decoupled async Gemini initialization ('ready' when omitted for backward compatibility). */
+  initStatus?: 'planning' | 'ready' | 'failed';
+  /** Human-readable error message when async initialization fails or times out (project preserved for recovery). */
+  initError?: string;
   streamingStepNumber?: number;
   streamingMarkdown?: string;
   updatedAt: string;
@@ -1961,6 +1965,11 @@ export function normalizeGeminiCoachSession(
     directorySpec,
     activeStepNumber,
     steps,
+    initStatus:
+      rec.initStatus === 'planning' || rec.initStatus === 'ready' || rec.initStatus === 'failed'
+        ? rec.initStatus
+        : undefined,
+    initError: asOptionalString(rec.initError),
     streamingStepNumber:
       typeof rec.streamingStepNumber === 'number' && Number.isFinite(rec.streamingStepNumber)
         ? rec.streamingStepNumber
@@ -1969,4 +1978,121 @@ export function normalizeGeminiCoachSession(
       typeof rec.streamingMarkdown === 'string' ? rec.streamingMarkdown : undefined,
     updatedAt: asString(rec.updatedAt, nowIso),
   };
+}
+
+// ============================================================================
+// Runtime Topology & System Overview (Desktop / Web / Library Poster Wall)
+// ============================================================================
+
+export type RuntimeMode =
+  | 'desktop-installed'
+  | 'desktop-portable'
+  | 'web-prod'
+  | 'web-dev';
+
+export type ProjectDiagnosticTargetTab =
+  | 'story'
+  | 'bible'
+  | 'storyboard'
+  | 'stage3d'
+  | 'queue'
+  | 'export';
+
+export type ProjectDiagnosticCode =
+  | 'missing_character_master'
+  | 'missing_location_concept'
+  | 'empty_shots'
+  | 'missing_keyframes'
+  | 'missing_videos'
+  | 'pending_queue'
+  | 'ready_to_export';
+
+export interface ProjectDiagnosticIssue {
+  episodeId?: string;
+  code: ProjectDiagnosticCode;
+  severity: 'info' | 'warning' | 'ready';
+  labelZh: string;
+  labelEn: string;
+  detailZh: string;
+  detailEn: string;
+  targetTab: ProjectDiagnosticTargetTab;
+  count?: number;
+}
+
+export interface ProjectOverviewCard {
+  id: string;
+  title: string;
+  synopsis: string;
+  aspectRatio: AspectRatio;
+  fps: number;
+  episodeCount: number;
+  defaultEpisodeId: string;
+  createdAt: string;
+  updatedAt: string;
+  coverRelativePath?: string;
+  coverUrl?: string;
+  progressPercent: number;
+  stageLabelZh: string;
+  stageLabelEn: string;
+  stats: {
+    characterCount: number;
+    characterReadyCount: number;
+    locationCount: number;
+    locationReadyCount: number;
+    shotCount: number;
+    keyframeReadyCount: number;
+    videoReadyCount: number;
+    pendingQueueCount: number;
+    exportReady: boolean;
+  };
+  diagnostics: ProjectDiagnosticIssue[];
+  primaryAction: {
+    labelZh: string;
+    labelEn: string;
+    targetTab: ProjectDiagnosticTargetTab;
+    episodeId?: string;
+  };
+}
+
+export type SystemOpenPathTarget =
+  | 'projectsRoot'
+  | 'dataRoot'
+  | 'extensionDir'
+  | 'downloadsDir'
+  | 'jianyingDraftRoot'
+  | 'googleDriveSyncDir'
+  | 'project';
+
+export interface SystemOverviewResponse {
+  ok: true;
+  version: string;
+  runtimeMode: RuntimeMode;
+  platform: string;
+  paths: {
+    appRoot: string;
+    resourcesRoot: string;
+    clientDistRoot: string;
+    dataRoot: string;
+    configRoot: string;
+    settingsFile: string;
+    projectsRoot: string;
+    extensionDirPath: string;
+    pythonToolsDir: string;
+  };
+  environment: {
+    engineReady: boolean;
+    bridgeConnected: boolean;
+    bridgeLoggedIn: boolean;
+    bridgeConnectorsReadyCount: number;
+    connectors?: GeminiBridgeStatus['connectors'];
+    ffmpegAvailable: boolean;
+    preferredEncoder: VideoEncoderId;
+    hardwareTier: HardwareTier;
+    gpuName: string;
+    uvAvailable: boolean;
+    voiceCloneEnabled: boolean;
+    comfyuiEnabled: boolean;
+  };
+  projects: ProjectOverviewCard[];
+  updatedAt: string;
 }

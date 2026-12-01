@@ -8,6 +8,8 @@ import type {
   SeriesBible,
   StageLayout,
   Storyboard,
+  SystemOpenPathTarget,
+  SystemOverviewResponse,
 } from '../shared/types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -66,6 +68,25 @@ export function toMediaUrl(projectId: string, relativePath?: string): string {
 
 export function fetchHardware(refresh = false): Promise<HardwareProfile> {
   return requestJson<HardwareProfile>(`/api/hardware${refresh ? '?refresh=1' : ''}`);
+}
+
+export function fetchSystemOverview(): Promise<SystemOverviewResponse> {
+  return requestJson<SystemOverviewResponse>('/api/system/overview');
+}
+
+export function openSystemPathApi(payload: {
+  target?: SystemOpenPathTarget;
+  projectId?: string;
+  subDir?: string;
+  path?: string;
+}): Promise<{ ok: boolean; targetPath: string; suppressed?: boolean }> {
+  return requestJson<{ ok: boolean; targetPath: string; suppressed?: boolean }>(
+    '/api/system/open-path',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function fetchSettings(): Promise<LocalComputeSettings> {

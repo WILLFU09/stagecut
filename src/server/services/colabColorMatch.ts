@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { getPythonToolsDir } from './runtimePaths';
 
 let engine: string | undefined;
 
 function colorMatchCells(projectId: string, episodeId: string, drivePath?: string): string[] {
-  engine ??= readFileSync(new URL('../../../tools/python/colab_color_match.py', import.meta.url), 'utf8');
+  engine ??= readFileSync(path.join(getPythonToolsDir(), 'colab_color_match.py'), 'utf8');
   const settings = [
     '# StageCut color-match notebook v1',
     'from google.colab import drive',

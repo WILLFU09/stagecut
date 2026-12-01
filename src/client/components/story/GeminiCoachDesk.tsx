@@ -55,19 +55,22 @@ import {
   FlowMusicStudioStation,
 } from './InteractiveStationWidgets';
 import {
+  adoptCoachPageReplyApi,
   advanceCoachStepApi,
   askCoachInStepApi,
   dispatchFlowImageApi,
   dispatchFlowVideoApi,
   executeCoachImageApi,
   fetchCoachSessionApi,
+  getAgentHostName,
+  hasAgentChatHost,
   importManualStepReplyApi,
   openFlowWithPromptApi,
   openLocalProjectFolderApi,
   pullConnectorPageApi,
   resetCoachActionApi,
   selectCoachStepApi,
-  sendInstructionToAntigravityHost,
+  sendInstructionToAgentHost,
 } from './storyApi';
 import {
   collectAllProjectMasterReferences,
@@ -772,20 +775,28 @@ const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            className="sc-btn"
-            disabled={isBusy}
-            onClick={() => onExecuteAntigravityImage(action, promptDraft, effectiveRefs)}
-            title={
-              isZh
-                ? '无需外部浏览器，直接派发给 Antigravity 内置生图工具生成落盘'
-                : 'Generate directly via Antigravity built-in image-generator'
-            }
-          >
-            <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>{isZh ? '⚡ Antigravity 直出' : 'Antigravity Gen'}</span>
-          </button>
+          {hasAgentChatHost() ? (
+            <button
+              type="button"
+              className="sc-btn"
+              disabled={isBusy}
+              onClick={() => onExecuteAntigravityImage(action, promptDraft, effectiveRefs)}
+              title={(() => {
+                const hostLabel = getAgentHostName() ?? 'AI';
+                return isZh
+                  ? `无需外部浏览器，直接派发给 ${hostLabel} 生图工具生成落盘`
+                  : `Generate directly via ${hostLabel} built-in image tool`;
+              })()}
+            >
+              <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {(() => {
+                  const hostLabel = getAgentHostName() ?? 'AI';
+                  return isZh ? `⚡ ${hostLabel} 直出` : `${hostLabel} Gen`;
+                })()}
+              </span>
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -961,6 +972,8 @@ export interface GeminiCoachDeskProps {
   aspectRatio: AspectRatio;
   fps: number;
   session: GeminiCoachSession;
+  isBootstrapping?: boolean;
+  onRetryInit?: (preferGeminiWeb: boolean) => Promise<void> | void;
   blueprint?: StoryBlueprint | null;
   streaming: { stepNumber: number; markdown: string; conversationUrl?: string } | null;
   bridgeStatus: GeminiBridgeStatus | null;
@@ -995,6 +1008,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   aspectRatio,
   fps,
   session,
+  isBootstrapping = false,
+  onRetryInit,
   blueprint = null,
   streaming,
   bridgeStatus,
@@ -1027,10 +1042,18 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   const [askInput, setAskInput] = useState('');
   const [manualPaste, setManualPaste] = useState('');
   const [importingManual, setImportingManual] = useState(false);
+  const [adoptingPageBusy, setAdoptingPageBusy] = useState(false);
+  const [retryingInitMode, setRetryingInitMode] = useState<'gemini' | 'local' | null>(null);
   const [showStepList, setShowStepList] = useState(false);
   const [showMusicPanelOverride, setShowMusicPanelOverride] = useState(false);
   const stepListId = useId();
   const stepListToggle = useRef<HTMLButtonElement>(null);
+
+  const isInitFailed = session.initStatus === 'failed';
+  const isInitPlanning = !isInitFailed && (isBootstrapping || session.initStatus === 'planning');
+  const isInitBlocked = isInitPlanning || isInitFailed;
+  const activeConversationLink =
+    streaming?.conversationUrl || session.conversationUrl || 'https://gemini.google.com/app';
 
   const steps = session.steps;
   const activeStep: CoachStepNode | null =
@@ -1082,7 +1105,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   const isBridgeConnectedOnly = Boolean(bridgeStatus?.connected && !bridgeStatus.geminiLoggedIn);
 
   const isStreamingCurrentStep = Boolean(
-    activeStep && streaming && streaming.stepNumber === activeStep.stepNumber,
+    !isInitFailed &&
+      ((activeStep && streaming && streaming.stepNumber === activeStep.stepNumber) || isInitPlanning),
   );
 
   const driveTargetDir = driveSyncStatus?.projectTargetDir || '';
@@ -1113,7 +1137,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   }, [activeStep, isStreamingCurrentStep]);
 
   const handleSelectStep = async (step: CoachStepNode): Promise<void> => {
-    if (selectingStepNum !== null) return;
+    if (isInitBlocked || selectingStepNum !== null) return;
     if (stepListToggle.current?.offsetParent) {
       stepListToggle.current.focus({ preventScroll: true });
       setShowStepList(false);
@@ -1141,7 +1165,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
 
   const handleAsk = async (e?: React.FormEvent): Promise<void> => {
     if (e) e.preventDefault();
-    if (!activeStep || !askInput.trim() || askingBusy) return;
+    if (isInitBlocked || !activeStep || !askInput.trim() || askingBusy) return;
     const question = askInput.trim();
     setAskingBusy(true);
     setAskInput('');
@@ -1170,22 +1194,32 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     }
   };
 
+  const agentHostName = getAgentHostName();
+  const hasHostAgent = hasAgentChatHost();
+
   const handleSendToAntigravity = (): void => {
-    if (!activeStep) return;
+    if (!activeStep || !hasHostAgent) return;
+    const hostLabel = agentHostName ?? 'AI';
     const text = askInput.trim()
       ? `【StageCut 导演台 · Step ${activeStep.stepNumber}（${activeStep.title}）】项目：${projectId}（${episodeId}）。修改指令：${askInput.trim()}`
       : `请检查并完善 StageCut 项目《${projectId}》（${episodeId}）当前 Step ${activeStep.stepNumber}（${activeStep.title}）的设定与资产配置。`;
-    if (sendInstructionToAntigravityHost(text)) {
+    if (sendInstructionToAgentHost(text)) {
       if (askInput.trim()) setAskInput('');
-      onNotify(isZh ? '✓ 已直发至 Antigravity 总导演会话立即执行！' : '✓ Sent to Antigravity!');
+      onNotify(
+        isZh ? `✓ 已直发至 ${hostLabel} 总导演会话立即执行！` : `✓ Sent to ${hostLabel}!`,
+      );
     } else {
       void navigator.clipboard?.writeText(text);
-      onNotify(isZh ? '✓ 已复制指令，粘贴给 Antigravity 即可零超时直接修改工程' : '✓ Prompt copied!');
+      onNotify(
+        isZh
+          ? `✓ 已复制指令，粘贴给 ${hostLabel} 即可直接修改工程`
+          : '✓ Prompt copied!',
+      );
     }
   };
 
   const handleAdvanceStep = async (): Promise<void> => {
-    if (!activeStep || advancingBusy) return;
+    if (isInitBlocked || !activeStep || advancingBusy) return;
     if (isReviewingPastCompleted && latestActiveStep) {
       await handleSelectStep(latestActiveStep);
       return;
@@ -1300,20 +1334,28 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     promptOverride: string,
     referencePaths: string[],
   ): void => {
+    if (!hasHostAgent) return;
+    const hostLabel = agentHostName ?? 'AI';
     const finalPrompt = (promptOverride.trim() || action.promptOrCode).trim();
     const outRel = formatCoachActionArchivePath(action) || action.targetFileName || 'output.png';
     const refNote =
       referencePaths.length > 0 ? `\n参考图路径：${referencePaths.join(', ')}` : '';
-    const agyText = `请使用内置 image-generator 为项目《${projectId}》（${episodeId}）生成「${action.title}」，保存至 \`projects/${projectId}/${outRel}\` 并同步回填 bible.json / storyboard.json / gemini_coach.json。${refNote}\nPrompt:\n${finalPrompt}`;
-    if (sendInstructionToAntigravityHost(agyText)) {
+    const imageToolHint =
+      agentHostName === 'Cindy'
+        ? '请使用 Cindy 媒体生图能力（media）或本机已连接的四端工具'
+        : '请使用内置 image-generator';
+    const agyText = `${imageToolHint}为项目《${projectId}》（${episodeId}）生成「${action.title}」，保存至 \`projects/${projectId}/${outRel}\` 并同步回填 bible.json / storyboard.json / gemini_coach.json。${refNote}\nPrompt:\n${finalPrompt}`;
+    if (sendInstructionToAgentHost(agyText)) {
       onNotify(
         isZh
-          ? '✓ 已派发至 Antigravity 对话生图（若当前为全屏插件页，已自动在同项目开启后台会话执行）'
-          : '✓ Sent to Antigravity image-generator!',
+          ? `✓ 已派发至 ${hostLabel} 会话生图`
+          : `✓ Sent to ${hostLabel} image tool!`,
       );
     } else {
       void navigator.clipboard?.writeText(agyText);
-      onNotify(isZh ? '✓ 已复制生图任务指令，发给 Antigravity 即可直接出图落盘' : '✓ Copied!');
+      onNotify(
+        isZh ? `✓ 已复制生图任务指令，发给 ${hostLabel} 即可直接出图落盘` : '✓ Copied!',
+      );
     }
   };
 
@@ -1459,7 +1501,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   };
 
   const handleImportManualReply = async (): Promise<void> => {
-    if (!activeStep || !manualPaste.trim() || importingManual) return;
+    if (isInitBlocked || !activeStep || !manualPaste.trim() || importingManual) return;
     setImportingManual(true);
     try {
       const updated = await importManualStepReplyApi(projectId, {
@@ -1482,6 +1524,48 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
       );
     } finally {
       setImportingManual(false);
+    }
+  };
+
+  const handleAdoptPageReply = async (manualMarkdown?: string): Promise<void> => {
+    if (adoptingPageBusy) return;
+    const trimmedManual = manualMarkdown?.trim();
+    if (!trimmedManual && !bridgeStatus?.connected) {
+      onOpenBridgeModal();
+      return;
+    }
+    setAdoptingPageBusy(true);
+    try {
+      const adopted = await adoptCoachPageReplyApi(projectId, {
+        episodeId,
+        conversationUrl: streaming?.conversationUrl || session.conversationUrl,
+        rawMarkdown: trimmedManual || undefined,
+      });
+      if (trimmedManual) setManualPaste('');
+      onSessionChange(adopted);
+      onNotify(
+        isZh
+          ? `✓ 已吸取网页 Gemini 方案并铺开 ${adopted.steps.length} 步制作流程！`
+          : `✓ Adopted Gemini Web plan (${adopted.steps.length} steps ready)!`,
+      );
+    } catch (err) {
+      onNotify(
+        isZh
+          ? `吸取方案失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to adopt plan: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setAdoptingPageBusy(false);
+    }
+  };
+
+  const handleRetryInitAction = async (preferGeminiWeb: boolean): Promise<void> => {
+    if (!onRetryInit || retryingInitMode !== null) return;
+    setRetryingInitMode(preferGeminiWeb ? 'gemini' : 'local');
+    try {
+      await onRetryInit(preferGeminiWeb);
+    } finally {
+      setRetryingInitMode(null);
     }
   };
 
@@ -1678,7 +1762,15 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               {isZh ? '制作步骤' : 'Production steps'}
             </span>
             <span className="sc-badge sc-tabular">
-              {completedCount}/{steps.length}
+              {isInitFailed
+                ? isZh
+                  ? '待恢复'
+                  : 'Paused'
+                : isInitPlanning
+                  ? isZh
+                    ? '规划中'
+                    : 'Planning'
+                  : `${completedCount}/${steps.length}`}
             </span>
           </div>
 
@@ -1688,7 +1780,17 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
             onClick={() => setShowStepList((expanded) => !expanded)}
           >
             <span>{isZh ? '制作步骤' : 'Production steps'}</span>
-            <span className="sc-tabular">{isZh ? '已完成' : 'Completed'} {completedCount} / {steps.length}</span>
+            <span className="sc-tabular">
+              {isInitFailed
+                ? isZh
+                  ? '规划待恢复'
+                  : 'Needs recovery'
+                : isInitPlanning
+                  ? isZh
+                    ? '正在规划全片步骤…'
+                    : 'Planning steps…'
+                  : `${isZh ? '已完成' : 'Completed'} ${completedCount} / ${steps.length}`}
+            </span>
             <ChevronDown size={16} aria-hidden="true" />
           </button>
           <div id={stepListId} className="sc-coach-rail__body" data-expanded={showStepList}>
@@ -1710,6 +1812,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       <button
                         key={step.stepNumber}
                         type="button"
+                        disabled={isInitBlocked}
                         aria-current={isCurrentView ? 'step' : undefined}
                         className={`sc-coach-step-item${
                           isCurrentView ? ' sc-coach-step-item--viewing' : ''
@@ -1922,8 +2025,15 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                   <span className="sc-badge">{activeStep.stageGroup}</span>
                 ) : null}
                 <span className="sc-badge sc-badge--tier1 sc-tabular">
-                  Step {String(activeStep.stepNumber).padStart(2, '0')} /{' '}
-                  {String(steps.length).padStart(2, '0')}
+                  {isInitFailed
+                    ? isZh
+                      ? '方案待恢复'
+                      : 'Needs Recovery'
+                    : isInitPlanning
+                      ? isZh
+                        ? '初始化方案'
+                        : 'Initializing Plan'
+                      : `Step ${String(activeStep.stepNumber).padStart(2, '0')} / ${String(steps.length).padStart(2, '0')}`}
                 </span>
                 {activeStep.status === 'completed' ? (
                   <span className="sc-badge sc-badge--ready">
@@ -1966,9 +2076,26 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               </details>
             ) : null}
 
-            {/* Streaming Banner or Static Lesson Body */}
+            {/* Streaming Banner, Failed Recovery Card, or Static Lesson Body */}
             <div className="sc-coach-lesson">
-              {isStreamingCurrentStep ? (
+              {isInitFailed ? (
+                <div className="sc-coach-init-recovery" role="alert">
+                  <div className="sc-coach-init-recovery__head">
+                    <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <strong>
+                      {isZh
+                        ? '网页 Gemini 首轮规划中断，项目与原始创意已完整保留'
+                        : 'Gemini Web planning paused — your project and premise are safely preserved'}
+                    </strong>
+                  </div>
+                  <p className="sc-coach-init-recovery__msg">
+                    {session.initError ||
+                      (isZh
+                        ? '网页 Gemini 暂未自动回传结果。如果浏览器中的 Gemini 页面已经生成完毕，直接点下方「从 Gemini 页面吸取方案」即可 1 秒接管，无需重来。'
+                        : 'Gemini Web did not return automatically. If the Gemini tab already finished generating, click Adopt from Gemini Tab below.')}
+                  </p>
+                </div>
+              ) : isStreamingCurrentStep ? (
                 <>
                   <div className="sc-coach-stream-banner" role="status" aria-live="polite">
                     <span className="sc-coach-stream-banner__dot" aria-hidden="true" />
@@ -1983,8 +2110,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       streaming?.markdown.trim()
                         ? streaming.markdown
                         : isZh
-                          ? '正在唤醒网页 Gemini 并撰写本步专业讲义，请稍候…'
-                          : 'Waking Gemini Web and composing step instructions…'
+                          ? '正在唤醒网页 Gemini 新对话并撰写精简首步方案（已轻量化，通常 20~45 秒完成），请稍候…'
+                          : 'Waking a fresh Gemini Web chat and composing your lean Step 1 plan…'
                     }
                     isZh={isZh}
                   />
@@ -2154,145 +2281,312 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
             ) : null}
 
             {/* Offline / Manual Reply Paste Fallback */}
-            <details className="sc-disclosure sc-coach-manual-fallback">
-              <summary>
-                {isZh
-                  ? '离线 / 手动兜底：粘贴网页 Gemini 本步回复同步到讲义台'
-                  : 'Offline Fallback: Paste Gemini Web Step Reply Manually'}
-              </summary>
-              <div className="sc-coach-manual-fallback__body">
-                <textarea
-                  className="sc-textarea"
-                  rows={4}
-                  value={manualPaste}
-                  onChange={(e) => setManualPaste(e.target.value)}
-                  placeholder={
-                    isZh
-                      ? `将网页 Gemini 对 Step ${activeStep.stepNumber} 的完整回复粘贴到这里，点击下方按钮自动提取讲义与动作卡…`
-                      : `Paste Gemini Web's reply for Step ${activeStep.stepNumber} here...`
-                  }
+            {!isInitPlanning ? (
+              <details
+                className="sc-disclosure sc-coach-manual-fallback"
+                open={isInitFailed}
+              >
+                <summary>
+                  {isInitFailed
+                    ? isZh
+                      ? '手动兜底：粘贴网页 Gemini 回复，一键建立全片制作方案'
+                      : 'Manual Recovery: Paste Gemini Web Reply to Build Full Plan'
+                    : isZh
+                      ? '离线 / 手动兜底：粘贴网页 Gemini 本步回复同步到讲义台'
+                      : 'Offline Fallback: Paste Gemini Web Step Reply Manually'}
+                </summary>
+                <div className="sc-coach-manual-fallback__body">
+                  <textarea
+                    className="sc-textarea"
+                    rows={4}
+                    value={manualPaste}
+                    onChange={(e) => setManualPaste(e.target.value)}
+                    placeholder={
+                      isInitFailed
+                        ? isZh
+                          ? '如果浏览器里 Gemini 已经写好回复，直接整段复制粘贴到这里，点击下方按钮立即解析建好设定集与全部步骤…'
+                          : 'Paste the completed Gemini Web reply here to build the full Bible, Storyboard, and Coach steps…'
+                        : isZh
+                          ? `将网页 Gemini 对 Step ${activeStep.stepNumber} 的完整回复粘贴到这里，点击下方按钮自动提取讲义与动作卡…`
+                          : `Paste Gemini Web's reply for Step ${activeStep.stepNumber} here...`
+                    }
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--sm"
+                      disabled={!manualPaste.trim() || importingManual || adoptingPageBusy}
+                      onClick={() =>
+                        void (isInitFailed
+                          ? handleAdoptPageReply(manualPaste)
+                          : handleImportManualReply())
+                      }
+                    >
+                      {importingManual || adoptingPageBusy ? (
+                        <RefreshCw
+                          size={12}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-icon-spin"
+                        />
+                      ) : (
+                        <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>
+                        {isInitFailed
+                          ? isZh
+                            ? '解析粘贴回复并建好全片步骤'
+                            : 'Adopt Reply & Build Full Plan'
+                          : isZh
+                            ? '导入并更新本步讲义与动作卡'
+                            : 'Import into This Step'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </details>
+            ) : null}
+          </div>
+
+          {/* Bottom Co-Pilot Interaction Bar (Guarded while initial coach session is planning or awaiting recovery) */}
+          {isInitPlanning ? (
+            <div
+              className="sc-coach-copilot-bar sc-coach-copilot-bar--bootstrapping"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="sc-coach-bootstrap-status">
+                <RefreshCw
+                  size={14}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="sc-icon-spin"
                 />
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <span>
+                  {isZh
+                    ? '后台正实时接收网页 Gemini 规划（可随时切换页面，绝不丢失工程）；若网页已生成完毕可直接点右侧吸取…'
+                    : 'Receiving Gemini Web plan in background (safe to switch tabs); if already done on Gemini Web, adopt directly…'}
+                </span>
+              </div>
+              <div className="sc-coach-advance-group">
+                {bridgeStatus?.connected ? (
                   <button
                     type="button"
-                    className="sc-btn sc-btn--sm"
-                    disabled={!manualPaste.trim() || importingManual}
-                    onClick={() => void handleImportManualReply()}
+                    className="sc-btn sc-btn--pill"
+                    disabled={adoptingPageBusy}
+                    onClick={() => void handleAdoptPageReply()}
                   >
-                    {importingManual ? (
+                    {adoptingPageBusy ? (
                       <RefreshCw
-                        size={12}
+                        size={13}
                         strokeWidth={1.75}
                         aria-hidden="true"
                         className="sc-icon-spin"
                       />
                     ) : (
-                      <Check size={12} strokeWidth={1.75} aria-hidden="true" />
+                      <Download size={13} strokeWidth={1.75} aria-hidden="true" />
                     )}
-                    <span>
-                      {isZh ? '导入并更新本步讲义与动作卡' : 'Import into This Step'}
-                    </span>
+                    <span>{isZh ? '吸取当前页结果' : 'Adopt Gemini Page'}</span>
                   </button>
-                </div>
-              </div>
-            </details>
-          </div>
-
-          {/* Bottom Co-Pilot Interaction Bar (Zero-Blocking Step Advance + Antigravity Direct) */}
-          <div className="sc-coach-copilot-bar">
-            <form className="sc-coach-ask-form" onSubmit={(e) => void handleAsk(e)}>
-              <input
-                className="sc-input sc-coach-ask-input"
-                value={askInput}
-                onChange={(e) => setAskInput(e.target.value)}
-                placeholder={
-                  isZh
-                    ? `输入本步修改想法，一键直发 Antigravity 或异步发给 Gemini…`
-                    : `Type instructions for Antigravity or async Gemini…`
-                }
-              />
-              <button
-                type="button"
-                className="sc-btn"
-                onClick={handleSendToAntigravity}
-                title={
-                  isZh
-                    ? '零超时直接发往 Antigravity 总导演会话修改本地工程'
-                    : 'Send directly to Antigravity host conversation'
-                }
-              >
-                <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>{isZh ? '发给 Antigravity' : 'Ask Antigravity'}</span>
-              </button>
-              <button
-                type="submit"
-                className="sc-btn sc-btn--ghost"
-                disabled={!askInput.trim() || askingBusy || advancingBusy}
-              >
-                {askingBusy ? (
-                  <RefreshCw
-                    size={13}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className="sc-icon-spin"
-                  />
-                ) : (
-                  <Send size={13} strokeWidth={1.75} aria-hidden="true" />
-                )}
-                <span>{isZh ? '异步发 Gemini' : 'Async Gemini'}</span>
-              </button>
-            </form>
-
-            <div className="sc-coach-advance-group">
-              {!hasNextStep ? (
+                ) : null}
                 <button
                   type="button"
-                  className="sc-btn"
-                  onClick={() => onJumpToTab('storyboard')}
+                  className="sc-btn sc-btn--pill"
+                  onClick={() => void onOpenGeminiTab(activeConversationLink)}
                 >
-                  <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{isZh ? '去分镜看台' : 'Open Storyboard'}</span>
+                  <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '打开 Gemini 页面查看' : 'Open Gemini Tab'}</span>
                 </button>
-              ) : null}
-
-              <button
-                type="button"
-                className="sc-btn sc-btn--primary sc-coach-advance-btn"
-                disabled={advancingBusy}
-                onClick={() => void handleAdvanceStep()}
-              >
-                {advancingBusy ? (
-                  <RefreshCw
-                    size={14}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className="sc-icon-spin"
-                  />
-                ) : isReviewingPastCompleted || hasNextStep ? (
-                  <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Film size={14} strokeWidth={1.75} aria-hidden="true" />
-                )}
-                <span>
-                  {isReviewingPastCompleted && latestActiveStep
-                    ? isZh
-                      ? `返回当前工位 Step ${latestActiveStep.stepNumber}`
-                      : `Return to Step ${latestActiveStep.stepNumber}`
-                    : allStepsCompleted
-                      ? isZh
-                        ? '全流程已完成 · 去导出成片'
-                        : 'All Done · Export Final Cut'
-                      : hasNextStep
-                        ? isZh
-                          ? `✓ 拍板本步 → 秒进第 ${activeStep.stepNumber + 1} 步`
-                          : `✓ Approve → Step ${activeStep.stepNumber + 1}`
-                        : isZh
-                          ? '收官确认 → 去分镜 / 导出成片'
-                          : 'Complete & Export Final Cut'}
-                </span>
-              </button>
+              </div>
             </div>
-          </div>
+          ) : isInitFailed ? (
+            <div
+              className="sc-coach-copilot-bar sc-coach-copilot-bar--bootstrapping"
+              role="region"
+              aria-label={isZh ? '恢复导演规划' : 'Recover director plan'}
+            >
+              <div className="sc-coach-bootstrap-status">
+                <AlertCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {isZh
+                    ? '可直接从网页 Gemini 吸取已生成内容，或重试 / 切换本机秒速生成'
+                    : 'Adopt existing output from Gemini Web, retry, or generate locally'}
+                </span>
+              </div>
+              <div className="sc-coach-advance-group">
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--primary sc-btn--pill"
+                  disabled={adoptingPageBusy || retryingInitMode !== null}
+                  onClick={() => void handleAdoptPageReply()}
+                >
+                  {adoptingPageBusy ? (
+                    <RefreshCw
+                      size={13}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-icon-spin"
+                    />
+                  ) : (
+                    <Download size={13} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{isZh ? '从 Gemini 页面一键吸取' : 'Adopt from Gemini Tab'}</span>
+                </button>
+
+                {onRetryInit ? (
+                  <>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--pill"
+                      disabled={adoptingPageBusy || retryingInitMode !== null}
+                      onClick={() => void handleRetryInitAction(true)}
+                    >
+                      {retryingInitMode === 'gemini' ? (
+                        <RefreshCw
+                          size={13}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-icon-spin"
+                        />
+                      ) : (
+                        <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>{isZh ? '重试网页 Gemini' : 'Retry Gemini'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--ghost sc-btn--pill"
+                      disabled={adoptingPageBusy || retryingInitMode !== null}
+                      onClick={() => void handleRetryInitAction(false)}
+                    >
+                      {retryingInitMode === 'local' ? (
+                        <RefreshCw
+                          size={13}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="sc-icon-spin"
+                        />
+                      ) : (
+                        <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span>{isZh ? '本机秒速生成' : 'Generate Locally'}</span>
+                    </button>
+                  </>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--ghost sc-btn--pill"
+                  onClick={() => void onOpenGeminiTab(activeConversationLink)}
+                >
+                  <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '打开 Gemini' : 'Open Gemini'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="sc-coach-copilot-bar">
+              <form className="sc-coach-ask-form" onSubmit={(e) => void handleAsk(e)}>
+                <input
+                  className="sc-input sc-coach-ask-input"
+                  value={askInput}
+                  onChange={(e) => setAskInput(e.target.value)}
+                  placeholder={
+                    hasHostAgent
+                      ? isZh
+                        ? `输入本步修改想法，一键直发 ${agentHostName ?? 'AI'} 或异步发给 Gemini…`
+                        : `Type instructions for ${agentHostName ?? 'AI'} or async Gemini…`
+                      : isZh
+                        ? '输入本步修改想法，按回车异步发给网页 Gemini 推演…'
+                        : 'Type revisions for this step to send to Gemini Web…'
+                  }
+                />
+                {hasHostAgent ? (
+                  <button
+                    type="button"
+                    className="sc-btn"
+                    onClick={handleSendToAntigravity}
+                    title={
+                      isZh
+                        ? `零超时直接发往 ${agentHostName ?? 'AI'} 总导演会话修改本地工程`
+                        : `Send directly to ${agentHostName ?? 'AI'} host conversation`
+                    }
+                  >
+                    <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? `发给 ${agentHostName ?? 'AI'}` : `Ask ${agentHostName ?? 'AI'}`}</span>
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  className={`sc-btn${hasHostAgent ? ' sc-btn--ghost' : ''}`}
+                  disabled={!askInput.trim() || askingBusy || advancingBusy}
+                >
+                  {askingBusy ? (
+                    <RefreshCw
+                      size={13}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-icon-spin"
+                    />
+                  ) : (
+                    <Send size={13} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{isZh ? '异步发 Gemini' : 'Async Gemini'}</span>
+                </button>
+              </form>
+
+              <div className="sc-coach-advance-group">
+                {!hasNextStep ? (
+                  <button
+                    type="button"
+                    className="sc-btn"
+                    onClick={() => onJumpToTab('storyboard')}
+                  >
+                    <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{isZh ? '去分镜看台' : 'Open Storyboard'}</span>
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--primary sc-coach-advance-btn"
+                  disabled={advancingBusy}
+                  onClick={() => void handleAdvanceStep()}
+                >
+                  {advancingBusy ? (
+                    <RefreshCw
+                      size={14}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="sc-icon-spin"
+                    />
+                  ) : isReviewingPastCompleted || hasNextStep ? (
+                    <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Film size={14} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>
+                    {isReviewingPastCompleted && latestActiveStep
+                      ? isZh
+                        ? `返回当前工位 Step ${latestActiveStep.stepNumber}`
+                        : `Return to Step ${latestActiveStep.stepNumber}`
+                      : allStepsCompleted
+                        ? isZh
+                          ? '全流程已完成 · 去导出成片'
+                          : 'All Done · Export Final Cut'
+                        : hasNextStep
+                          ? isZh
+                            ? `✓ 拍板本步 → 秒进第 ${activeStep.stepNumber + 1} 步`
+                            : `✓ Approve → Step ${activeStep.stepNumber + 1}`
+                          : isZh
+                            ? '收官确认 → 去分镜 / 导出成片'
+                            : 'Complete & Export Final Cut'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>

@@ -339,11 +339,36 @@ export async function initCoachSessionApi(
     preferGeminiWeb?: boolean;
     conversationUrl?: string;
     newChat?: boolean;
+    async?: boolean;
   },
 ): Promise<GeminiCoachSession> {
   const epId = payload.episodeId ?? 'ep01';
   const raw = await requestJson<unknown>(
     `/api/projects/${encodeURIComponent(projectId)}/coach/init`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return normalizeGeminiCoachSession(raw, projectId, epId);
+}
+
+export async function adoptCoachPageReplyApi(
+  projectId: string,
+  payload: {
+    episodeId?: string;
+    conversationUrl?: string;
+    rawMarkdown?: string;
+    shotCount?: number;
+    genre?: string;
+    filmStockPrompt?: string;
+    hook?: string;
+    twist?: string;
+  } = {},
+): Promise<GeminiCoachSession> {
+  const epId = payload.episodeId ?? 'ep01';
+  const raw = await requestJson<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/coach/adopt-page-reply`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -776,50 +801,92 @@ export async function updateEpisodeBgmSettingsApi(
   return normalizeStoryboard(raw, episodeId);
 }
 
+import {
+  detectHostEnv,
+  getAgentHostName,
+  hasAgentChatHost,
+  isEmbeddedInCindy,
+  type StageCutHostEnv,
+} from '../../runtimeEnv';
+
+export { detectHostEnv, getAgentHostName, hasAgentChatHost, isEmbeddedInCindy, type StageCutHostEnv };
+
 export function isEmbeddedInAntigravity(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('embed') === 'antigravity' || window.parent !== window;
-  } catch {
-    return false;
-  }
+  return detectHostEnv() === 'antigravity';
 }
 
-export function sendInstructionToAntigravityHost(text: string, openNewConversation = false): boolean {
+export function sendInstructionToAgentHost(text: string, openNewConversation = false): boolean {
   if (typeof window === 'undefined' || window.parent === window) {
     return false;
   }
+  const env = detectHostEnv();
+  if (env !== 'antigravity' && env !== 'cindy') {
+    return false;
+  }
   try {
-    window.parent.postMessage(
-      {
-        type: 'stagecut:agy_send_message',
-        text,
-        openNewConversation,
-      },
-      '*',
-    );
+    if (env === 'cindy') {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:host_send_message',
+          host: 'cindy',
+          text,
+          openNewConversation,
+        },
+        '*',
+      );
+    } else {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:agy_send_message',
+          host: 'antigravity',
+          text,
+          openNewConversation,
+        },
+        '*',
+      );
+    }
     return true;
   } catch {
     return false;
   }
 }
 
-export function attachContextToAntigravityHost(label: string, text: string): boolean {
+export const sendInstructionToAntigravityHost = sendInstructionToAgentHost;
+
+export function attachContextToAgentHost(label: string, text: string): boolean {
   if (typeof window === 'undefined' || window.parent === window) {
     return false;
   }
+  const env = detectHostEnv();
+  if (env !== 'antigravity' && env !== 'cindy') {
+    return false;
+  }
   try {
-    window.parent.postMessage(
-      {
-        type: 'stagecut:agy_update_context',
-        label,
-        text,
-      },
-      '*',
-    );
+    if (env === 'cindy') {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:host_update_context',
+          host: 'cindy',
+          label,
+          text,
+        },
+        '*',
+      );
+    } else {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:agy_update_context',
+          host: 'antigravity',
+          label,
+          text,
+        },
+        '*',
+      );
+    }
     return true;
   } catch {
     return false;
   }
 }
+
+export const attachContextToAntigravityHost = attachContextToAgentHost;

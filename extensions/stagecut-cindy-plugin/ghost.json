@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 3,
+  "id": "stagecut",
+  "name": "StageCut 导演台",
+  "description": "开源本地 AI 影视与短剧导演工作台：在 Cindy 中以左侧导航全局工作台与任务右侧分屏直连本机 StageCut 引擎，查看剧集进度并协作编剧、出图与交付成片。",
+  "whenToUse": "需要制作 AI 短剧或影视短片、打开 StageCut 导演工作台、查看本地剧集列表与分镜进度、读取剧集设定与蓝图包、检查待处理 AI 任务队列，或唤醒本机 StageCut 引擎时找我",
+  "icon": "assets/icon.png",
+  "readme": {
+    "en": "README.md",
+    "zh-CN": "README.zh-CN.md"
+  },
+  "version": "1.0.0",
+  "minCindyVersion": "0.1.150",
+  "entry": "main.js",
+  "launch": "on-demand",
+  "command": "stagecut",
+  "network": {
+    "hosts": [
+      "http://127.0.0.1:3210",
+      "stagecut.localhost"
+    ]
+  },
+  "preview": {
+    "hosts": ["127.0.0.1"]
+  },
+  "agent": {
+    "tasks": true,
+    "targets": true
+  },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 120
+  },
+  "manual": {
+    "items": [
+      {
+        "dir": "manual/stagecut-director",
+        "name": "stagecut-director",
+        "description": "StageCut 跨模型总导演工作流、双 UI 入口分工与生图路由策略（Cindy media / Chrome 四端扩展 / 本地 ComfyUI）"
+      }
+    ]
+  },
+  "tools": [
+    {
+      "name": "get_studio_state",
+      "description": "读取本机 StageCut 引擎在线状态、运行模式、剧集库路径、FFmpeg/GPU/uv/四端扩展自检结果以及剧集海报墙总览。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "可选：优先聚焦的剧集 ID，省略时汇总全部剧集与最近活跃工程。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "open_stagecut",
+      "description": "确保本机 StageCut 引擎在线并在 Cindy 中打开 StageCut 导演工作台界面，支持聚焦指定剧集或海报墙，也支持退回到 Cindy 原生预览标签页。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "可选：打开后默认聚焦的剧集 ID。"
+          },
+          "view": {
+            "type": "string",
+            "enum": ["studio", "library"],
+            "description": "可选：打开导演工作台 (studio) 或剧集海报墙 (library)。"
+          },
+          "useNativePreview": {
+            "type": "boolean",
+            "description": "可选：为 true 时使用 Cindy 右侧栏原生 preview 浏览器页签打开作为退路。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_projects",
+      "description": "列出本机 StageCut 剧集库中的全部剧集，包含画幅、分集数、封面地址、制作进度百分比与缺失项诊断列表。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_project_bundle",
+      "description": "读取指定剧集的制片档案包摘要：包含剧集元数据、角色与场景设定集 (bible)、剧情蓝图 (story_blueprint) 与指定分集的分镜列表 (storyboard)。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "必填：剧集 ID（可先调用 list_projects 获取）。"
+          },
+          "episodeId": {
+            "type": "string",
+            "description": "可选：分集 ID，缺省使用剧集默认分集（如 ep01）。"
+          }
+        },
+        "required": ["projectId"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_pending_queue",
+      "description": "查看指定剧集或全部剧集中状态为 pending / processing 的 AI 任务队列（含角色定妆、四视图、场景概念、分镜首尾帧与连戏审核任务）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "可选：指定剧集 ID；省略时汇总所有剧集的待处理任务。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ensure_studio_running",
+      "description": "检测本机 127.0.0.1:3210 StageCut 引擎是否在线；若离线则按插件设置或常见桌面安装位置唤醒本机 StageCut.exe 并等待就绪。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_dispatch_targets",
+      "description": "供 StageCut 全局视图页面读取当前 Cindy 可用的派活目标（项目、任务与伙伴）。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dispatch_global_instruction",
+      "description": "供 StageCut 全局视图页面向 Cindy 投递导演修改或生图指令：可投递至选定项目/任务/伙伴，或新建一条可见普通任务执行。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "要发送给 AI 的具体导演指令正文。"
+          },
+          "title": {
+            "type": "string",
+            "description": "可选：新建任务时使用的简短标题。"
+          },
+          "targetKind": {
+            "type": "string",
+            "enum": ["new", "project", "task", "bot"],
+            "description": "投递模式：new 新建普通任务，或投递给指定 project/task/bot。"
+          },
+          "targetId": {
+            "type": "string",
+            "description": "当 targetKind 为 project/task/bot 时的目标 ID。"
+          },
+          "requestKey": {
+            "type": "string",
+            "description": "本次派活的幂等请求键。"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "open_native_preview",
+      "description": "供 StageCut 页面一键退回 Cindy 原生右侧栏浏览器预览打开本机 StageCut 地址。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "可选：要打开的剧集 ID。"
+          },
+          "view": {
+            "type": "string",
+            "enum": ["studio", "library"],
+            "description": "可选：打开导演工作台或海报墙。"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "mcpApps": {
+    "ui": {
+      "resources": [
+        {
+          "uri": "ui://stagecut/studio",
+          "file": "ui/studio.html",
+          "prefersBorder": false,
+          "csp": {
+            "frameDomains": ["http://stagecut.localhost:3210"],
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      ],
+      "tools": {
+        "open_stagecut": {
+          "resourceUri": "ui://stagecut/studio",
+          "visibility": ["model", "app"]
+        },
+        "get_studio_state": {
+          "visibility": ["model", "app"]
+        },
+        "list_projects": {
+          "visibility": ["model", "app"]
+        },
+        "get_project_bundle": {
+          "visibility": ["model", "app"]
+        },
+        "get_pending_queue": {
+          "visibility": ["model", "app"]
+        },
+        "ensure_studio_running": {
+          "visibility": ["model", "app"]
+        },
+        "list_dispatch_targets": {
+          "visibility": ["app"]
+        },
+        "dispatch_global_instruction": {
+          "visibility": ["app"]
+        },
+        "open_native_preview": {
+          "visibility": ["app"]
+        }
+      }
+    },
+    "host": {
+      "views": [
+        {
+          "id": "studio-global",
+          "title": "StageCut 导演台",
+          "resourceUri": "ui://stagecut/studio",
+          "scope": "global"
+        },
+        {
+          "id": "studio-task",
+          "title": "StageCut 分屏",
+          "resourceUri": "ui://stagecut/studio",
+          "scope": "task"
+        }
+      ],
+      "contributions": [
+        {
+          "id": "nav-stagecut",
+          "title": "StageCut 导演台",
+          "position": "sidebar.navigation",
+          "view": "studio-global",
+          "icon": "puzzle"
+        },
+        {
+          "id": "composer-stagecut",
+          "title": "StageCut 分屏",
+          "position": "composer.toolbar",
+          "view": "studio-task"
+        },
+        {
+          "id": "header-stagecut",
+          "title": "StageCut",
+          "position": "session.header",
+          "view": "studio-task"
+        }
+      ],
+      "capabilities": ["context"],
+      "settings": [
+        {
+          "id": "executable_path",
+          "title": "StageCut 桌面端路径（选填）",
+          "description": "留空时自动检测常见安装目录中的 StageCut.exe；若使用便携版，可填写便携版 StageCut-Portable-*.exe 的完整路径用于自动唤醒。",
+          "type": "string",
+          "default": "",
+          "maxLength": 1024
+        },
+        {
+          "id": "default_open_view",
+          "title": "默认打开视图",
+          "description": "打开 StageCut 入口时默认进入当前剧集导演台还是全部剧集海报墙。",
+          "type": "string",
+          "default": "studio",
+          "options": [
+            { "label": "当前剧集导演台", "value": "studio" },
+            { "label": "全部剧集海报墙", "value": "library" }
+          ]
+        }
+      ]
+    }
+  }
+}

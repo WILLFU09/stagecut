@@ -86,6 +86,7 @@ import type { CabinTab } from '../storyboard/ShotRefinementCabin';
 import {
   advanceStoryPhaseApi,
   generateStoryBlueprintApi,
+  getAgentHostName,
   ideateStoryWithGeminiApi,
   importGeminiBlueprintApi,
   initCoachSessionApi,
@@ -584,9 +585,10 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
         preferGeminiWeb,
         conversationUrl: preferGeminiWeb && !shouldStartNewChat ? inheritedChatUrl : undefined,
         newChat: shouldStartNewChat,
+        async: preferGeminiWeb,
       });
 
-      // Mark committed IMMEDIATELY after initCoachSessionApi returns 201:
+      // Mark committed IMMEDIATELY after initCoachSessionApi returns 201/202:
       // any subsequent UI refresh/GET error must NEVER roll back or delete this project!
       sessionCommitted = true;
 
@@ -602,18 +604,24 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       seenPitchTitlesRef.current = [];
       ideationSeedRef.current = '';
 
+      const isAsyncPlanning = createdSession.initStatus === 'planning';
+
       if (newlyCreatedProject && onLaunchpadCoachReady) {
         setLaunchpadTitle('');
         try {
           await onLaunchpadCoachReady(newlyCreatedProject, createdSession);
           onNotify(
-            preferGeminiWeb
+            isAsyncPlanning
               ? isZh
-                ? `已连线网页 Gemini 创建《${newlyCreatedProject.title}》并开启 Step 1`
-                : `Created "${newlyCreatedProject.title}" live with Gemini Web`
-              : isZh
-                ? `已创建《${newlyCreatedProject.title}》并开启逐步导演讲义台`
-                : `Created "${newlyCreatedProject.title}" and opened Step-by-Step Coach`,
+                ? `已创建《${newlyCreatedProject.title}》并进入工位，后台正实时接收网页 Gemini 规划（可自由切页不会中断）`
+                : `Created "${newlyCreatedProject.title}" — Gemini Web is planning in background`
+              : preferGeminiWeb
+                ? isZh
+                  ? `已连线网页 Gemini 创建《${newlyCreatedProject.title}》并开启 Step 1`
+                  : `Created "${newlyCreatedProject.title}" live with Gemini Web`
+                : isZh
+                  ? `已创建《${newlyCreatedProject.title}》并开启逐步导演讲义台`
+                  : `Created "${newlyCreatedProject.title}" and opened Step-by-Step Coach`,
           );
         } catch {
           // Project & coach session are safely persisted on disk; keep project intact and mount session directly.
@@ -627,13 +635,17 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       } else {
         onCoachSessionChange?.(createdSession);
         onNotify(
-          preferGeminiWeb
+          isAsyncPlanning || (preferGeminiWeb && typeof createdSession.streamingStepNumber === 'number')
             ? isZh
-              ? '网页 Gemini 已为您定制好专属逐步导演方案，正在讲授 Step 1'
-              : 'Gemini Web customized your step-by-step director plan'
-            : isZh
-              ? '已为您生成全套逐步导演讲义与动作卡'
-              : 'Step-by-step director coach desk is ready',
+              ? '已派发网页 Gemini 在后台重建拍摄方案，完成后自动同步（现有进度不受影响）'
+              : 'Gemini Web is rebuilding your plan in the background'
+            : preferGeminiWeb
+              ? isZh
+                ? '网页 Gemini 已为您定制好专属逐步导演方案，正在讲授 Step 1'
+                : 'Gemini Web customized your step-by-step director plan'
+              : isZh
+                ? '已为您生成全套逐步导演讲义与动作卡'
+                : 'Step-by-step director coach desk is ready',
         );
       }
     } catch (err) {
@@ -755,10 +767,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
       await navigator.clipboard.writeText(promptText).catch(() => undefined);
     }
     triggerFlash('antigravity_copy');
+    const hostName = getAgentHostName();
     onNotify(
-      isZh
-        ? '已复制共创口令！粘贴发送给 Antigravity 后页面将实时自动刷新'
-        : 'Prompt copied! Send to Antigravity for live WebSocket co-writing',
+      hostName
+        ? isZh
+          ? `已复制共创口令！粘贴发给 ${hostName} 后页面将实时自动刷新`
+          : `Prompt copied! Send to ${hostName} for live WebSocket co-writing`
+        : isZh
+          ? '已复制 AI 共创口令！粘贴发给你的 AI 助手即可协作编剧并实时回写工程'
+          : 'Co-write prompt copied! Paste into your AI assistant to collaborate live',
     );
   };
 
@@ -1497,6 +1514,15 @@ export const StoryStudioView: React.FC<StoryStudioViewProps> = ({
             aspectRatio={aspectRatio}
             fps={fps}
             session={activeCoachSession}
+            isBootstrapping={!coachSession && Boolean(optimisticStreamingSession)}
+            onRetryInit={(useGemini) =>
+              handleStartCoachSession(useGemini, true, {
+                premise: activeCoachSession.rawPremise || draftBp?.rawPremise || premiseInput,
+                genre: activeCoachSession.genre || selectedGenre,
+                filmStockPrompt: activeCoachSession.filmStockPrompt || selectedFilmStock,
+                shotCount: selectedShotCount,
+              })
+            }
             blueprint={draftBp ?? blueprint}
             streaming={streamingCoach}
             bridgeStatus={bridgeStatus}

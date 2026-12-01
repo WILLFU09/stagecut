@@ -478,7 +478,9 @@ async function resolveRefAudioAbsPath(
     ? [trimmed]
     : [
         path.join(projectStore.getProjectDir(projectId), ...trimmed.replace(/\\/g, '/').split('/')),
-        path.resolve(projectStore.REPO_ROOT, trimmed),
+        path.resolve(projectStore.getDataRoot(), trimmed),
+        path.resolve(projectStore.getResourcesRoot(), trimmed),
+        path.resolve(projectStore.getAppRoot(), trimmed),
       ];
 
   for (const cand of candidates) {

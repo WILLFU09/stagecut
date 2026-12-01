@@ -88,14 +88,6 @@ function rawHttpGetStatus(port: number, rawPath: string): Promise<number> {
   });
 }
 
-async function readIfExists(filePath: string): Promise<string | null> {
-  try {
-    return await fs.readFile(filePath, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 async function sleep(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
@@ -103,7 +95,8 @@ async function sleep(ms: number): Promise<void> {
 async function main(): Promise<void> {
   console.log('[SmokeTest] Booting StageCut isolated 11/11 full-stack server on ephemeral port...');
 
-  // Strictly isolate both local projects root AND Google Drive sync root BEFORE importing server/projectStore
+  // Keep settings isolated too: other running studios may read them between smoke-test steps.
+  const isolatedDataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'stagecut-smoke-data-'));
   const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'stagecut-smoke-root-'));
   const isolatedGdriveRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'stagecut-smoke-gdrive-'));
   process.env.STAGECUT_PROJECTS_ROOT = isolatedRoot;
@@ -114,6 +107,7 @@ async function main(): Promise<void> {
     import('../src/server/index'),
     import('../src/server/services/projectStore'),
   ]);
+  projectStore.configureRuntimePaths({ dataRoot: isolatedDataRoot });
 
   assert.equal(
     path.resolve(projectStore.getProjectsRoot()),
@@ -121,7 +115,6 @@ async function main(): Promise<void> {
     'STAGECUT_PROJECTS_ROOT must strictly isolate storage root',
   );
 
-  const origSettingsRaw = await readIfExists(projectStore.SETTINGS_FILE);
   const smokeProjectId = `smoke-e2e-${Date.now().toString(36)}`;
   const smokeProjectDir = projectStore.getProjectDir(smokeProjectId);
   const tempWatchDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stagecut-smoke-watch-'));
@@ -1491,9 +1484,12 @@ async function main(): Promise<void> {
 
     const savedProjectsEnv = process.env.STAGECUT_PROJECTS_ROOT;
     const savedGdriveEnv = process.env.STAGECUT_GDRIVE_SYNC_ROOT;
+    const savedDataEnv = process.env.STAGECUT_DATA_ROOT;
     try {
       delete process.env.STAGECUT_PROJECTS_ROOT;
       delete process.env.STAGECUT_GDRIVE_SYNC_ROOT;
+      delete process.env.STAGECUT_DATA_ROOT;
+      projectStore.configureRuntimePaths({ runtimeMode: 'web-prod' });
 
       const defaultLocalProjects = projectStore.getDefaultProjectsRoot();
       assert.equal(
@@ -1532,6 +1528,8 @@ async function main(): Promise<void> {
       if (savedGdriveEnv !== undefined) {
         process.env.STAGECUT_GDRIVE_SYNC_ROOT = savedGdriveEnv;
       }
+      if (savedDataEnv !== undefined) process.env.STAGECUT_DATA_ROOT = savedDataEnv;
+      projectStore.configureRuntimePaths({ dataRoot: isolatedDataRoot });
     }
 
     const delCnRes = await jsonFetch<{ ok: boolean; deletedId: string }>(
@@ -1553,26 +1551,15 @@ async function main(): Promise<void> {
       '[SmokeTest] 11/11 Explicit Google Drive Sync, Incremental Skip, Colab Pull & Open Folder OK',
     );
   } finally {
-    // Shut down server & file watchers cleanly
-    for (const client of ctx.wss.clients) {
-      client.terminate();
-    }
-    ctx.wss.close();
-    ctx.httpServer.closeAllConnections?.();
-    await new Promise<void>((resolve) => ctx.httpServer.close(() => resolve()));
-    await sleep(500);
+    assert.ok(ctx.close);
+    await ctx.close();
 
     // Ensure zero leftover temporary directories or settings mutations
     await fs.rm(tempWatchDir, { recursive: true, force: true }).catch(() => undefined);
     await fs.rm(isolatedRoot, { recursive: true, force: true }).catch(() => undefined);
     await fs.rm(isolatedGdriveRoot, { recursive: true, force: true }).catch(() => undefined);
 
-    if (origSettingsRaw === null) {
-      await fs.rm(projectStore.SETTINGS_FILE, { force: true }).catch(() => undefined);
-      await fs.rmdir(projectStore.CONFIG_ROOT).catch(() => undefined);
-    } else {
-      await fs.writeFile(projectStore.SETTINGS_FILE, origSettingsRaw, 'utf8');
-    }
+    await fs.rm(isolatedDataRoot, { recursive: true, force: true });
   }
 
   console.log('[SmokeTest] ALL 11 END-TO-END CHECKS PASSED CLEANLY!');

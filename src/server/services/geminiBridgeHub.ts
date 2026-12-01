@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import path from 'node:path';
 import { WebSocket, type RawData, type WebSocketServer } from 'ws';
 import type {
   CoachTargetRole,
@@ -12,7 +11,7 @@ import type {
   WsMessage,
 } from '../../shared/types';
 import type { ServerContext } from '../index';
-import { REPO_ROOT } from './projectStore';
+import { getExtensionDirPath } from './projectStore';
 
 export interface GeminiAttachmentPayload {
   fileName: string;
@@ -152,8 +151,6 @@ const CONNECTOR_LABELS_ZH: Record<ExternalConnectorId, string> = {
   colab: 'Google Colab 算力',
 };
 
-const EXTENSION_DIR_PATH = path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge');
-
 const attachedWss = new WeakSet<WebSocketServer>();
 let activeContext: ServerContext | null = null;
 let activeBridgeSocket: WebSocket | null = null;
@@ -193,7 +190,7 @@ let bridgeStatus: GeminiBridgeStatus = {
   colabTabOpen: false,
   colabReady: false,
   colabRuntimeState: 'idle',
-  extensionDirPath: EXTENSION_DIR_PATH,
+  extensionDirPath: getExtensionDirPath(),
   busy: false,
   updatedAt: new Date().toISOString(),
 };
@@ -426,7 +423,7 @@ export function getBridgeStatus(): GeminiBridgeStatus {
     busy: anyBusy,
     connectors,
     activeJobs: listConnectorJobs().slice(0, 12),
-    extensionDirPath: EXTENSION_DIR_PATH,
+    extensionDirPath: getExtensionDirPath(),
   };
 }
 
@@ -727,6 +724,16 @@ function handleBridgeMessage(rawData: RawData): void {
     const requestId = asOptionalString(parsed.requestId) ?? '';
     const statusText = asOptionalString(parsed.statusText) ?? asOptionalString(parsed.message);
     const thinking = parsed.thinking === true || msgType === 'bridge:thinking_heartbeat';
+    const conversationUrl = asOptionalString(parsed.conversationUrl);
+    if (conversationUrl) {
+      bridgeStatus = {
+        ...bridgeStatus,
+        activeConversationUrl: conversationUrl,
+        updatedAt: new Date().toISOString(),
+      };
+      const pending = requestId ? pendingPromptRpcs.get(requestId) : undefined;
+      pending?.onStreamDelta?.({ markdown: '', conversationUrl });
+    }
     if (requestId) {
       refreshRpcInactivityById(requestId, statusText, thinking);
     }
@@ -1188,27 +1195,37 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
   }, 20_000);
   pingIntervalTimer.unref?.();
 
+  ctx.registerCleanup?.(() => {
+    shutdownGeminiBridgeHub();
+  });
+
   ctx.httpServer.once('close', () => {
-    if (pingIntervalTimer) {
-      clearInterval(pingIntervalTimer);
-      pingIntervalTimer = null;
-    }
-    rejectAllPendingRpcs('StageCut server shutting down');
-    if (activeBridgeSocket && activeBridgeSocket.readyState === WebSocket.OPEN) {
-      try {
-        activeBridgeSocket.close();
-      } catch {
-        // ignore close error on shutdown
-      }
+    shutdownGeminiBridgeHub();
+  });
+}
+
+export function shutdownGeminiBridgeHub(): void {
+  if (pingIntervalTimer) {
+    clearInterval(pingIntervalTimer);
+    pingIntervalTimer = null;
+  }
+  rejectAllPendingRpcs('StageCut server shutting down');
+  if (activeBridgeSocket) {
+    try {
+      activeBridgeSocket.terminate();
+    } catch {
+      // Ignore socket close error during shutdown
     }
     activeBridgeSocket = null;
-    bridgeStatus = {
-      ...bridgeStatus,
-      connected: false,
-      busy: false,
-      updatedAt: new Date().toISOString(),
-    };
-  });
+  }
+  activeSocketHandshaked = false;
+  activeContext = null;
+  bridgeStatus = {
+    ...bridgeStatus,
+    connected: false,
+    busy: false,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export const MIN_ISOLATED_NEW_CHAT_EXT_VERSION = '2.3.8';
@@ -1245,9 +1262,10 @@ export async function sendPromptToGeminiWeb(
   }
 
   const requestId = randomUUID();
-  // Generous default window + refreshed continuously by Thinking heartbeats
-  const timeoutMs = Math.max(20_000, opts.timeoutMs ?? (opts.expectImage ? 180_000 : 150_000));
-  const hardTimeoutMs = Math.max(timeoutMs * 2.5, 360_000);
+  // Generous inactivity window (continuously refreshed by Thinking heartbeats & live stream chunks)
+  // plus a 15-minute hard ceiling so deep-thinking Ultra/Carbon models are never cut off mid-stream.
+  const timeoutMs = Math.max(20_000, opts.timeoutMs ?? (opts.expectImage ? 180_000 : 120_000));
+  const hardTimeoutMs = Math.max(timeoutMs * 6, 900_000);
 
   return new Promise<GeminiWebTurnResult>((resolve, reject) => {
     const hardTimer = setTimeout(() => {

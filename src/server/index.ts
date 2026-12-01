@@ -10,6 +10,8 @@ import {
   isAspectRatio,
   type HardwareProfile,
   type LocalComputeSettings,
+  type RuntimeMode,
+  type SystemOpenPathTarget,
   type WsMessage,
 } from '../shared/types';
 import { STUDIO_DIRS } from '../shared/presets';
@@ -23,6 +25,11 @@ import {
 import { cascadeProjectAspectRatioChange } from './services/geminiCoachService';
 import { getCachedHardwareProfile, probeHardware } from './services/hardwareProfiler';
 import * as projectStore from './services/projectStore';
+import {
+  getSystemOverview,
+  openAllowedSystemPath,
+  SystemPathError,
+} from './services/systemOverviewService';
 
 export interface ServerContext {
   app: Express;
@@ -33,6 +40,8 @@ export interface ServerContext {
   projectStore: typeof projectStore;
   reconcileSyncHub?: () => Promise<void>;
   withPausedSyncHub?: <T>(fn: () => Promise<T>) => Promise<T>;
+  registerCleanup?: (fn: () => void | Promise<void>) => void;
+  close?: () => Promise<void>;
 }
 
 export type ServerExtensionRegistrar = (ctx: ServerContext) => void | Promise<void>;
@@ -67,6 +76,8 @@ export async function createStageCutServer(
 
   const app = express();
   const httpServer = http.createServer(app);
+  // Disable Node's default 5-minute requestTimeout on loopback so long local jobs (Demucs, FFmpeg, sync Gemini) never get dropped mid-flight.
+  httpServer.requestTimeout = 0;
   const wss = new WebSocketServer({ noServer: true });
 
   const bridgeSockets = new WeakSet<WebSocket>();
@@ -163,6 +174,53 @@ export async function createStageCutServer(
     cachedMediaStatic(req, res, next);
   });
 
+  const cleanupHandlers: Array<() => void | Promise<void>> = [];
+  let closingPromise: Promise<void> | null = null;
+
+  const registerCleanup = (fn: () => void | Promise<void>): void => {
+    cleanupHandlers.push(fn);
+  };
+
+  const closeServer = async (): Promise<void> => {
+    if (closingPromise) return closingPromise;
+    closingPromise = (async () => {
+      for (const fn of [...cleanupHandlers].reverse()) {
+        try {
+          await fn();
+        } catch {
+          // Best-effort cleanup during shutdown
+        }
+      }
+      for (const client of wss.clients) {
+        try {
+          client.terminate();
+        } catch {
+          // Ignore individual client terminate errors
+        }
+      }
+      await new Promise<void>((resolve) => {
+        try {
+          wss.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+      if (httpServer.listening) {
+        await new Promise<void>((resolve) => {
+          const forceTimer = setTimeout(resolve, 2500);
+          forceTimer.unref?.();
+          httpServer.close(() => {
+            clearTimeout(forceTimer);
+            resolve();
+          });
+          httpServer.closeIdleConnections?.();
+          httpServer.closeAllConnections?.();
+        });
+      }
+    })();
+    return closingPromise;
+  };
+
   const ctx: ServerContext = {
     app,
     httpServer,
@@ -170,6 +228,8 @@ export async function createStageCutServer(
     broadcastWs,
     getHardwareProfile: probeHardware,
     projectStore,
+    registerCleanup,
+    close: closeServer,
   };
 
   // Attach Gemini Browser Bridge Hub before registering extensions
@@ -206,15 +266,75 @@ export async function createStageCutServer(
     '/api/health',
     wrapAsync(async (_req: Request, res: Response) => {
       const hw = getCachedHardwareProfile() ?? (await probeHardware());
+      const runtime = projectStore.getRuntimePaths();
       res.json({
         ok: true,
         status: 'ok',
         name: 'stagecut',
         version: '0.1.0',
+        runtimeMode: runtime.runtimeMode,
+        dataRoot: runtime.dataRoot,
+        projectsRoot: projectStore.getProjectsRoot(),
         hardwareTier: hw.tier,
         preferredEncoder: hw.preferredEncoder,
         timestamp: new Date().toISOString(),
       });
+    }),
+  );
+
+  app.get(
+    '/api/system/overview',
+    wrapAsync(async (_req: Request, res: Response) => {
+      const overview = await getSystemOverview(ctx.getHardwareProfile);
+      res.json(overview);
+    }),
+  );
+
+  app.post(
+    '/api/system/open-path',
+    wrapAsync(async (req: Request, res: Response) => {
+      const origin = req.get('origin');
+      if (origin && origin !== `${req.protocol}://${req.get('host')}`) {
+        res.status(403).json({ ok: false, error: 'Open folders from the local StageCut window.' });
+        return;
+      }
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const rawTarget = typeof body.target === 'string' ? body.target.trim() : '';
+      const validTargets: readonly SystemOpenPathTarget[] = [
+        'projectsRoot',
+        'dataRoot',
+        'extensionDir',
+        'downloadsDir',
+        'jianyingDraftRoot',
+        'googleDriveSyncDir',
+        'project',
+      ];
+      const target = validTargets.includes(rawTarget as SystemOpenPathTarget)
+        ? (rawTarget as SystemOpenPathTarget)
+        : undefined;
+      if (rawTarget && !target) {
+        res.status(400).json({ ok: false, error: `Unsupported target: ${rawTarget}` });
+        return;
+      }
+
+      try {
+        const result = await openAllowedSystemPath({
+          target,
+          projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
+          subDir: typeof body.subDir === 'string' ? body.subDir : undefined,
+          path: typeof body.path === 'string' ? body.path : undefined,
+        });
+        res.json(result);
+      } catch (err) {
+        if (err instanceof SystemPathError) {
+          res.status(err.statusCode).json({ ok: false, error: err.message });
+          return;
+        }
+        throw err;
+      }
     }),
   );
 
@@ -604,7 +724,7 @@ export async function createStageCutServer(
 
   // Frontend hosting: Vite middleware in dev, dist/client static SPA in --prod
   if (isProd) {
-    const clientDist = path.join(projectStore.REPO_ROOT, 'dist', 'client');
+    const clientDist = projectStore.getClientDistRoot();
     app.use(express.static(clientDist));
     app.get('*', async (req: Request, res: Response, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/media')) {
@@ -623,36 +743,137 @@ export async function createStageCutServer(
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      root: projectStore.REPO_ROOT,
+      root: projectStore.getAppRoot(),
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    registerCleanup(() => vite.close());
     app.use(vite.middlewares);
   }
 
   return ctx;
 }
 
-export async function startCliServer(): Promise<ServerContext> {
-  const port = Number.parseInt(process.env.PORT ?? '3210', 10) || 3210;
-  const host = process.env.HOST ?? '127.0.0.1';
-  const hw = await probeHardware();
-  const ctx = await createStageCutServer();
-
-  await new Promise<void>((resolve) => {
-    ctx.httpServer.listen(port, host, () => {
-      console.log(`[StageCut] Studio server listening on http://${host}:${port}`);
-      console.log(`[StageCut] ${hw.summaryEn}`);
-      resolve();
-    });
-  });
-
-  return ctx;
+export interface StartStageCutServerOptions extends CreateServerOptions {
+  host?: string;
+  port?: number;
+  runtimeMode?: RuntimeMode;
+  appRoot?: string;
+  resourcesRoot?: string;
+  extensionDirPath?: string;
+  clientDistRoot?: string;
+  dataRoot?: string;
+  projectsRoot?: string;
+  quiet?: boolean;
 }
 
-const currentFilePath = fileURLToPath(import.meta.url);
-const entryArgPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
-if (entryArgPath && path.normalize(currentFilePath) === path.normalize(entryArgPath)) {
+export interface StartedStageCutServer {
+  ctx: ServerContext;
+  host: string;
+  port: number;
+  url: string;
+  close: () => Promise<void>;
+}
+
+export async function startStageCutServer(
+  options: StartStageCutServerOptions = {},
+): Promise<StartedStageCutServer> {
+  if (
+    options.runtimeMode !== undefined ||
+    options.appRoot !== undefined ||
+    options.resourcesRoot !== undefined ||
+    options.extensionDirPath !== undefined ||
+    options.clientDistRoot !== undefined ||
+    options.dataRoot !== undefined ||
+    options.projectsRoot !== undefined
+  ) {
+    projectStore.configureRuntimePaths({
+      runtimeMode: options.runtimeMode,
+      appRoot: options.appRoot,
+      resourcesRoot: options.resourcesRoot,
+      extensionDirPath: options.extensionDirPath,
+      clientDistRoot: options.clientDistRoot,
+      dataRoot: options.dataRoot,
+      projectsRoot: options.projectsRoot,
+    });
+  }
+
+  const host = options.host ?? process.env.HOST ?? '127.0.0.1';
+  const requestedPort =
+    typeof options.port === 'number' && Number.isFinite(options.port) && options.port >= 0
+      ? options.port
+      : Number.parseInt(process.env.PORT ?? '3210', 10) || 3210;
+
+  const ctx = await createStageCutServer({ isProd: options.isProd });
+
+  const boundPort = await new Promise<number>((resolve, reject) => {
+    const onError = (err: Error): void => {
+      ctx.httpServer.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      ctx.httpServer.off('error', onError);
+      const addr = ctx.httpServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : requestedPort;
+      resolve(port);
+    };
+    ctx.httpServer.once('error', onError);
+    ctx.httpServer.once('listening', onListening);
+    ctx.httpServer.listen(requestedPort, host);
+  }).catch(async (error: unknown) => {
+    await ctx.close?.();
+    throw error;
+  });
+
+  const url = `http://${host}:${boundPort}`;
+
+  // Probe hardware asynchronously so desktop startup stays snappy
+  void probeHardware()
+    .then((hw) => {
+      if (!options.quiet) {
+        console.log(`[StageCut] ${hw.summaryEn}`);
+      }
+    })
+    .catch(() => undefined);
+
+  if (!options.quiet) {
+    console.log(`[StageCut] Studio server listening on ${url}`);
+  }
+
+  return {
+    ctx,
+    host,
+    port: boundPort,
+    url,
+    close: async () => {
+      await ctx.close?.();
+    },
+  };
+}
+
+export async function startCliServer(): Promise<ServerContext> {
+  const started = await startStageCutServer();
+  return started.ctx;
+}
+
+function isDirectCliEntry(): boolean {
+  // CJS bundle guard (when required by Electron desktop/main.cjs, require.main !== module)
+  if (typeof require !== 'undefined' && typeof module !== 'undefined') {
+    return require.main === module;
+  }
+  try {
+    if (typeof import.meta !== 'undefined' && typeof import.meta.url === 'string' && import.meta.url) {
+      const currentFilePath = fileURLToPath(import.meta.url);
+      const entryArgPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+      return Boolean(entryArgPath && path.normalize(currentFilePath) === path.normalize(entryArgPath));
+    }
+  } catch {
+    // Ignore
+  }
+  return false;
+}
+
+if (isDirectCliEntry()) {
   startCliServer().catch((err: unknown) => {
     console.error('[StageCut] Fatal server startup error:', err);
     process.exit(1);

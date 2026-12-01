@@ -31,6 +31,7 @@ import {
   openGeminiWebTab,
 } from '../services/geminiBridgeHub';
 import {
+  adoptCoachInitReply,
   advanceToNextCoachStep,
   askCoachInCurrentStep,
   CoachServiceError,
@@ -521,6 +522,7 @@ export function registerM6Story(ctx: ServerContext): void {
         return;
       }
 
+      const isAsync = body.async === true;
       const session = await initCoachSession(project.id, {
         episodeId: asOptionalString(body.episodeId),
         rawPremise,
@@ -533,8 +535,9 @@ export function registerM6Story(ctx: ServerContext): void {
           typeof body.preferGeminiWeb === 'boolean' ? body.preferGeminiWeb : undefined,
         conversationUrl: asOptionalString(body.conversationUrl),
         newChat: body.newChat === true,
+        async: isAsync,
       });
-      res.status(201).json(session);
+      res.status(isAsync && (session.initStatus === 'planning' || typeof session.streamingStepNumber === 'number') ? 202 : 201).json(session);
     } catch (err) {
       if (err instanceof CoachServiceError) {
         res.status(err.httpStatus).json({ error: err.message, code: err.code });
@@ -544,6 +547,39 @@ export function registerM6Story(ctx: ServerContext): void {
       res.status(500).json({ error: message });
     }
   });
+
+  app.post(
+    '/api/projects/:id/coach/adopt-page-reply',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const projectId = String(req.params.id ?? '');
+        const project = await projectStore.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: `Project not found: ${projectId}` });
+          return;
+        }
+        const body = asRecord(req.body);
+        const session = await adoptCoachInitReply(project.id, {
+          episodeId: asOptionalString(body.episodeId),
+          conversationUrl: asOptionalString(body.conversationUrl),
+          rawMarkdown: asOptionalString(body.rawMarkdown) ?? asOptionalString(body.markdown),
+          shotCount: asOptionalNumber(body.shotCount),
+          genre: asOptionalString(body.genre),
+          filmStockPrompt: asOptionalString(body.filmStockPrompt),
+          hook: asOptionalString(body.hook),
+          twist: asOptionalString(body.twist),
+        });
+        res.status(200).json(session);
+      } catch (err) {
+        if (err instanceof CoachServiceError) {
+          res.status(err.httpStatus).json({ error: err.message, code: err.code });
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(/not found/i.test(message) ? 404 : 500).json({ error: message });
+      }
+    },
+  );
 
   app.post('/api/projects/:id/coach/ask', async (req: Request, res: Response): Promise<void> => {
     try {

@@ -1,8 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { compute180DegreeRig, ROOM_PRESETS, STUDIO_DIRS } from '../../shared/presets';
 import {
   normalizeBible,
@@ -21,11 +21,44 @@ import {
   type StageLayout,
   type Storyboard,
 } from '../../shared/types';
+import {
+  configureRuntimePaths as configureBaseRuntimePaths,
+  getAppRoot,
+  getClientDistRoot,
+  getConfigRoot,
+  getDataRoot,
+  getExtensionDirPath,
+  getPythonToolsDir,
+  getResourcesRoot,
+  getRuntimeMode,
+  getRuntimePaths,
+  getSettingsFile,
+  type ResolvedRuntimePaths,
+  type RuntimePathsConfig,
+} from './runtimePaths';
 
-const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = path.resolve(CURRENT_DIR, '../../..');
-export const CONFIG_ROOT = path.join(REPO_ROOT, 'config');
-export const SETTINGS_FILE = path.join(CONFIG_ROOT, 'settings.json');
+export {
+  getAppRoot,
+  getClientDistRoot,
+  getConfigRoot,
+  getDataRoot,
+  getExtensionDirPath,
+  getPythonToolsDir,
+  getResourcesRoot,
+  getRuntimeMode,
+  getRuntimePaths,
+  getSettingsFile,
+  type ResolvedRuntimePaths,
+  type RuntimePathsConfig,
+};
+
+export let REPO_ROOT = getAppRoot();
+export let APP_ROOT = getAppRoot();
+export let RESOURCES_ROOT = getResourcesRoot();
+export let CLIENT_DIST_ROOT = getClientDistRoot();
+export let DATA_ROOT = getDataRoot();
+export let CONFIG_ROOT = getConfigRoot();
+export let SETTINGS_FILE = getSettingsFile();
 
 const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
 
@@ -73,7 +106,22 @@ export function getDefaultProjectsRoot(): string {
   if (envOverride) {
     return path.resolve(envOverride);
   }
-  return path.join(REPO_ROOT, 'projects');
+  return getRuntimePaths().defaultProjectsRoot;
+}
+
+export function configureRuntimePaths(
+  overrides: RuntimePathsConfig = {},
+): ResolvedRuntimePaths {
+  const resolved = configureBaseRuntimePaths(overrides);
+  REPO_ROOT = resolved.appRoot;
+  APP_ROOT = resolved.appRoot;
+  RESOURCES_ROOT = resolved.resourcesRoot;
+  CLIENT_DIST_ROOT = resolved.clientDistRoot;
+  DATA_ROOT = resolved.dataRoot;
+  CONFIG_ROOT = resolved.configRoot;
+  SETTINGS_FILE = resolved.settingsFile;
+  applyProjectsRoot(overrides.projectsRoot);
+  return resolved;
 }
 
 export function getDefaultGoogleDriveSyncRoot(): string {
@@ -316,7 +364,7 @@ export async function writeJsonAtomic(filePath: string, data: unknown): Promise<
   const dir = path.dirname(filePath);
   await ensureDirSafe(dir);
   const serialized = `${JSON.stringify(data, null, 2)}\n`;
-  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}`;
   await fs.writeFile(tempPath, serialized, 'utf8');
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -431,7 +479,7 @@ export function getEpisodeSlatesDir(projectId: string, episodeId: string): strin
 // ============================================================================
 
 export async function getSettings(): Promise<LocalComputeSettings> {
-  const raw = await readJsonSafe(SETTINGS_FILE);
+  const raw = await readJsonSafe(getSettingsFile());
   const settings = normalizeSettings(
     raw,
     getDefaultDownloadsDir(),
@@ -458,7 +506,7 @@ export async function saveSettings(
     getDefaultProjectsRoot(),
     getDefaultGoogleDriveSyncRoot(),
   );
-  await writeJsonAtomic(SETTINGS_FILE, merged);
+  await writeJsonAtomic(getSettingsFile(), merged);
   if (!process.env.STAGECUT_PROJECTS_ROOT?.trim() && merged.projectsRootDir?.trim()) {
     applyProjectsRoot(merged.projectsRootDir);
   } else {

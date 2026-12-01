@@ -17,6 +17,7 @@ import {
   type CoachTargetRole,
   type GeminiCoachSession,
   type MediaCandidate,
+  type ProjectMeta,
   type SeriesBible,
   type ShotItem,
   type StoryBeatItem,
@@ -47,7 +48,9 @@ export type CoachServiceErrorCode =
   | 'GEMINI_BRIDGE_BUSY'
   | 'GEMINI_TIMEOUT'
   | 'GEMINI_EMPTY_REPLY'
-  | 'GEMINI_EXTENSION_OUTDATED';
+  | 'GEMINI_EXTENSION_OUTDATED'
+  | 'GEMINI_SUBMIT_FAILED'
+  | 'GEMINI_NO_RESPONSE_START';
 
 export class CoachServiceError extends Error {
   readonly code: CoachServiceErrorCode;
@@ -81,14 +84,34 @@ function classifyGeminiBridgeError(err: unknown): CoachServiceError | null {
       '网页 Gemini 正在处理上一条指令，请等待当前回复结束后重试。',
     );
   }
+  if (/GEMINI_SUBMIT_HIDDEN_TAB|GEMINI_SUBMIT_FAILED/i.test(message)) {
+    return new CoachServiceError(
+      'GEMINI_SUBMIT_FAILED',
+      502,
+      '网页 Gemini 新标签页未能自动触发发送（可能被浏览器后台休眠或弹窗拦截），请切到 Chrome/Edge 查看 Gemini 页面后重试。',
+    );
+  }
+  if (/GEMINI_NO_RESPONSE_START|GEMINI_STREAM_STALLED/i.test(message)) {
+    return new CoachServiceError(
+      'GEMINI_NO_RESPONSE_START',
+      504,
+      '指令已送入网页 Gemini 但长时间未收到后续输出，可点击「从 Gemini 页面吸取结果」拉回已生成内容或重试。',
+    );
+  }
   if (/超过上限|超时|timed out|timeout/i.test(message)) {
     return new CoachServiceError(
       'GEMINI_TIMEOUT',
       504,
-      '网页 Gemini 响应超时，请稍后重试或切到 Gemini 页面确认生成状态。',
+      '网页 Gemini 响应超时，请稍后重试或直接点击「从 Gemini 页面吸取结果」拉回已生成内容。',
     );
   }
   return null;
+}
+
+const activeAsyncInitRunIds = new Map<string, string>();
+
+function getAsyncInitKey(projectId: string, episodeId: string): string {
+  return `${projectId}::${episodeId}`;
 }
 
 export interface InitCoachSessionOptions {
@@ -103,6 +126,8 @@ export interface InitCoachSessionOptions {
   conversationUrl?: string;
   /** When true, strictly start a fresh Gemini chat instead of reusing an existing conversation tab. */
   newChat?: boolean;
+  /** When true, return immediately with a persisted planning skeleton (202) and complete Gemini turn asynchronously. */
+  async?: boolean;
   /** Optional injection hooks for deterministic unit & fault-injection tests */
   sendPromptFn?: (
     opts: geminiBridgeHub.SendPromptToGeminiWebOptions,
@@ -112,6 +137,21 @@ export interface InitCoachSessionOptions {
   onBeforeCommitStageFn?: (
     stage: 'blueprint' | 'materialize' | 'session' | 'guide',
   ) => void | Promise<void>;
+}
+
+export interface AdoptCoachInitReplyOptions {
+  episodeId?: string;
+  conversationUrl?: string;
+  rawMarkdown?: string;
+  shotCount?: number;
+  genre?: string;
+  filmStockPrompt?: string;
+  hook?: string;
+  twist?: string;
+  pullPageAssetsFn?: (params: {
+    connector: 'gemini';
+    targetUrl?: string;
+  }) => Promise<geminiBridgeHub.PullPageAssetsResult>;
 }
 
 export interface AskCoachOptions {
@@ -560,6 +600,24 @@ async function restoreProjectTextSnapshot(snapshot: ProjectTextSnapshot): Promis
   }
 }
 
+const coachSessionWriteQueues = new Map<string, Promise<unknown>>();
+
+function withCoachWriteLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = coachSessionWriteQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(task);
+  const tracked = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  const cleanup = tracked.finally(() => {
+    if (coachSessionWriteQueues.get(key) === cleanup) {
+      coachSessionWriteQueues.delete(key);
+    }
+  });
+  coachSessionWriteQueues.set(key, cleanup);
+  return next;
+}
+
 export async function saveCoachSession(
   session: GeminiCoachSession,
   hooks?: {
@@ -567,59 +625,68 @@ export async function saveCoachSession(
     onBeforeGuideWrite?: () => void | Promise<void>;
   },
 ): Promise<GeminiCoachSession> {
-  const projectDir = projectStore.getProjectDir(session.projectId);
-  const colabDrivePath = await resolveExpectedColabDrivePath(session.projectId, projectDir);
-  const normalized = normalizeGeminiCoachSession(
-    {
-      ...session,
-      schemaVersion: SCHEMA_VERSION,
-      projectDiskPath: projectDir,
-      colabDrivePath,
-      updatedAt: new Date().toISOString(),
-    },
+  const lockKey = getAsyncInitKey(
     session.projectId,
-    session.episodeId,
+    projectStore.sanitizeSlug(session.episodeId || 'ep01', 'ep01'),
   );
+  return await withCoachWriteLock(lockKey, async () => {
+    const projectDir = projectStore.getProjectDir(session.projectId);
+    const colabDrivePath = await resolveExpectedColabDrivePath(session.projectId, projectDir);
+    const normalized = normalizeGeminiCoachSession(
+      {
+        ...session,
+        schemaVersion: SCHEMA_VERSION,
+        projectDiskPath: projectDir,
+        colabDrivePath,
+        updatedAt: new Date().toISOString(),
+      },
+      session.projectId,
+      session.episodeId,
+    );
 
-  const guideMdPath = path.join(
-    projectDir,
-    STUDIO_DIRS.scripts,
-    `${normalized.episodeId}_导演总讲义.md`,
-  );
-  let previousGuideBytes: Buffer | null = null;
-  try {
-    previousGuideBytes = await fs.readFile(guideMdPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+    const guideMdPath = path.join(
+      projectDir,
+      STUDIO_DIRS.scripts,
+      `${normalized.episodeId}_导演总讲义.md`,
+    );
+    let previousGuideBytes: Buffer | null = null;
+    try {
+      previousGuideBytes = await fs.readFile(guideMdPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
+    // Write guide atomically FIRST so a guide write/rename failure never leaves gemini_coach.json ahead of the guide.
+    await hooks?.onBeforeGuideWrite?.();
+    await projectStore.ensureDirSafe(path.dirname(guideMdPath));
+    const tmpGuidePath = `${guideMdPath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await fs.writeFile(tmpGuidePath, buildDirectorGuideMarkdown(normalized), 'utf8');
+      await fs.rename(tmpGuidePath, guideMdPath);
+    } catch (err) {
+      await fs.unlink(tmpGuidePath).catch(() => undefined);
       throw err;
     }
-  }
 
-  // Write guide atomically FIRST so a guide write/rename failure never leaves gemini_coach.json ahead of the guide.
-  await hooks?.onBeforeGuideWrite?.();
-  await projectStore.ensureDirSafe(path.dirname(guideMdPath));
-  const tmpGuidePath = `${guideMdPath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await fs.writeFile(tmpGuidePath, buildDirectorGuideMarkdown(normalized), 'utf8');
-    await fs.rename(tmpGuidePath, guideMdPath);
-  } catch (err) {
-    await fs.unlink(tmpGuidePath).catch(() => undefined);
-    throw err;
-  }
-
-  try {
-    await hooks?.onBeforeSessionWrite?.();
-    await projectStore.writeJsonAtomic(getCoachFilePath(normalized.projectId, normalized.episodeId), normalized);
-  } catch (err) {
-    if (previousGuideBytes !== null) {
-      await fs.writeFile(guideMdPath, previousGuideBytes).catch(() => undefined);
-    } else {
-      await fs.unlink(guideMdPath).catch(() => undefined);
+    try {
+      await hooks?.onBeforeSessionWrite?.();
+      await projectStore.writeJsonAtomic(
+        getCoachFilePath(normalized.projectId, normalized.episodeId),
+        normalized,
+      );
+    } catch (err) {
+      if (previousGuideBytes !== null) {
+        await fs.writeFile(guideMdPath, previousGuideBytes).catch(() => undefined);
+      } else {
+        await fs.unlink(guideMdPath).catch(() => undefined);
+      }
+      throw err;
     }
-    throw err;
-  }
 
-  return normalized;
+    return normalized;
+  });
 }
 
 export async function getCoachSession(
@@ -651,6 +718,18 @@ export async function getCoachSession(
   }
   const projectDir = projectStore.getProjectDir(project.id);
   const normalized = normalizeGeminiCoachSession(raw, project.id, safeEp);
+  const initKey = getAsyncInitKey(project.id, safeEp);
+  if (
+    normalized.initStatus === 'planning' &&
+    !activeAsyncInitRunIds.has(initKey) &&
+    !geminiBridgeHub.getBridgeStatus().busy
+  ) {
+    normalized.initStatus = 'failed';
+    normalized.initError =
+      normalized.initError ||
+      '上次后台规划因服务重启或连接中断而暂停，请点击「从 Gemini 页面吸取结果」或重新发起规划。';
+    normalized.streamingStepNumber = undefined;
+  }
   const colabDrivePath = await resolveExpectedColabDrivePath(project.id, projectDir);
   for (const step of normalized.steps) {
     for (const action of step.actions) {
@@ -1545,28 +1624,28 @@ function buildGeminiInitMasterPrompt(params: {
     `【StageCut 标准 7 大全中文生产目录】`,
     dirList,
     ``,
-    `【本轮回复严格纪律】`,
-    `1. 先用精炼有力的制片总监口吻输出：**全片规格锁死说明 + 本地 7 大全中文生产目录映射表**（Markdown 表格）。`,
-    `2. 随后 **本轮只详细教 \`Step 1\`（含原理解析、目录命名校验与 Step 1 验收清单），并在 Step 1 停住等我拍板或追问**！严禁把 Step 2~12 的长篇大论与生图提示词全堆在第一次回复里。`,
-    `3. 在整篇回复最末尾，附上一个 \`\`\`stagecut-roadmap\`\`\` JSON 代码块（供 StageCut 自动建立左侧步骤导航、设定集角色/场景/道具草案与分镜表底座），严格包含以下字段：`,
+    `【本轮回复严格纪律（首轮轻量化，极速首屏）】`,
+    `1. 用精炼有力的制片总监口吻，只输出 **全片规格锁死总表（简表）+ \`Step 1\` 核心教学与验收清单**，控制在 **500~900 字** 内，并在 Step 1 停住等我拍板。`,
+    `2. **严禁在本轮展开 Step 2~12 的长篇讲义，严禁在 JSON 的 \`steps\` 中编写 \`actions\` 数组或任何生图/视频英文长提示词**（如 \`promptOrCode\`、\`KF_Shot*_A\`、\`CHAR_*\` 等——这些会由 StageCut 根据你的设定草案自动秒级装配，并在进入对应步骤时再按需找你精修）。`,
+    `3. 在整篇回复最末尾，附上精简的 \`\`\`stagecut-roadmap\`\`\` JSON 代码块（严格按下面骨架输出，保持高信息密度、零冗余）：`,
     '```json',
     `{`,
     `  "genre": "由你为本片定调的题材定位",`,
-    `  "filmStockPrompt": "English unified color & cinematography texture lock for this story",`,
+    `  "filmStockPrompt": "Concise English color & cinematography texture lock (<= 20 words)",`,
     `  "logline": "一句话故事核",`,
     `  "openingHook3s": "黄金前3秒视觉钩子",`,
     `  "coreConflict": "核心冲突",`,
     `  "midpointReversal": "中段物理反转",`,
     `  "endingCliffhanger": "集尾悬念卡点",`,
-    `  "directorNotes": "总导演视听定调",`,
+    `  "directorNotes": "总导演视听定调（2~3句）",`,
     `  "castDrafts": [`,
     `    {`,
     `      "id": "char_lead_a",`,
     `      "name": "角色中文名",`,
     `      "role": "角色定位",`,
-    `      "personalityAndArc": "性格与弧光",`,
-    `      "boneStructurePrompt": "detailed English facial bone structure and hair prompt",`,
-    `      "wardrobeVariants": [{ "id": "var_a_1", "name": "主造型", "wardrobePrompt": "English wardrobe prompt" }],`,
+    `      "personalityAndArc": "性格与弧光（1句）",`,
+    `      "boneStructurePrompt": "concise English face/age/hair anchor (<= 25 words)",`,
+    `      "wardrobeVariants": [{ "id": "var_a_1", "name": "主造型", "wardrobePrompt": "concise English wardrobe (<= 20 words)" }],`,
     `      "heightCm": 175,`,
     `      "defaultVoice": "zh-CN-YunxiNeural"`,
     `    }`,
@@ -1576,9 +1655,9 @@ function buildGeminiInitMasterPrompt(params: {
     `      "id": "loc_main",`,
     `      "name": "场景中文名",`,
     `      "roomPreset": "neon_cafe_booth | interrogation_room | executive_office | rainy_bedroom | alleyway_corner",`,
-    `      "lightingMood": "光影情绪说明",`,
-    `      "compassNotes": "东南西北方位布局",`,
-    `      "dramaticFunction": "空间戏剧功能"`,
+    `      "lightingMood": "光影情绪说明（1句）",`,
+    `      "compassNotes": "东南西北方位布局（1句）",`,
+    `      "dramaticFunction": "空间戏剧功能（1句）"`,
     `    }`,
     `  ],`,
     `  "propDrafts": [`,
@@ -1586,8 +1665,8 @@ function buildGeminiInitMasterPrompt(params: {
     `      "id": "prop_1",`,
     `      "name": "关键道具名",`,
     `      "category": "token | document | device | weapon | vehicle | other",`,
-    `      "anchorPrompt": "English macro prop prompt",`,
-    `      "storySignificance": "叙事意义"`,
+    `      "anchorPrompt": "concise English macro prop prompt (<= 20 words)",`,
+    `      "storySignificance": "叙事意义（1句）"`,
     `    }`,
     `  ],`,
     `  "beats": [`,
@@ -1598,7 +1677,7 @@ function buildGeminiInitMasterPrompt(params: {
     `      "locationDraftId": "loc_main",`,
     `      "characterDraftIds": ["char_lead_a"],`,
     `      "speakerName": "说话角色名",`,
-    `      "narrativeText": "本拍动作描述",`,
+    `      "narrativeText": "本拍视觉动作（1~2句）",`,
     `      "dialogue": "台词",`,
     `      "subtextAndEmotion": "潜台词",`,
     `      "shotSize": "WS | MS | MCU | CU | ECU",`,
@@ -1606,7 +1685,7 @@ function buildGeminiInitMasterPrompt(params: {
     `      "cameraPreset": "master | ots_a | ots_b | closeup_a | closeup_b",`,
     `      "interpolationMode": "single | start_end",`,
     `      "durationSec": 4,`,
-    `      "blockingSuggestion": "180度安全轴线调度建议",`,
+    `      "blockingSuggestion": "180度安全轴线调度（1句）",`,
     `      "soundAndFoley": "环境音效"`,
     `    }`,
     `  ],`,
@@ -1615,24 +1694,13 @@ function buildGeminiInitMasterPrompt(params: {
     `      "stepNumber": 1,`,
     `      "stageGroup": "一、筹备与规格锁死",`,
     `      "title": "步骤标题",`,
-    `      "summary": "一句话概要",`,
-    `      "acceptanceCriteria": ["验收点1", "验收点2"],`,
-    `      "actions": [`,
-    `        {`,
-    `          "id": "step1_act1",`,
-    `          "kind": "copy_prompt | gemini_image | flow_video | colab_code",`,
-    `          "title": "按钮标题",`,
-    `          "targetFileName": "${STUDIO_DIRS.mastersCharacters}/CHAR_LeadA_Master.png",`,
-    `          "targetRole": "character_master | character_grid | location_master | prop_master | shot_keyframe_a | shot_keyframe_b | general",`,
-    `          "targetEntityId": "char_lead_a",`,
-    `          "promptOrCode": "英文可直接执行Prompt或代码"`,
-    `        }`,
-    `      ]`,
+    `      "summary": "一句话目标",`,
+    `      "acceptanceCriteria": ["验收点1", "验收点2"]`,
     `    }`,
     `  ]`,
     `}`,
     '```',
-    `请根据本片剧情复杂度在 \`steps\` 中动态规划 **8~15 步** 完整管线，且所有 \`gemini_image\` 卡片都提前写好精准的英文 Prompt 与目标归档路径（\`${STUDIO_DIRS.mastersCharacters}/CHAR_*.png\` / \`${STUDIO_DIRS.mastersLocations}/ENV_*.png\` / \`${STUDIO_DIRS.mastersProps}/PROP_*.png\` / \`${STUDIO_DIRS.keyframes}/KF_Shot*_A.png\`）。现在请开始输出规格锁死表、\`Step 1\` 详细教学以及末尾的 \`\`\`stagecut-roadmap\`\`\`！`,
+    `请将 \`steps\` 控制在 **8~12 步**（按 1规格锁死 → 2故事核与节拍 → 3主角骨相母版 → 4四态定妆表 → 5场景母版 → 6道具母版 → 7 3D机位 → 8首尾关键帧 → 9可选Colab调色 → 10 Flow视频实拍 → 11配音配乐 → 12成片导出 排布），每个 step 只保留 \`stepNumber / stageGroup / title / summary / acceptanceCriteria\` 五个轻量字段，**绝对不要在 \`steps\` 里输出 \`actions\`**！现在请直接输出精简的 \`Step 1\` 教学与末尾的 \`\`\`stagecut-roadmap\`\`\`。`,
   ].join('\n');
 }
 
@@ -1753,6 +1821,303 @@ function buildDynamicStepsFromRoadmapJson(
 // Core Session Lifecycle Methods
 // ============================================================================
 
+async function commitGeminiInitReply(params: {
+  project: ProjectMeta;
+  episodeId: string;
+  rawPremise: string;
+  explicitGenre: string;
+  explicitFilmStock: string;
+  explicitHook: string;
+  explicitTwist: string;
+  filmStockPrompt: string;
+  effectiveGenre: string;
+  shotCount?: number;
+  baseBlueprint: StoryBlueprint;
+  directorySpec: StorySopSpecRow[];
+  rawMarkdown: string;
+  conversationUrl?: string;
+  allowRoadmapOnly?: boolean;
+  onBeforeCommitStageFn?: InitCoachSessionOptions['onBeforeCommitStageFn'];
+}): Promise<GeminiCoachSession> {
+  const {
+    project,
+    episodeId,
+    rawPremise,
+    explicitGenre,
+    explicitFilmStock,
+    explicitHook,
+    explicitTwist,
+    filmStockPrompt,
+    effectiveGenre,
+    shotCount,
+    baseBlueprint,
+    directorySpec,
+    conversationUrl,
+    allowRoadmapOnly = false,
+    onBeforeCommitStageFn,
+  } = params;
+
+  const rawMarkdown = (params.rawMarkdown || '').trim();
+  const cleanMarkdown = stripTechnicalBlocks(rawMarkdown).trim();
+  const roadmapFence =
+    rawMarkdown.match(/```stagecut-roadmap\s*([\s\S]*?)```/i) ??
+    rawMarkdown.match(/```json\s*(\{[\s\S]*?"(?:steps|castDrafts|beats)"[\s\S]*?\})\s*```/i);
+
+  let roadmapObj: Record<string, unknown> | null = null;
+  if (roadmapFence?.[1]) {
+    const parsed = parseJsonLenient(roadmapFence[1]);
+    if (isRecord(parsed)) {
+      roadmapObj = parsed;
+    }
+  }
+
+  if (!rawMarkdown || (!cleanMarkdown && (!allowRoadmapOnly || !roadmapObj))) {
+    throw new CoachServiceError(
+      'GEMINI_EMPTY_REPLY',
+      502,
+      '网页 Gemini 返回了空白或仅含技术代码块的回复，已保持原有剧本与导演讲义不动，请重试。',
+    );
+  }
+
+  const effectiveCleanMarkdown =
+    cleanMarkdown ||
+    [
+      `## 《${project.title}》 · Step 1 全片规格与导演阐述`,
+      ``,
+      asOptionalString(roadmapObj?.logline) ? `**故事核**：${asOptionalString(roadmapObj?.logline)}` : '',
+      asOptionalString(roadmapObj?.directorNotes) ? `\n${asOptionalString(roadmapObj?.directorNotes)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+  const { overviewMarkdown, step1Markdown } = splitOverviewAndStepOne(effectiveCleanMarkdown);
+
+  // Merge Gemini roadmap dramaturgy & drafts into StoryBlueprint & materialize Bible/Stage/Storyboard
+  const mergedCastDrafts: StoryCastDraft[] =
+    roadmapObj && Array.isArray(roadmapObj.castDrafts) && roadmapObj.castDrafts.length > 0
+      ? normalizeStoryBlueprint({ castDrafts: roadmapObj.castDrafts }, project.id, episodeId).castDrafts
+      : baseBlueprint.castDrafts;
+
+  const mergedLocationDrafts: StoryLocationDraft[] =
+    roadmapObj && Array.isArray(roadmapObj.locationDrafts) && roadmapObj.locationDrafts.length > 0
+      ? normalizeStoryBlueprint({ locationDrafts: roadmapObj.locationDrafts }, project.id, episodeId)
+          .locationDrafts
+      : baseBlueprint.locationDrafts;
+
+  const mergedPropDrafts: StoryPropDraft[] =
+    roadmapObj && Array.isArray(roadmapObj.propDrafts) && roadmapObj.propDrafts.length > 0
+      ? normalizeStoryBlueprint({ propDrafts: roadmapObj.propDrafts }, project.id, episodeId).propDrafts
+      : baseBlueprint.propDrafts;
+
+  const rawRoadmapBeats: StoryBeatItem[] =
+    roadmapObj && Array.isArray(roadmapObj.beats) && roadmapObj.beats.length > 0
+      ? normalizeStoryBlueprint(
+          {
+            castDrafts: mergedCastDrafts,
+            locationDrafts: mergedLocationDrafts,
+            beats: roadmapObj.beats,
+          },
+          project.id,
+          episodeId,
+        ).beats
+      : baseBlueprint.beats;
+
+  // Preserve explicit shotCount requested by the director/selected pitch when Gemini returns fewer/more beats.
+  let mergedBeats: StoryBeatItem[] = rawRoadmapBeats;
+  if (typeof shotCount === 'number' && Number.isFinite(shotCount)) {
+    const clampedShots = Math.max(3, Math.min(16, Math.round(shotCount)));
+    if (rawRoadmapBeats.length > clampedShots) {
+      mergedBeats = rawRoadmapBeats.slice(0, clampedShots).map((b, i) => ({ ...b, index: i + 1 }));
+    } else if (rawRoadmapBeats.length < clampedShots) {
+      const extraBase = baseBlueprint.beats.slice(rawRoadmapBeats.length, clampedShots);
+      mergedBeats = [...rawRoadmapBeats, ...extraBase].map((b, i) => ({
+        ...b,
+        id: b.id || `beat_${String(i + 1).padStart(2, '0')}`,
+        index: i + 1,
+      }));
+    }
+  }
+
+  const resolvedGenre = explicitGenre || asOptionalString(roadmapObj?.genre) || effectiveGenre;
+  const resolvedFilmStockPrompt =
+    explicitFilmStock || asOptionalString(roadmapObj?.filmStockPrompt) || filmStockPrompt;
+
+  const mergedBlueprint = normalizeStoryBlueprint(
+    {
+      ...baseBlueprint,
+      genre: resolvedGenre,
+      logline: asOptionalString(roadmapObj?.logline) ?? baseBlueprint.logline,
+      openingHook3s:
+        explicitHook || asOptionalString(roadmapObj?.openingHook3s) || baseBlueprint.openingHook3s,
+      coreConflict: asOptionalString(roadmapObj?.coreConflict) ?? baseBlueprint.coreConflict,
+      midpointReversal:
+        asOptionalString(roadmapObj?.midpointReversal) ??
+        (explicitTwist || baseBlueprint.midpointReversal),
+      endingCliffhanger:
+        explicitTwist ||
+        asOptionalString(roadmapObj?.endingCliffhanger) ||
+        baseBlueprint.endingCliffhanger,
+      directorNotes: asOptionalString(roadmapObj?.directorNotes) ?? baseBlueprint.directorNotes,
+      filmStockPrompt: resolvedFilmStockPrompt,
+      generatedBy: 'agent_co_director',
+      castDrafts: mergedCastDrafts,
+      locationDrafts: mergedLocationDrafts,
+      propDrafts: mergedPropDrafts,
+      beats: mergedBeats,
+    },
+    project.id,
+    episodeId,
+  );
+
+  // Commit ALL project artifacts inside a snapshot rollback transaction so any late I/O failure restores 100% of old files.
+  const snapshot = await captureProjectTextSnapshot(project.id);
+  let materialized: Awaited<ReturnType<typeof advanceStoryPhase>>;
+  let session: GeminiCoachSession;
+  let firstStepNumber = 1;
+  try {
+    await ensureIndustrialDirectories(project.id);
+    await onBeforeCommitStageFn?.('blueprint');
+    await saveStoryBlueprint(project.id, mergedBlueprint, episodeId);
+
+    await onBeforeCommitStageFn?.('materialize');
+    materialized = await advanceStoryPhase(project.id, {
+      episodeId,
+      approvePhase: 'beats_blocking',
+      blueprint: mergedBlueprint,
+    });
+
+    const expectedColabDrivePath = await resolveExpectedColabDrivePath(project.id);
+    const scaffoldSteps = buildTailoredStepsFromProductionAssets({
+      projectId: project.id,
+      episodeId,
+      aspectRatio: project.aspectRatio,
+      fps: project.fps || 24,
+      filmStockPrompt: resolvedFilmStockPrompt,
+      blueprint: materialized.blueprint,
+      bible: materialized.bible,
+      storyboard: materialized.storyboard,
+      directorySpec,
+      colabDrivePath: expectedColabDrivePath,
+    });
+
+    // Build dynamic steps from Gemini roadmap JSON or Markdown headings, falling back/supplementing with scaffoldSteps
+    let dynamicSteps: CoachStepNode[] = [];
+    if (roadmapObj && Array.isArray(roadmapObj.steps) && roadmapObj.steps.length > 0) {
+      dynamicSteps = buildDynamicStepsFromRoadmapJson(
+        roadmapObj.steps,
+        scaffoldSteps,
+        step1Markdown,
+      );
+    } else {
+      const mdParsedSteps = parseStepsFromMarkdownHeadings(effectiveCleanMarkdown);
+      if (mdParsedSteps.length >= 4) {
+        dynamicSteps = mdParsedSteps.slice(0, 15);
+      } else {
+        dynamicSteps = scaffoldSteps;
+      }
+    }
+
+    if (dynamicSteps.length === 0) {
+      dynamicSteps = scaffoldSteps;
+    }
+
+    // Ensure Step 1 holds Gemini's actual Step 1 lecture & turn history
+    const firstStep = dynamicSteps[0]!;
+    firstStepNumber = firstStep.stepNumber;
+    firstStep.status = 'active';
+    firstStep.lessonMarkdown = step1Markdown;
+    if (firstStep.actions.length === 0) {
+      const mdActions = extractActionsFromMarkdown(step1Markdown, firstStep.stepNumber);
+      firstStep.actions = mdActions.length > 0 ? mdActions : scaffoldSteps[0]?.actions ?? [];
+    }
+    firstStep.turns = [
+      {
+        id: `turn_${randomUUID().slice(0, 8)}`,
+        role: 'gemini',
+        content: step1Markdown,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    for (let i = 1; i < dynamicSteps.length; i += 1) {
+      dynamicSteps[i]!.status = 'locked';
+    }
+
+    const reconciledSteps = reconcileActionsWithMaterializedAssets(
+      dynamicSteps,
+      materialized.bible,
+      materialized.storyboard,
+    );
+
+    session = await saveCoachSession(
+      {
+        schemaVersion: SCHEMA_VERSION,
+        projectId: project.id,
+        episodeId,
+        conversationUrl: conversationUrl || undefined,
+        sourceMode: 'gemini_web',
+        aspectRatio: project.aspectRatio,
+        fps: project.fps || 24,
+        filmStockPrompt: resolvedFilmStockPrompt,
+        rawPremise,
+        genre: materialized.blueprint.genre || resolvedGenre,
+        overviewMarkdown: overviewMarkdown || effectiveCleanMarkdown,
+        directorySpec,
+        activeStepNumber: firstStep.stepNumber,
+        steps: reconciledSteps,
+        initStatus: 'ready',
+        initError: undefined,
+        streamingStepNumber: undefined,
+        streamingMarkdown: undefined,
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        onBeforeSessionWrite: () => onBeforeCommitStageFn?.('session'),
+        onBeforeGuideWrite: () => onBeforeCommitStageFn?.('guide'),
+      },
+    );
+  } catch (commitErr) {
+    await restoreProjectTextSnapshot(snapshot);
+    throw commitErr;
+  }
+
+  geminiBridgeHub.broadcastServerWs({
+    type: 'blueprint:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'bible:updated',
+    projectId: project.id,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'storyboard:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'stage_layout:updated',
+    projectId: project.id,
+    episodeId,
+    sceneId: materialized.stageLayout.sceneId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'coach:updated',
+    projectId: project.id,
+    episodeId,
+  });
+  geminiBridgeHub.broadcastServerWs({
+    type: 'gemini:turn_done',
+    projectId: project.id,
+    episodeId,
+    payload: {
+      stepNumber: firstStepNumber,
+      conversationUrl: session.conversationUrl,
+    },
+  });
+
+  return session;
+}
+
 export async function initCoachSession(
   projectId: string,
   opts: InitCoachSessionOptions,
@@ -1771,6 +2136,7 @@ export async function initCoachSession(
     opts.episodeId || project.defaultEpisodeId || 'ep01',
     'ep01',
   );
+  const initKey = getAsyncInitKey(project.id, episodeId);
   const explicitFilmStock = opts.filmStockPrompt?.trim() || '';
   const filmStockPrompt = explicitFilmStock || project.stylePrompt || DEFAULT_FILM_STOCK;
   const explicitGenre = opts.genre?.trim() || '';
@@ -1800,6 +2166,28 @@ export async function initCoachSession(
   const useGeminiWeb = wantsGeminiWeb && bridgeConnected && geminiLoggedIn;
 
   if (useGeminiWeb) {
+    const effectiveConversationUrl = opts.newChat ? undefined : opts.conversationUrl;
+    const shouldStartNewChat = Boolean(opts.newChat) || !effectiveConversationUrl;
+
+    // Synchronous pre-flight checks when driving the live browser bridge so 409 errors surface immediately before entering async mode.
+    if (!opts.sendPromptFn) {
+      const liveBridgeStatus = geminiBridgeHub.getBridgeStatus();
+      if (shouldStartNewChat && !geminiBridgeHub.supportsIsolatedNewChat(liveBridgeStatus.extensionVersion)) {
+        throw new CoachServiceError(
+          'GEMINI_EXTENSION_OUTDATED',
+          409,
+          `GEMINI_EXTENSION_OUTDATED: 当前浏览器扩展版本（${liveBridgeStatus.extensionVersion || '未知'}）不支持新对话强隔离，请重新加载扩展（>= 2.3.8）。`,
+        );
+      }
+      if (liveBridgeStatus.busy) {
+        throw new CoachServiceError(
+          'GEMINI_BRIDGE_BUSY',
+          409,
+          '网页 Gemini 正在处理上一条指令，请等待当前回复结束后重试。',
+        );
+      }
+    }
+
     // Build deterministic structural base strictly IN MEMORY so failed Gemini turns never overwrite disk.
     const baseBlueprint = await generateStoryBlueprint(project.id, {
       episodeId,
@@ -1811,8 +2199,6 @@ export async function initCoachSession(
       persist: false,
     });
     const effectiveGenre = explicitGenre || baseBlueprint.genre;
-    const effectiveConversationUrl = opts.newChat ? undefined : opts.conversationUrl;
-    const shouldStartNewChat = Boolean(opts.newChat) || !effectiveConversationUrl;
 
     const masterPrompt = buildGeminiInitMasterPrompt({
       projectTitle: project.title,
@@ -1831,6 +2217,220 @@ export async function initCoachSession(
       directorySpec,
     });
 
+    const runId = randomUUID();
+    activeAsyncInitRunIds.set(initKey, runId);
+
+    // Decoupled async mode: persist lightweight planning skeleton (or keep existing committed work untouched on disk),
+    // return 202 immediately (<50ms), and commit full Blueprint/Bible/Storyboard/Steps when Gemini completes!
+    if (opts.async === true) {
+      const existingSession = await getCoachSession(project.id, episodeId).catch(() => null);
+      const hasCommittedSession = Boolean(
+        existingSession &&
+          existingSession.initStatus !== 'planning' &&
+          existingSession.initStatus !== 'failed',
+      );
+
+      let initialReturnSession: GeminiCoachSession;
+      if (hasCommittedSession && existingSession) {
+        initialReturnSession = {
+          ...existingSession,
+          streamingStepNumber: 1,
+          streamingMarkdown: '',
+        };
+      } else {
+        await ensureIndustrialDirectories(project.id);
+        initialReturnSession = await saveCoachSession({
+          schemaVersion: SCHEMA_VERSION,
+          projectId: project.id,
+          episodeId,
+          conversationUrl: effectiveConversationUrl || undefined,
+          sourceMode: 'gemini_web',
+          aspectRatio: project.aspectRatio,
+          fps: project.fps || 24,
+          filmStockPrompt,
+          rawPremise,
+          genre: effectiveGenre,
+          overviewMarkdown: '',
+          directorySpec,
+          activeStepNumber: 1,
+          steps: [
+            {
+              stepNumber: 1,
+              title: '正在与网页 Gemini 实时规划全片导演方案…',
+              summary: rawPremise,
+              status: 'active',
+              stageGroup: '一、筹备与规格锁死',
+              lessonMarkdown: '',
+              acceptanceCriteria: [],
+              actions: [],
+              turns: [],
+            },
+          ],
+          initStatus: 'planning',
+          initError: undefined,
+          streamingStepNumber: 1,
+          streamingMarkdown: '',
+          updatedAt: new Date().toISOString(),
+        });
+        geminiBridgeHub.broadcastServerWs({
+          type: 'coach:updated',
+          projectId: project.id,
+          episodeId,
+        });
+      }
+
+      const job = geminiBridgeHub.createConnectorJob({
+        connector: 'gemini',
+        kind: 'gemini_prompt',
+        projectId: project.id,
+        episodeId,
+        stepNumber: 1,
+        title: `规划《${project.title}》导演方案与首步讲义`,
+        progressText: '正在唤醒网页 Gemini 新对话并实时接收方案…',
+      });
+
+      void (async () => {
+        let liveConversationUrl = effectiveConversationUrl;
+        let persistedLiveUrl = false;
+        let liveUrlPersistPromise: Promise<void> | null = null;
+        try {
+          const webResult = await sendPrompt({
+            projectId: project.id,
+            episodeId,
+            stepNumber: 1,
+            conversationUrl: effectiveConversationUrl,
+            newChat: shouldStartNewChat,
+            prompt: masterPrompt,
+            expectImage: false,
+            timeoutMs: 120_000,
+            onStreamDelta: (delta) => {
+              if (delta.conversationUrl && delta.conversationUrl !== liveConversationUrl) {
+                liveConversationUrl = delta.conversationUrl;
+                if (!hasCommittedSession && !persistedLiveUrl && activeAsyncInitRunIds.get(initKey) === runId) {
+                  persistedLiveUrl = true;
+                  const capturedUrl = liveConversationUrl;
+                  liveUrlPersistPromise = (async () => {
+                    try {
+                      const cur = await getCoachSession(project.id, episodeId);
+                      if (
+                        !cur ||
+                        cur.initStatus !== 'planning' ||
+                        activeAsyncInitRunIds.get(initKey) !== runId
+                      ) {
+                        return;
+                      }
+                      await saveCoachSession({
+                        ...cur,
+                        conversationUrl: capturedUrl,
+                        updatedAt: new Date().toISOString(),
+                      });
+                    } catch {
+                      // Best-effort URL checkpoint
+                    }
+                  })();
+                }
+              }
+            },
+          });
+
+          if (liveUrlPersistPromise) {
+            await liveUrlPersistPromise;
+          }
+
+          if (activeAsyncInitRunIds.get(initKey) !== runId) {
+            geminiBridgeHub.updateConnectorJob(job.id, {
+              status: 'completed',
+              progressText: '已由更新的方案接管',
+            });
+            return;
+          }
+
+          await commitGeminiInitReply({
+            project,
+            episodeId,
+            rawPremise,
+            explicitGenre,
+            explicitFilmStock,
+            explicitHook,
+            explicitTwist,
+            filmStockPrompt,
+            effectiveGenre,
+            shotCount: opts.shotCount,
+            baseBlueprint,
+            directorySpec,
+            rawMarkdown: webResult.markdown || '',
+            conversationUrl: webResult.conversationUrl || liveConversationUrl || effectiveConversationUrl,
+            onBeforeCommitStageFn: opts.onBeforeCommitStageFn,
+          });
+
+          geminiBridgeHub.updateConnectorJob(job.id, {
+            status: 'completed',
+            progressText: '全片导演方案与分镜底座已就绪',
+          });
+        } catch (err) {
+          if (liveUrlPersistPromise) {
+            await liveUrlPersistPromise;
+          }
+          if (activeAsyncInitRunIds.get(initKey) !== runId) {
+            geminiBridgeHub.updateConnectorJob(job.id, {
+              status: 'completed',
+              progressText: '已由更新的方案接管',
+            });
+            return;
+          }
+          const classified = classifyGeminiBridgeError(err);
+          const message = (classified ?? (err instanceof Error ? err : new Error(String(err)))).message;
+          geminiBridgeHub.updateConnectorJob(job.id, {
+            status: 'failed',
+            progressText: message,
+            errorMessage: message,
+          });
+          if (!hasCommittedSession) {
+            try {
+              const latestPlanning = (await getCoachSession(project.id, episodeId)) ?? initialReturnSession;
+              if (latestPlanning.initStatus !== 'ready' && activeAsyncInitRunIds.get(initKey) === runId) {
+                await saveCoachSession({
+                  ...latestPlanning,
+                  conversationUrl: liveConversationUrl || latestPlanning.conversationUrl,
+                  initStatus: 'failed',
+                  initError: message,
+                  streamingStepNumber: undefined,
+                  streamingMarkdown: undefined,
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            } catch {
+              // Best-effort status persistence
+            }
+          }
+          geminiBridgeHub.broadcastServerWs({
+            type: 'gemini:turn_error',
+            projectId: project.id,
+            episodeId,
+            message,
+            payload: {
+              stepNumber: 1,
+              error: message,
+              conversationUrl: liveConversationUrl,
+              ...(classified ? { code: classified.code } : {}),
+            },
+          });
+          geminiBridgeHub.broadcastServerWs({
+            type: 'coach:updated',
+            projectId: project.id,
+            episodeId,
+          });
+        } finally {
+          if (activeAsyncInitRunIds.get(initKey) === runId) {
+            activeAsyncInitRunIds.delete(initKey);
+          }
+        }
+      })();
+
+      return initialReturnSession;
+    }
+
+    // Synchronous path (preserved for unit tests, smoke tests, and explicit sync callers)
     let webResult: geminiBridgeHub.GeminiWebTurnResult;
     try {
       webResult = await sendPrompt({
@@ -1844,6 +2444,9 @@ export async function initCoachSession(
         timeoutMs: 140_000,
       });
     } catch (err) {
+      if (activeAsyncInitRunIds.get(initKey) === runId) {
+        activeAsyncInitRunIds.delete(initKey);
+      }
       const classified = classifyGeminiBridgeError(err);
       const message = (classified ?? (err instanceof Error ? err : new Error(String(err)))).message;
       geminiBridgeHub.broadcastServerWs({
@@ -1860,252 +2463,33 @@ export async function initCoachSession(
       throw classified ?? err;
     }
 
-    const rawMarkdown = (webResult.markdown || '').trim();
-    const cleanMarkdown = stripTechnicalBlocks(rawMarkdown).trim();
-    if (!rawMarkdown || !cleanMarkdown) {
-      throw new CoachServiceError(
-        'GEMINI_EMPTY_REPLY',
-        502,
-        '网页 Gemini 返回了空白或仅含技术代码块的回复，已保持原有剧本与导演讲义不动，请重试。',
-      );
-    }
-    const roadmapFence =
-      rawMarkdown.match(/```stagecut-roadmap\s*([\s\S]*?)```/i) ??
-      rawMarkdown.match(/```json\s*(\{[\s\S]*?"(?:steps|castDrafts|beats)"[\s\S]*?\})\s*```/i);
-
-    let roadmapObj: Record<string, unknown> | null = null;
-    if (roadmapFence?.[1]) {
-      const parsed = parseJsonLenient(roadmapFence[1]);
-      if (isRecord(parsed)) {
-        roadmapObj = parsed;
-      }
-    }
-
-    const { overviewMarkdown, step1Markdown } = splitOverviewAndStepOne(cleanMarkdown);
-
-    // Merge Gemini roadmap dramaturgy & drafts into StoryBlueprint & materialize Bible/Stage/Storyboard
-    const mergedCastDrafts: StoryCastDraft[] =
-      roadmapObj && Array.isArray(roadmapObj.castDrafts) && roadmapObj.castDrafts.length > 0
-        ? normalizeStoryBlueprint({ castDrafts: roadmapObj.castDrafts }, project.id, episodeId).castDrafts
-        : baseBlueprint.castDrafts;
-
-    const mergedLocationDrafts: StoryLocationDraft[] =
-      roadmapObj && Array.isArray(roadmapObj.locationDrafts) && roadmapObj.locationDrafts.length > 0
-        ? normalizeStoryBlueprint({ locationDrafts: roadmapObj.locationDrafts }, project.id, episodeId).locationDrafts
-        : baseBlueprint.locationDrafts;
-
-    const mergedPropDrafts: StoryPropDraft[] =
-      roadmapObj && Array.isArray(roadmapObj.propDrafts) && roadmapObj.propDrafts.length > 0
-        ? normalizeStoryBlueprint({ propDrafts: roadmapObj.propDrafts }, project.id, episodeId).propDrafts
-        : baseBlueprint.propDrafts;
-
-    const rawRoadmapBeats: StoryBeatItem[] =
-      roadmapObj && Array.isArray(roadmapObj.beats) && roadmapObj.beats.length > 0
-        ? normalizeStoryBlueprint(
-            {
-              castDrafts: mergedCastDrafts,
-              locationDrafts: mergedLocationDrafts,
-              beats: roadmapObj.beats,
-            },
-            project.id,
-            episodeId,
-          ).beats
-        : baseBlueprint.beats;
-
-    // Preserve explicit shotCount requested by the director/selected pitch when Gemini returns fewer/more beats.
-    let mergedBeats: StoryBeatItem[] = rawRoadmapBeats;
-    if (typeof opts.shotCount === 'number' && Number.isFinite(opts.shotCount)) {
-      if (rawRoadmapBeats.length > shotCount) {
-        mergedBeats = rawRoadmapBeats
-          .slice(0, shotCount)
-          .map((b, i) => ({ ...b, index: i + 1 }));
-      } else if (rawRoadmapBeats.length < shotCount) {
-        const extraBase = baseBlueprint.beats.slice(rawRoadmapBeats.length, shotCount);
-        mergedBeats = [...rawRoadmapBeats, ...extraBase].map((b, i) => ({
-          ...b,
-          id: b.id || `beat_${String(i + 1).padStart(2, '0')}`,
-          index: i + 1,
-        }));
-      }
-    }
-
-    const resolvedGenre = explicitGenre || asOptionalString(roadmapObj?.genre) || effectiveGenre;
-    const resolvedFilmStockPrompt =
-      explicitFilmStock || asOptionalString(roadmapObj?.filmStockPrompt) || filmStockPrompt;
-
-    const mergedBlueprint = normalizeStoryBlueprint(
-      {
-        ...baseBlueprint,
-        genre: resolvedGenre,
-        logline: asOptionalString(roadmapObj?.logline) ?? baseBlueprint.logline,
-        openingHook3s:
-          explicitHook ||
-          asOptionalString(roadmapObj?.openingHook3s) ||
-          baseBlueprint.openingHook3s,
-        coreConflict: asOptionalString(roadmapObj?.coreConflict) ?? baseBlueprint.coreConflict,
-        midpointReversal:
-          asOptionalString(roadmapObj?.midpointReversal) ??
-          (explicitTwist || baseBlueprint.midpointReversal),
-        endingCliffhanger:
-          explicitTwist ||
-          asOptionalString(roadmapObj?.endingCliffhanger) ||
-          baseBlueprint.endingCliffhanger,
-        directorNotes: asOptionalString(roadmapObj?.directorNotes) ?? baseBlueprint.directorNotes,
-        filmStockPrompt: resolvedFilmStockPrompt,
-        generatedBy: 'agent_co_director',
-        castDrafts: mergedCastDrafts,
-        locationDrafts: mergedLocationDrafts,
-        propDrafts: mergedPropDrafts,
-        beats: mergedBeats,
-      },
-      project.id,
-      episodeId,
-    );
-
-    // Commit ALL project artifacts inside a snapshot rollback transaction so any late I/O failure restores 100% of old files.
-    const snapshot = await captureProjectTextSnapshot(project.id);
-    let materialized: Awaited<ReturnType<typeof advanceStoryPhase>>;
-    let session: GeminiCoachSession;
-    let firstStepNumber = 1;
     try {
-      await ensureIndustrialDirectories(project.id);
-      await opts.onBeforeCommitStageFn?.('blueprint');
-      await saveStoryBlueprint(project.id, mergedBlueprint, episodeId);
-
-      await opts.onBeforeCommitStageFn?.('materialize');
-      materialized = await advanceStoryPhase(project.id, {
+      return await commitGeminiInitReply({
+        project,
         episodeId,
-        approvePhase: 'beats_blocking',
-        blueprint: mergedBlueprint,
-      });
-
-      const expectedColabDrivePath = await resolveExpectedColabDrivePath(project.id);
-      const scaffoldSteps = buildTailoredStepsFromProductionAssets({
-        projectId: project.id,
-        episodeId,
-        aspectRatio: project.aspectRatio,
-        fps: project.fps || 24,
-        filmStockPrompt: resolvedFilmStockPrompt,
-        blueprint: materialized.blueprint,
-        bible: materialized.bible,
-        storyboard: materialized.storyboard,
+        rawPremise,
+        explicitGenre,
+        explicitFilmStock,
+        explicitHook,
+        explicitTwist,
+        filmStockPrompt,
+        effectiveGenre,
+        shotCount: opts.shotCount,
+        baseBlueprint,
         directorySpec,
-        colabDrivePath: expectedColabDrivePath,
+        rawMarkdown: webResult.markdown || '',
+        conversationUrl: webResult.conversationUrl || effectiveConversationUrl,
+        onBeforeCommitStageFn: opts.onBeforeCommitStageFn,
       });
-
-      // Build dynamic steps from Gemini roadmap JSON or Markdown headings, falling back/supplementing with scaffoldSteps
-      let dynamicSteps: CoachStepNode[] = [];
-      if (roadmapObj && Array.isArray(roadmapObj.steps) && roadmapObj.steps.length > 0) {
-        dynamicSteps = buildDynamicStepsFromRoadmapJson(
-          roadmapObj.steps,
-          scaffoldSteps,
-          step1Markdown,
-        );
-      } else {
-        const mdParsedSteps = parseStepsFromMarkdownHeadings(cleanMarkdown);
-        if (mdParsedSteps.length >= 4) {
-          dynamicSteps = mdParsedSteps.slice(0, 15);
-        } else {
-          dynamicSteps = scaffoldSteps;
-        }
+    } finally {
+      if (activeAsyncInitRunIds.get(initKey) === runId) {
+        activeAsyncInitRunIds.delete(initKey);
       }
-
-      if (dynamicSteps.length === 0) {
-        dynamicSteps = scaffoldSteps;
-      }
-
-      // Ensure Step 1 holds Gemini's actual Step 1 lecture & turn history
-      const firstStep = dynamicSteps[0]!;
-      firstStepNumber = firstStep.stepNumber;
-      firstStep.status = 'active';
-      firstStep.lessonMarkdown = step1Markdown;
-      if (firstStep.actions.length === 0) {
-        const mdActions = extractActionsFromMarkdown(step1Markdown, firstStep.stepNumber);
-        firstStep.actions = mdActions.length > 0 ? mdActions : scaffoldSteps[0]?.actions ?? [];
-      }
-      firstStep.turns = [
-        {
-          id: `turn_${randomUUID().slice(0, 8)}`,
-          role: 'gemini',
-          content: step1Markdown,
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      for (let i = 1; i < dynamicSteps.length; i += 1) {
-        dynamicSteps[i]!.status = 'locked';
-      }
-
-      const reconciledSteps = reconcileActionsWithMaterializedAssets(
-        dynamicSteps,
-        materialized.bible,
-        materialized.storyboard,
-      );
-
-      session = await saveCoachSession(
-        {
-          schemaVersion: SCHEMA_VERSION,
-          projectId: project.id,
-          episodeId,
-          conversationUrl: webResult.conversationUrl || effectiveConversationUrl || undefined,
-          sourceMode: 'gemini_web',
-          aspectRatio: project.aspectRatio,
-          fps: project.fps || 24,
-          filmStockPrompt: resolvedFilmStockPrompt,
-          rawPremise,
-          genre: materialized.blueprint.genre || resolvedGenre,
-          overviewMarkdown: overviewMarkdown || cleanMarkdown,
-          directorySpec,
-          activeStepNumber: firstStep.stepNumber,
-          steps: reconciledSteps,
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          onBeforeSessionWrite: () => opts.onBeforeCommitStageFn?.('session'),
-          onBeforeGuideWrite: () => opts.onBeforeCommitStageFn?.('guide'),
-        },
-      );
-    } catch (commitErr) {
-      await restoreProjectTextSnapshot(snapshot);
-      throw commitErr;
     }
-
-    geminiBridgeHub.broadcastServerWs({
-      type: 'blueprint:updated',
-      projectId: project.id,
-      episodeId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'bible:updated',
-      projectId: project.id,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'storyboard:updated',
-      projectId: project.id,
-      episodeId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'stage_layout:updated',
-      projectId: project.id,
-      episodeId,
-      sceneId: materialized.stageLayout.sceneId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'coach:updated',
-      projectId: project.id,
-      episodeId,
-    });
-    geminiBridgeHub.broadcastServerWs({
-      type: 'gemini:turn_done',
-      projectId: project.id,
-      episodeId,
-      payload: {
-        stepNumber: firstStepNumber,
-        conversationUrl: session.conversationUrl,
-      },
-    });
-
-    return session;
   }
+
+  // Supersede any previous background Gemini init before falling back to local/offline build
+  activeAsyncInitRunIds.set(initKey, randomUUID());
 
   // Fallback path: local Ollama (if available) or deterministic industrial guide
   const draftBlueprint = await generateStoryBlueprint(project.id, {
@@ -2200,6 +2584,10 @@ export async function initCoachSession(
         directorySpec,
         activeStepNumber: 1,
         steps: scaffoldSteps,
+        initStatus: 'ready',
+        initError: undefined,
+        streamingStepNumber: undefined,
+        streamingMarkdown: undefined,
         updatedAt: new Date().toISOString(),
       },
       {
@@ -2245,6 +2633,97 @@ export async function initCoachSession(
   });
 
   return session;
+}
+
+/**
+ * Adopts an already-generated Gemini Web reply (either pulled directly from the matching/active
+ * Gemini browser tab or manually pasted by the director) and commits the full StoryBlueprint,
+ * SeriesBible, Storyboard, StageLayout, and ready GeminiCoachSession atomically.
+ */
+export async function adoptCoachInitReply(
+  projectId: string,
+  opts: AdoptCoachInitReplyOptions = {},
+): Promise<GeminiCoachSession> {
+  const project = await projectStore.getProject(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  const episodeId = projectStore.sanitizeSlug(
+    opts.episodeId || project.defaultEpisodeId || 'ep01',
+    'ep01',
+  );
+  const existingSession = await getCoachSession(project.id, episodeId).catch(() => null);
+  const existingBlueprint = await getStoryBlueprint(project.id, episodeId).catch(() => null);
+
+  let rawMarkdown = (opts.rawMarkdown ?? '').trim();
+  let resolvedConversationUrl = opts.conversationUrl?.trim() || existingSession?.conversationUrl;
+
+  if (!rawMarkdown) {
+    const pullFn = opts.pullPageAssetsFn ?? geminiBridgeHub.pullConnectorPageAssets;
+    const pulled = await pullFn({
+      connector: 'gemini',
+      targetUrl: resolvedConversationUrl,
+    });
+    rawMarkdown = (pulled.markdown ?? '').trim();
+    if (pulled.tabUrl?.startsWith('https://gemini.google.com/')) {
+      resolvedConversationUrl = pulled.tabUrl;
+    }
+  }
+
+  if (!rawMarkdown) {
+    throw new CoachServiceError(
+      'GEMINI_EMPTY_REPLY',
+      502,
+      '当前网页 Gemini 标签页尚未检测到已生成的导演方案文本，请确认 Gemini 已开始输出内容后再点击吸取。',
+    );
+  }
+
+  const rawPremise =
+    existingSession?.rawPremise?.trim() ||
+    existingBlueprint?.rawPremise?.trim() ||
+    project.synopsis?.trim() ||
+    project.title;
+  const explicitFilmStock = opts.filmStockPrompt?.trim() || '';
+  const filmStockPrompt =
+    explicitFilmStock || existingSession?.filmStockPrompt || project.stylePrompt || DEFAULT_FILM_STOCK;
+  const explicitGenre = opts.genre?.trim() || '';
+  const shotCount =
+    typeof opts.shotCount === 'number' && Number.isFinite(opts.shotCount)
+      ? Math.max(3, Math.min(16, Math.round(opts.shotCount)))
+      : undefined;
+
+  const baseBlueprint = await generateStoryBlueprint(project.id, {
+    episodeId,
+    rawPremise,
+    genre: explicitGenre || existingSession?.genre || undefined,
+    filmStockPrompt,
+    shotCount: shotCount ?? 5,
+    preferOllama: false,
+    persist: false,
+  });
+  const effectiveGenre = explicitGenre || existingSession?.genre || baseBlueprint.genre;
+  const directorySpec = buildIndustrialDirectorySpec(project.id);
+
+  // Supersede any in-flight background init run so late errors/timeouts never overwrite this adopted session.
+  activeAsyncInitRunIds.set(getAsyncInitKey(project.id, episodeId), randomUUID());
+
+  return await commitGeminiInitReply({
+    project,
+    episodeId,
+    rawPremise,
+    explicitGenre,
+    explicitFilmStock,
+    explicitHook: opts.hook?.trim() || '',
+    explicitTwist: opts.twist?.trim() || '',
+    filmStockPrompt,
+    effectiveGenre,
+    shotCount,
+    baseBlueprint,
+    directorySpec,
+    rawMarkdown,
+    conversationUrl: resolvedConversationUrl,
+    allowRoadmapOnly: true,
+  });
 }
 
 async function tryOllamaCoachReply(prompt: string): Promise<string | null> {

@@ -6,7 +6,9 @@ import {
   Cpu,
   FolderDown,
   FolderOpen,
+  FolderSearch,
   Mic,
+  Monitor,
   RefreshCw,
   Save,
   Server,
@@ -23,8 +25,9 @@ import {
   type ProjectMeta,
   type VoiceCloneEngine,
 } from '../../../shared/types';
-import { fetchHardware, fetchSettings, updateSettings } from '../../api';
+import { fetchHardware, fetchSettings, openSystemPathApi, updateSettings } from '../../api';
 import { useI18n } from '../../i18n';
+import { getDesktopBridge, type DesktopPreferences } from '../../runtimeEnv';
 import { ConfirmDangerButton } from '../ConfirmDangerButton';
 import { ModalDialog } from '../ModalDialog';
 import { PorcelainSelect } from '../PorcelainSelect';
@@ -89,6 +92,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [testingVoice, setTestingVoice] = useState<boolean>(false);
   const [voiceTestRes, setVoiceTestRes] = useState<LocalConnectionTestDto | null>(null);
+  const desktopBridge = getDesktopBridge();
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences | null>(null);
+
+  useEffect(() => {
+    if (open && desktopBridge) {
+      void desktopBridge
+        .getDesktopPreferences()
+        .then(setDesktopPrefs)
+        .catch(() => undefined);
+    }
+  }, [open, desktopBridge]);
+
+  const handlePickDirectory = async (
+    field: 'projectsRootDir' | 'googleDriveSyncDir' | 'downloadsWatchDir' | 'jianyingDraftRoot',
+    title: string,
+  ): Promise<void> => {
+    if (!desktopBridge) return;
+    const currentVal = draft[field]?.trim() || undefined;
+    try {
+      const picked = await desktopBridge.selectDirectory({ title, defaultPath: currentVal });
+      if (picked) {
+        setDraft((prev) => ({ ...prev, [field]: picked }));
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenConfiguredDir = async (
+    target: 'projectsRoot' | 'googleDriveSyncDir' | 'downloadsDir' | 'jianyingDraftRoot' | 'dataRoot',
+    explicitPath?: string,
+  ): Promise<void> => {
+    const trimmed = explicitPath?.trim();
+    if (desktopBridge && trimmed) {
+      const res = await desktopBridge.openPath(trimmed);
+      if (res.ok) {
+        onNotify?.(isZh ? '已在文件管理器中打开目录' : 'Opened directory');
+        return;
+      }
+    }
+    try {
+      await openSystemPathApi(trimmed ? { path: trimmed } : { target });
+      onNotify?.(isZh ? '已在文件管理器中打开目录' : 'Opened directory');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUpdateDesktopPref = async (
+    patch: Partial<Pick<DesktopPreferences, 'minimizeToTray' | 'launchAtLogin'>>,
+  ): Promise<void> => {
+    if (!desktopBridge) return;
+    try {
+      const next = await desktopBridge.updateDesktopPreferences(patch);
+      setDesktopPrefs(next);
+      onNotify?.(isZh ? '✓ 桌面端偏好已更新' : '✓ Desktop preference updated');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   useEffect(() => {
     if (settings) {
@@ -330,17 +393,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ? 'Google Drive 一键同步目标目录（G: 盘）'
               : 'Google Drive Sync Target Directory'}
           </span>
-          <input
-            className="sc-input sc-mono"
-            aria-label={
-              isZh
-                ? 'Google Drive 一键同步目标目录（G: 盘）'
-                : 'Google Drive Sync Target Directory'
-            }
-            value={draft.googleDriveSyncDir ?? ''}
-            onChange={(e) => setDraft({ ...draft, googleDriveSyncDir: e.target.value })}
-            placeholder={`G:\\我的云端硬盘\\${STUDIO_DIRS.rootFolderName}`}
-          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input
+              className="sc-input sc-mono"
+              style={{ flex: 1, minWidth: 0 }}
+              aria-label={
+                isZh
+                  ? 'Google Drive 一键同步目标目录（G: 盘）'
+                  : 'Google Drive Sync Target Directory'
+              }
+              value={draft.googleDriveSyncDir ?? ''}
+              onChange={(e) => setDraft({ ...draft, googleDriveSyncDir: e.target.value })}
+              placeholder={`G:\\我的云端硬盘\\${STUDIO_DIRS.rootFolderName}`}
+            />
+            {desktopBridge ? (
+              <button
+                type="button"
+                className="sc-btn sc-btn--sm"
+                onClick={() =>
+                  void handlePickDirectory(
+                    'googleDriveSyncDir',
+                    isZh ? '选择 Google Drive 同步目录' : 'Select Google Drive Sync Folder',
+                  )
+                }
+              >
+                <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '选择文件夹' : 'Browse'}</span>
+              </button>
+            ) : null}
+          </div>
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
             {isZh
               ? '点击工作台「同步到 G 盘」按键时，会把整部戏按 01~07 中文规范目录镜像备份到这里（同步后手机与 Google Colab 均可直接读取）。'
@@ -358,15 +439,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {isZh ? '剧集工程本地工作区目录' : 'Local Projects Workspace Directory'}
             </span>
           </span>
-          <input
-            className="sc-input sc-mono"
-            aria-label={
-              isZh ? '剧集工程本地工作区目录路径' : 'Local Projects Workspace Directory Path'
-            }
-            value={draft.projectsRootDir ?? ''}
-            onChange={(e) => setDraft({ ...draft, projectsRootDir: e.target.value })}
-            placeholder="./projects"
-          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="sc-input sc-mono"
+              style={{ flex: 1, minWidth: 200 }}
+              aria-label={
+                isZh ? '剧集工程本地工作区目录路径' : 'Local Projects Workspace Directory Path'
+              }
+              value={draft.projectsRootDir ?? ''}
+              onChange={(e) => setDraft({ ...draft, projectsRootDir: e.target.value })}
+              placeholder="./projects"
+            />
+            {desktopBridge ? (
+              <button
+                type="button"
+                className="sc-btn sc-btn--sm"
+                onClick={() =>
+                  void handlePickDirectory(
+                    'projectsRootDir',
+                    isZh ? '选择剧集库目录' : 'Select Projects Library Folder',
+                  )
+                }
+              >
+                <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{isZh ? '选择文件夹' : 'Browse'}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="sc-btn sc-btn--sm"
+              onClick={() => void handleOpenConfiguredDir('projectsRoot', draft.projectsRootDir)}
+            >
+              <FolderOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isZh ? '打开目录' : 'Open'}</span>
+            </button>
+          </div>
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
             {isZh
               ? '平时本地极速读写不卡顿，所有剧集默认保存在本机硬盘。'
@@ -404,12 +511,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ? '浏览器默认下载文件夹路径（未下载完的临时文件会自动跳过）'
                 : 'Browser Downloads Folder Path (skips incomplete downloads automatically)'}
             </span>
-            <input
-              className="sc-input"
-              value={draft.downloadsWatchDir}
-              onChange={(e) => setDraft({ ...draft, downloadsWatchDir: e.target.value })}
-              placeholder="C:\Users\...\Downloads"
-            />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="sc-input"
+                style={{ flex: 1, minWidth: 0 }}
+                value={draft.downloadsWatchDir}
+                onChange={(e) => setDraft({ ...draft, downloadsWatchDir: e.target.value })}
+                placeholder="C:\Users\...\Downloads"
+              />
+              {desktopBridge ? (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--sm"
+                  onClick={() =>
+                    void handlePickDirectory(
+                      'downloadsWatchDir',
+                      isZh ? '选择下载监听文件夹' : 'Select Downloads Folder',
+                    )
+                  }
+                >
+                  <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '选择文件夹' : 'Browse'}</span>
+                </button>
+              ) : null}
+            </div>
           </label>
         ) : null}
       </div>
@@ -432,16 +557,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ? '剪映专业版 / CapCut 草稿目录（填写后导出草稿自动同步过去）'
                 : 'JianYing / CapCut Drafts Folder (Optional Auto-Sync)'}
             </span>
-            <input
-              className="sc-input"
-              value={draft.jianyingDraftRoot}
-              onChange={(e) => setDraft({ ...draft, jianyingDraftRoot: e.target.value })}
-              placeholder={
-                isZh
-                  ? '选填：如 C:\\Users\\...\\JianyingPro Drafts'
-                  : 'Optional path to JianyingPro Drafts'
-              }
-            />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="sc-input"
+                style={{ flex: 1, minWidth: 0 }}
+                value={draft.jianyingDraftRoot}
+                onChange={(e) => setDraft({ ...draft, jianyingDraftRoot: e.target.value })}
+                placeholder={
+                  isZh
+                    ? '选填：如 C:\\Users\\...\\JianyingPro Drafts'
+                    : 'Optional path to JianyingPro Drafts'
+                }
+              />
+              {desktopBridge ? (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--sm"
+                  onClick={() =>
+                    void handlePickDirectory(
+                      'jianyingDraftRoot',
+                      isZh ? '选择剪映草稿根目录' : 'Select JianYing Drafts Folder',
+                    )
+                  }
+                >
+                  <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{isZh ? '选择' : 'Browse'}</span>
+                </button>
+              ) : null}
+            </div>
           </label>
 
           <div className="sc-field">
@@ -666,6 +809,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 4b. Desktop Window & Tray Preferences (Electron Desktop Only) */}
+      {desktopBridge ? (
+        <div className="sc-settings-section">
+          <div className="sc-settings-section__header">
+            <h3 className="sc-settings-section__title">
+              <Monitor size={16} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />
+              <span>{isZh ? '桌面端托盘与启动行为' : 'Desktop Tray & Startup'}</span>
+            </h3>
+            <span className="sc-badge">
+              {desktopBridge.runtimeMode === 'desktop-portable'
+                ? isZh
+                  ? '便携版'
+                  : 'Portable'
+                : isZh
+                  ? '安装版'
+                  : 'Installed'}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label className="sc-toggle-row">
+              <input
+                type="checkbox"
+                checked={desktopPrefs?.minimizeToTray ?? true}
+                onChange={(e) =>
+                  void handleUpdateDesktopPref({ minimizeToTray: e.target.checked })
+                }
+              />
+              <span>
+                {isZh
+                  ? '点击关闭按钮时最小化到系统托盘（保持 Chrome 扩展与下载入库后台在线）'
+                  : 'Minimize to system tray on close (keeps Chrome bridge & auto-ingest live)'}
+              </span>
+            </label>
+
+            <label className="sc-toggle-row">
+              <input
+                type="checkbox"
+                checked={desktopPrefs?.launchAtLogin ?? false}
+                onChange={(e) =>
+                  void handleUpdateDesktopPref({ launchAtLogin: e.target.checked })
+                }
+              />
+              <span>{isZh ? '开机自动启动 StageCut 导演工作台' : 'Launch StageCut at login'}</span>
+            </label>
+          </div>
+        </div>
+      ) : null}
 
       {/* 5. Isolated Project Danger Zone (Only shown when an active project is open) */}
       {activeProject && onDeleteProject ? (

@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StageCut 导演台</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--color-background-primary, #f5f5f7);
+        --bar-bg: var(--color-background-secondary, #ffffff);
+        --border: var(--color-border-primary, rgba(15, 23, 42, 0.1));
+        --text: var(--color-text-primary, #141417);
+        --muted: var(--color-text-secondary, #64748b);
+        --accent: var(--color-accent-primary, #006ce0);
+        --ok: #10b981;
+        --warn: #f59e0b;
+        --err: #ef4444;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font: 12.5px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif);
+      }
+
+      .shell {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+        min-height: 240px;
+      }
+
+      .topbar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 36px;
+        padding: 4px 10px;
+        background: var(--bar-bg);
+        border-bottom: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+
+      .topbar-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex-wrap: wrap;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--warn);
+        flex-shrink: 0;
+      }
+
+      .dot.online {
+        background: var(--ok);
+      }
+
+      .dot.offline {
+        background: var(--err);
+      }
+
+      .status-title {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .meta {
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 240px;
+      }
+
+      .toast {
+        color: var(--accent);
+        font-weight: 500;
+        max-width: 260px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ctrl-btn,
+      .ctrl-select {
+        appearance: none;
+        font: inherit;
+        color: var(--text);
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 3px 8px;
+        min-height: 26px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .ctrl-select {
+        background: var(--bar-bg);
+        max-width: 190px;
+      }
+
+      .ctrl-btn:hover:not(:disabled) {
+        border-color: var(--accent);
+        background: rgba(0, 108, 224, 0.08);
+      }
+
+      .ctrl-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .ctrl-btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .stage-wrap {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+      }
+
+      .studio-frame {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+        background: var(--bg);
+      }
+
+      .offline-panel {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 24px;
+        text-align: center;
+        background: var(--bg);
+      }
+
+      .offline-panel[hidden] {
+        display: none;
+      }
+
+      .offline-panel h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+
+      .offline-panel p {
+        margin: 0;
+        max-width: 440px;
+        color: var(--muted);
+      }
+
+      .offline-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: center;
+        margin-top: 4px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ctrl-btn, .ctrl-select { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="topbar-group">
+          <span id="status-dot" class="dot" aria-hidden="true"></span>
+          <span id="status-title" class="status-title">正在连接 StageCut…</span>
+          <span id="project-meta" class="meta">127.0.0.1:3210</span>
+          <span id="toast" class="toast" role="status" aria-live="polite"></span>
+        </div>
+
+        <div class="topbar-group">
+          <select
+            id="target-select"
+            class="ctrl-select"
+            hidden
+            title="全局工作台派活目标（选择已有项目/任务/伙伴，或新建普通任务）"
+          >
+            <option value="new:">派活：新建普通任务</option>
+          </select>
+          <button id="btn-library" type="button" class="ctrl-btn" title="切换至全部剧集海报墙">
+            全部剧集
+          </button>
+          <button id="btn-attach-ctx" type="button" class="ctrl-btn" hidden title="将当前剧集摘要附加给对话 AI">
+            附加上下文
+          </button>
+          <button id="btn-preview" type="button" class="ctrl-btn" title="使用 Cindy 原生预览标签页打开（退路）">
+            原生预览
+          </button>
+          <button id="btn-reload" type="button" class="ctrl-btn" title="重新检测并刷新工作台">
+            刷新
+          </button>
+          <button id="btn-open-browser" type="button" class="ctrl-btn" title="在系统外部浏览器打开以配合 Chrome 扩展">
+            外部打开
+          </button>
+        </div>
+      </header>
+
+      <div class="stage-wrap">
+        <iframe
+          id="studio-frame"
+          class="studio-frame"
+          src="about:blank"
+          title="StageCut Director Workstation"
+        ></iframe>
+
+        <div id="offline-panel" class="offline-panel" hidden>
+          <h2>本机 StageCut 导演引擎未启动</h2>
+          <p id="offline-desc">
+            请点击下方按钮唤醒本机 StageCut 桌面端，或手动打开安装版/便携版 StageCut 后刷新。
+          </p>
+          <div class="offline-actions">
+            <button id="btn-boot" type="button" class="ctrl-btn primary">唤醒 StageCut 引擎</button>
+            <button id="btn-offline-preview" type="button" class="ctrl-btn">尝试原生预览打开</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import { App } from '@modelcontextprotocol/ext-apps';
+
+      // Browser-reserved loopback hostname. The Host checks frame CSP by hostname.
+      const STUDIO_ORIGIN = 'http://stagecut.localhost:3210';
+      const TOOL_OPTS = { timeout: 30 * 60 * 1000, maxTotalTimeout: 30 * 60 * 1000 };
+
+      const app = new App({ name: 'StageCut 导演台', version: '1.0.0' }, {}, { autoResize: false });
+      const lifetime = new AbortController();
+
+      const statusDot = document.getElementById('status-dot');
+      const statusTitle = document.getElementById('status-title');
+      const projectMeta = document.getElementById('project-meta');
+      const toastEl = document.getElementById('toast');
+      const targetSelect = document.getElementById('target-select');
+      const btnLibrary = document.getElementById('btn-library');
+      const btnAttachCtx = document.getElementById('btn-attach-ctx');
+      const btnPreview = document.getElementById('btn-preview');
+      const btnReload = document.getElementById('btn-reload');
+      const btnOpenBrowser = document.getElementById('btn-open-browser');
+      const btnBoot = document.getElementById('btn-boot');
+      const btnOfflinePreview = document.getElementById('btn-offline-preview');
+      const frameEl = document.getElementById('studio-frame');
+      const offlinePanel = document.getElementById('offline-panel');
+      const offlineDesc = document.getElementById('offline-desc');
+
+      let currentTheme = 'light';
+      let isTaskScope = false;
+      let activeProjectId = '';
+      let activeProjectTitle = '';
+      let latestSummaryMarkdown = '';
+      let frameLoadedUrl = '';
+      let activeView;
+      let frameReady = false;
+      let frameTimer;
+      let toastTimer = null;
+
+      function showToast(msg) {
+        if (toastTimer) clearTimeout(toastTimer);
+        toastEl.textContent = msg || '';
+        if (msg) {
+          toastTimer = setTimeout(() => {
+            if (toastEl.textContent === msg) toastEl.textContent = '';
+          }, 3600);
+        }
+      }
+
+      function applyHostContext(ctx) {
+        if (!ctx || typeof ctx !== 'object') return;
+        if (ctx.theme === 'light' || ctx.theme === 'dark') {
+          currentTheme = ctx.theme;
+          document.documentElement.style.colorScheme = ctx.theme;
+          try {
+            frameEl.contentWindow?.postMessage(
+              { type: 'stagecut:host_theme', theme: ctx.theme },
+              STUDIO_ORIGIN,
+            );
+          } catch {
+            // Frame may still be loading
+          }
+        }
+        const vars = ctx.styles && ctx.styles.variables;
+        if (vars && typeof vars === 'object') {
+          for (const [k, v] of Object.entries(vars)) {
+            if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string') {
+              document.documentElement.style.setProperty(k, v);
+            }
+          }
+        }
+
+        // Named global views have a null session. An ordinary MCP tool card belongs to its conversation.
+        const source = ctx.cindy?.source;
+        isTaskScope = source ? Boolean(source.sessionId) : true;
+        btnAttachCtx.hidden = !isTaskScope;
+        targetSelect.hidden = isTaskScope;
+      }
+
+      function setOnlineUi(url, titleText) {
+        offlinePanel.hidden = true;
+        if (titleText) {
+          projectMeta.textContent = titleText;
+        }
+        if (url && frameLoadedUrl !== url) {
+          clearTimeout(frameTimer);
+          frameReady = false;
+          frameLoadedUrl = url;
+          frameEl.setAttribute('src', url);
+          frameTimer = setTimeout(() => {
+            if (!frameReady) statusTitle.textContent = '内嵌工作台尚未就绪，可打开原生预览';
+          }, 12000);
+        }
+        statusDot.className = frameReady ? 'dot online' : 'dot';
+        statusTitle.textContent = frameReady
+          ? (isTaskScope ? 'StageCut 分屏已联机' : 'StageCut 导演台已联机')
+          : '引擎已连接，正在打开工作台…';
+      }
+
+      function setOfflineUi(msg) {
+        clearTimeout(frameTimer);
+        frameReady = false;
+        frameLoadedUrl = '';
+        statusDot.className = 'dot offline';
+        statusTitle.textContent = 'StageCut 本地服务离线';
+        offlineDesc.textContent =
+          msg || '请启动本机 StageCut 桌面端，或在插件设置中填写 StageCut.exe 路径后点击唤醒。';
+        offlinePanel.hidden = false;
+      }
+
+      function buildUrl(view = 'studio', projectId = '') {
+        const params = new URLSearchParams();
+        params.set('embed', 'cindy');
+        if (view === 'library') params.set('view', 'library');
+        if (projectId) params.set('project', projectId);
+        return `${STUDIO_ORIGIN}/?${params.toString()}`;
+      }
+
+      async function callPluginTool(name, args = {}) {
+        return app.callServerTool(
+          { name, arguments: args },
+          { ...TOOL_OPTS, signal: lifetime.signal },
+        );
+      }
+
+      async function populateDispatchTargets() {
+        if (isTaskScope) return;
+        try {
+          const res = await callPluginTool('list_dispatch_targets', {});
+          const sc = res && res.structuredContent;
+          if (res.isError || !sc) throw new Error('未能读取派活目标');
+          const prevVal = targetSelect.value;
+          targetSelect.replaceChildren();
+
+          const defaultOpt = document.createElement('option');
+          defaultOpt.value = 'new:';
+          defaultOpt.textContent = '派活：新建普通任务';
+          targetSelect.append(defaultOpt);
+
+          const appendGroup = (label, kind, list) => {
+            if (!Array.isArray(list) || list.length === 0) return;
+            const grp = document.createElement('optgroup');
+            grp.label = label;
+            for (const item of list) {
+              const opt = document.createElement('option');
+              opt.value = `${kind}:${item.id}`;
+              opt.textContent = item.label || item.id;
+              grp.append(opt);
+            }
+            targetSelect.append(grp);
+          };
+
+          appendGroup('项目目录', 'project', sc.projects);
+          appendGroup('已有任务', 'task', sc.tasks);
+          appendGroup('伙伴对话', 'bot', sc.bots);
+
+          if (prevVal) {
+            targetSelect.value = prevVal;
+          }
+        } catch {
+          showToast('已有目标暂不可用，可刷新重试或在任务分屏中发送。');
+        }
+      }
+
+      async function refreshStudioState(forceReload = false) {
+        try {
+          const res = await callPluginTool('get_studio_state', {
+            ...(activeProjectId ? { projectId: activeProjectId } : {}),
+          });
+          const sc = res && res.structuredContent;
+          if (sc && sc.serverOnline) {
+            activeProjectId = sc.activeProjectId || activeProjectId;
+            activeProjectTitle = sc.activeProjectTitle || activeProjectTitle;
+            latestSummaryMarkdown = sc.summaryMarkdown || latestSummaryMarkdown;
+            activeView ??= sc.view || 'studio';
+            const targetUrl = forceReload
+              ? `${buildUrl(activeView, activeProjectId)}&t=${Date.now()}`
+              : frameLoadedUrl || buildUrl(activeView, activeProjectId);
+            setOnlineUi(
+              targetUrl,
+              activeProjectTitle ? `当前剧集：${activeProjectTitle}` : '127.0.0.1:3210',
+            );
+            return true;
+          }
+          setOfflineUi(sc && sc.error ? `引擎未就绪：${sc.error}` : '');
+          return false;
+        } catch (err) {
+          setOfflineUi(err instanceof Error ? err.message : '无法读取 StageCut 状态');
+          return false;
+        }
+      }
+
+      async function bootLocalStudio() {
+        btnBoot.disabled = true;
+        btnBoot.textContent = '正在唤醒 StageCut…';
+        try {
+          const res = await callPluginTool('ensure_studio_running', {});
+          if (res && !res.isError) {
+            showToast('本机 StageCut 引擎已就绪');
+            await refreshStudioState(true);
+          } else {
+            const msg =
+              res?.content?.find((b) => b.type === 'text')?.text ||
+              '未能自动唤醒，请手动启动 StageCut 桌面端。';
+            setOfflineUi(msg);
+          }
+        } catch (err) {
+          setOfflineUi(err instanceof Error ? err.message : '唤醒失败');
+        } finally {
+          btnBoot.disabled = false;
+          btnBoot.textContent = '唤醒 StageCut 引擎';
+        }
+      }
+
+      async function handleInstructionFromStudio(text) {
+        if (isTaskScope) {
+          try {
+            await app.sendMessage({
+              role: 'user',
+              content: [{ type: 'text', text }],
+            });
+            showToast('已发往当前 Cindy 任务执行');
+          } catch {
+            showToast('发送失败，请确认当前任务处于可交互状态');
+          }
+          return;
+        }
+
+        const rawTarget = targetSelect.value || 'new:';
+        const sep = rawTarget.indexOf(':');
+        const targetKind = sep > 0 ? rawTarget.slice(0, sep) : 'new';
+        const targetId = sep > 0 ? rawTarget.slice(sep + 1) : '';
+        const title = activeProjectTitle ? `StageCut · ${activeProjectTitle}` : 'StageCut 导演协创';
+        const requestKey = `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+        try {
+          showToast('正在向 Cindy 派活…');
+          const res = await callPluginTool('dispatch_global_instruction', {
+            text,
+            title,
+            targetKind,
+            ...(targetId ? { targetId } : {}),
+            requestKey,
+          });
+          if (res && !res.isError) {
+            const note = res.content?.find((b) => b.type === 'text')?.text || '已派发任务';
+            showToast(note);
+          } else {
+            const errMsg = res?.content?.find((b) => b.type === 'text')?.text || '派活失败';
+            showToast(errMsg);
+          }
+        } catch {
+          showToast('派活失败，请在任务右侧分屏中重试');
+        }
+      }
+
+      // Listen for bidirectional messages from embedded StageCut iframe
+      window.addEventListener('message', (event) => {
+        if (event.origin !== STUDIO_ORIGIN || event.source !== frameEl.contentWindow) return;
+        const data = event.data;
+        if (!data || typeof data !== 'object') return;
+
+        if (
+          (data.type === 'stagecut:host_send_message' || data.type === 'stagecut:agy_send_message') &&
+          typeof data.text === 'string' &&
+          data.text.trim()
+        ) {
+          void handleInstructionFromStudio(data.text.trim());
+          return;
+        }
+
+        if (
+          (data.type === 'stagecut:host_update_context' ||
+            data.type === 'stagecut:agy_update_context') &&
+          typeof data.text === 'string' &&
+          isTaskScope
+        ) {
+          const prefix = data.label ? `[${data.label}]\n` : '';
+          void app
+            .updateModelContext({
+              content: [{ type: 'text', text: `${prefix}${data.text}` }],
+            })
+            .then(() => showToast('已附加剧集上下文给 AI'))
+            .catch(() => {});
+          return;
+        }
+
+        if (data.type === 'stagecut:studio_state_changed') {
+          clearTimeout(frameTimer);
+          frameReady = true;
+          statusDot.className = 'dot online';
+          statusTitle.textContent = isTaskScope ? 'StageCut 分屏已联机' : 'StageCut 导演台已联机';
+          activeView = data.activeTab === 'library' ? 'library' : 'studio';
+          if (typeof data.projectId === 'string') activeProjectId = data.projectId;
+          if (typeof data.projectTitle === 'string') {
+            activeProjectTitle = data.projectTitle;
+            projectMeta.textContent = data.projectTitle
+              ? `当前剧集：${data.projectTitle}`
+              : '全部剧集';
+          }
+          return;
+        }
+
+        if (data.type === 'stagecut:host_open_external' && typeof data.url === 'string') {
+          void app.openLink({ url: data.url }).catch(() => {});
+        }
+      });
+
+      frameEl.addEventListener('load', () => {
+        try {
+          frameEl.contentWindow?.postMessage(
+            { type: 'stagecut:host_theme', theme: currentTheme },
+            STUDIO_ORIGIN,
+          );
+        } catch {
+          // Ignore cross-frame timing race
+        }
+      });
+
+      btnLibrary.addEventListener('click', () => {
+        if (offlinePanel.hidden) {
+          try {
+            frameEl.contentWindow?.postMessage(
+              { type: 'stagecut:host_navigate', view: 'library' },
+              STUDIO_ORIGIN,
+            );
+          } catch {
+            frameEl.setAttribute('src', buildUrl('library'));
+          }
+        } else {
+          void refreshStudioState(true);
+        }
+      });
+
+      btnAttachCtx.addEventListener('click', async () => {
+        if (!isTaskScope) return;
+        if (!await refreshStudioState(false)) return;
+        const text =
+          latestSummaryMarkdown ||
+          `当前正在操作 StageCut 导演工作台 (${STUDIO_ORIGIN})。`;
+        try {
+          await app.updateModelContext({
+            content: [{ type: 'text', text }],
+          });
+          showToast('已将当前剧集快照附加给对话 AI');
+        } catch {
+          showToast('附加上下文失败');
+        }
+      });
+
+      const handleOpenPreview = async () => {
+        try {
+          const res = await callPluginTool('open_native_preview', {
+            ...(activeProjectId ? { projectId: activeProjectId } : {}),
+            view: activeView || 'studio',
+          });
+          if (res && !res.isError) {
+            showToast('已在 Cindy 原生预览页签打开');
+          } else {
+            showToast('原生预览受限，可点击「外部打开」');
+          }
+        } catch {
+          showToast('打开原生预览失败');
+        }
+      };
+
+      btnPreview.addEventListener('click', () => void handleOpenPreview());
+      btnOfflinePreview.addEventListener('click', () => void handleOpenPreview());
+
+      btnReload.addEventListener('click', () => {
+        showToast('正在刷新 StageCut…');
+        void refreshStudioState(true);
+      });
+
+      btnOpenBrowser.addEventListener('click', () => {
+        void app.openLink({ url: 'http://127.0.0.1:3210' }).catch(() => showToast('可通过「原生预览」打开工作台'));
+      });
+
+      btnBoot.addEventListener('click', () => void bootLocalStudio());
+
+      app.onhostcontextchanged = () => applyHostContext(app.getHostContext());
+      app.ontoolresult = (result) => {
+        const sc = result && result.structuredContent;
+        if (sc && typeof sc === 'object') {
+          if (sc.serverOnline) {
+            activeView = sc.view || 'studio';
+            activeProjectId = sc.activeProjectId || activeProjectId;
+            activeProjectTitle = sc.activeProjectTitle || activeProjectTitle;
+            latestSummaryMarkdown = sc.summaryMarkdown || latestSummaryMarkdown;
+            setOnlineUi(
+              buildUrl(activeView, activeProjectId),
+              activeProjectTitle ? `当前剧集：${activeProjectTitle}` : '127.0.0.1:3210',
+            );
+          } else {
+            setOfflineUi(sc.message || sc.error || '');
+          }
+        }
+      };
+      app.onteardown = async () => {
+        lifetime.abort();
+        clearTimeout(frameTimer);
+        if (toastTimer) clearTimeout(toastTimer);
+        return {};
+      };
+
+      try {
+        await app.connect();
+        applyHostContext(app.getHostContext());
+        void populateDispatchTargets();
+        await refreshStudioState(false);
+      } catch {
+        setOfflineUi('页面与 Cindy 宿主通信中断，请关闭后重新打开。');
+      }
+    </script>
+  </body>
+</html>

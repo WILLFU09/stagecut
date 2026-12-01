@@ -10,6 +10,7 @@ import {
   type GoogleDriveSyncStatus,
   type HardwareProfile,
   type LocalComputeSettings,
+  type ProjectDiagnosticTargetTab,
   type ProjectMeta,
   type SeriesBible,
   type ShotItem,
@@ -17,6 +18,7 @@ import {
   type StoryBlueprint,
   type Storyboard,
   type StoryPhaseId,
+  type SystemOverviewResponse,
   type WsMessage,
 } from '../shared/types';
 import {
@@ -30,6 +32,7 @@ import {
   fetchSettings,
   fetchStageLayout,
   fetchStoryboard,
+  fetchSystemOverview,
   saveBibleApi,
   saveQueueApi,
   saveStageLayoutApi,
@@ -41,6 +44,7 @@ import { ExportModal } from './components/exporters/ExportModal';
 import { ScriptWorkshopModal } from './components/exporters/ScriptWorkshopModal';
 import { HeaderBar, type WorkspaceTab } from './components/HeaderBar';
 import { ImageZoomProvider } from './components/ImageZoomLightbox';
+import { LibraryWallView } from './components/LibraryWallView';
 import { ModalDialog } from './components/ModalDialog';
 import { SegmentedControl } from './components/SegmentedControl';
 import { runViewTransition } from './motion';
@@ -79,7 +83,8 @@ import {
 } from './components/story';
 import { TimelineDock } from './components/timeline/TimelineDock';
 import { I18nProvider, useI18n } from './i18n';
-import { ThemeProvider } from './theme';
+import { hasAgentChatHost, openExternalUrl } from './runtimeEnv';
+import { ThemeProvider, useTheme } from './theme';
 
 const EMPTY_BIBLE: SeriesBible = {
   schemaVersion: SCHEMA_VERSION,
@@ -90,6 +95,7 @@ const EMPTY_BIBLE: SeriesBible = {
 
 const StudioShell: React.FC = () => {
   const { lang, t } = useI18n();
+  const { setTheme } = useTheme();
   const isZh = lang === 'zh';
   const [bootstrap, setBootstrap] = useState<
     { status: 'loading' | 'ready' } | { status: 'failed'; message: string }
@@ -102,6 +108,17 @@ const StudioShell: React.FC = () => {
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeEpisodeId, setActiveEpisodeId] = useState<string>('ep01');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('story');
+  const [showLibraryWall, setShowLibraryWall] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'library';
+    } catch {
+      return false;
+    }
+  });
+  const [systemOverview, setSystemOverview] = useState<SystemOverviewResponse | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(false);
+  const [overviewError, setOverviewError] = useState('');
+  const overviewRequest = useRef(0);
 
   const [storyBlueprint, setStoryBlueprint] = useState<StoryBlueprint | null>(null);
   const [storyViewingPhase, setStoryViewingPhase] = useState<StoryPhaseId>('outline');
@@ -266,6 +283,24 @@ const StudioShell: React.FC = () => {
     [refreshFocusStatus],
   );
 
+  const refreshSystemOverview = useCallback(async () => {
+    const request = ++overviewRequest.current;
+    setOverviewLoading(true);
+    setOverviewError('');
+    try {
+      const ov = await fetchSystemOverview();
+      if (request === overviewRequest.current) setSystemOverview(ov);
+    } catch (error) {
+      if (request === overviewRequest.current) setOverviewError(String(error));
+    } finally {
+      if (request === overviewRequest.current) setOverviewLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showLibraryWall) void refreshSystemOverview();
+  }, [showLibraryWall, refreshSystemOverview]);
+
   // Initial bootstrap
   useEffect(() => {
     let cancelled = false;
@@ -285,7 +320,16 @@ const StudioShell: React.FC = () => {
           setBridgeStatus(bridge);
         }
 
-        const preferred = projList[0] ?? null;
+        let requestedProjectId = '';
+        try {
+          requestedProjectId = new URLSearchParams(window.location.search).get('project')?.trim() ?? '';
+        } catch {
+          requestedProjectId = '';
+        }
+        const preferred =
+          (requestedProjectId ? projList.find((p) => p.id === requestedProjectId) : null) ??
+          projList[0] ??
+          null;
         if (preferred) {
           setActiveProjectId(preferred.id);
           setActiveEpisodeId(preferred.defaultEpisodeId);
@@ -349,6 +393,7 @@ const StudioShell: React.FC = () => {
           const { projectId, episodeId, sceneId } = activeRef.current;
 
           if (msg.type === 'project:updated') {
+            void refreshSystemOverview();
             void fetchProjects().then((nextList) => {
               setProjects(nextList);
               if (nextList.length === 0) {
@@ -472,7 +517,11 @@ const StudioShell: React.FC = () => {
                   const cur = activeRef.current;
                   if (cur.projectId !== projectId || cur.episodeId !== targetEp) return;
                   setCoachSession(nextSession);
-                  if (!nextSession || typeof nextSession.streamingStepNumber !== 'number') {
+                  if (
+                    !nextSession ||
+                    (nextSession.initStatus !== 'planning' &&
+                      typeof nextSession.streamingStepNumber !== 'number')
+                  ) {
                     setStreamingCoach(null);
                   }
                 })
@@ -537,16 +586,118 @@ const StudioShell: React.FC = () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [loadProjectBundle, refreshFocusStatus, refreshStage, resetToZeroState, showToast]);
+  }, [loadProjectBundle, refreshFocusStatus, refreshStage, refreshSystemOverview, resetToZeroState, showToast]);
 
   const handleSelectProject = async (nextProjectId: string): Promise<void> => {
     const found = projects.find((p) => p.id === nextProjectId);
     const epId = found?.defaultEpisodeId ?? 'ep01';
+    setShowLibraryWall(false);
     setActiveProjectId(nextProjectId);
     setActiveEpisodeId(epId);
     setCabinShotId(null);
     await loadProjectBundle(nextProjectId, epId);
   };
+
+  const handleToggleLibraryWall = useCallback(() => {
+    runViewTransition('section', () => {
+      setShowLibraryWall((prev) => !prev);
+    });
+  }, []);
+
+  const handleOpenProjectFromLibrary = useCallback(
+    async (projectId: string, targetTab?: ProjectDiagnosticTargetTab, episodeId?: string): Promise<void> => {
+      const found = projects.find((p) => p.id === projectId);
+      const epId = episodeId ?? (projectId === activeProjectId ? activeEpisodeId : found?.defaultEpisodeId) ?? 'ep01';
+      runViewTransition('section', () => {
+        setShowLibraryWall(false);
+        if (targetTab && targetTab !== 'export') {
+          setActiveTab(targetTab);
+        } else if (!targetTab) {
+          setActiveTab('story');
+        }
+      });
+      if (projectId !== activeProjectId || epId !== activeEpisodeId || !storyboard) {
+        setActiveProjectId(projectId);
+        setActiveEpisodeId(epId);
+        setCabinShotId(null);
+        await loadProjectBundle(projectId, epId);
+      }
+      if (targetTab === 'export') {
+        setExportModalOpen(true);
+      }
+    },
+    [activeProjectId, activeEpisodeId, loadProjectBundle, projects, storyboard],
+  );
+
+  // Bidirectional postMessage sync for embedded Cindy / Antigravity hosts
+  useEffect(() => {
+    if (!hasAgentChatHost() || window.parent === window) return;
+
+    const onHostMessage = (event: MessageEvent): void => {
+      if (event.source !== window.parent) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.type === 'stagecut:host_theme') {
+        if (data.theme === 'light' || data.theme === 'dark') {
+          setTheme(data.theme);
+        }
+        return;
+      }
+
+      if (data.type === 'stagecut:host_navigate') {
+        if (data.view === 'library') {
+          setShowLibraryWall(true);
+          void refreshSystemOverview();
+          return;
+        }
+        const targetProj = typeof data.projectId === 'string' ? data.projectId.trim() : '';
+        const targetTabRaw = typeof data.tab === 'string' ? data.tab.trim() : '';
+        const validTabs: readonly ProjectDiagnosticTargetTab[] = [
+          'story',
+          'bible',
+          'storyboard',
+          'stage3d',
+          'queue',
+          'export',
+        ];
+        const targetTab = validTabs.includes(targetTabRaw as ProjectDiagnosticTargetTab)
+          ? (targetTabRaw as ProjectDiagnosticTargetTab)
+          : undefined;
+        if (targetProj) {
+          void handleOpenProjectFromLibrary(targetProj, targetTab);
+        } else if (targetTab) {
+          setShowLibraryWall(false);
+          if (targetTab === 'export') {
+            setExportModalOpen(true);
+          } else {
+            setActiveTab(targetTab);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('message', onHostMessage);
+    return () => window.removeEventListener('message', onHostMessage);
+  }, [handleOpenProjectFromLibrary, refreshSystemOverview, setTheme]);
+
+  useEffect(() => {
+    if (!hasAgentChatHost() || window.parent === window) return;
+    try {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:studio_state_changed',
+          projectId: activeProject?.id ?? '',
+          projectTitle: activeProject?.title ?? '',
+          episodeId: activeEpisodeId,
+          activeTab: showLibraryWall ? 'library' : activeTab,
+        },
+        '*',
+      );
+    } catch {
+      // Ignore postMessage restriction
+    }
+  }, [activeEpisodeId, activeProject?.id, activeProject?.title, activeTab, showLibraryWall]);
 
   const handleSelectEpisode = async (nextEpId: string): Promise<void> => {
     setActiveEpisodeId(nextEpId);
@@ -583,7 +734,9 @@ const StudioShell: React.FC = () => {
     setNewProjTitle('');
     setNewProjSynopsis('');
     setNewProjOpen(false);
+    setShowLibraryWall(false);
     setActiveTab('story');
+    void refreshSystemOverview();
     showToast(t('toastProjectCreated'));
   };
 
@@ -600,6 +753,7 @@ const StudioShell: React.FC = () => {
       setActiveEpisodeId(nextProj.defaultEpisodeId);
       await loadProjectBundle(nextProj.id, nextProj.defaultEpisodeId);
     }
+    void refreshSystemOverview();
     showToast(
       isZh
         ? `✓ 已删除剧集《${target?.title ?? targetProjectId}》`
@@ -857,6 +1011,7 @@ const StudioShell: React.FC = () => {
         workspaceReady={bootstrap.status === 'ready'}
         activeEpisodeId={activeEpisodeId}
         activeTab={activeTab}
+        showLibraryWall={showLibraryWall}
         pendingQueueCount={pendingQueueCount}
         focusedShotId={focusedShotId}
         hardware={hardware}
@@ -864,6 +1019,7 @@ const StudioShell: React.FC = () => {
         driveSyncStatus={driveSyncStatus}
         driveSyncBusy={driveSyncBusy}
         driveSyncedFlash={driveSyncedFlash}
+        onToggleLibraryWall={handleToggleLibraryWall}
         onSelectProject={(id) => void handleSelectProject(id)}
         onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
         onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
@@ -880,8 +1036,8 @@ const StudioShell: React.FC = () => {
       />
 
       <main
-        key={activeTab}
-        className={`sc-main${activeProject ? ' sc-main--workspace' : ''}`}
+        key={showLibraryWall ? 'library' : activeTab}
+        className={`sc-main${activeProject && !showLibraryWall ? ' sc-main--workspace' : ''}`}
       >
         {bootstrap.status !== 'ready' ? (
           <section className="sc-workspace-notice" role="status">
@@ -900,6 +1056,31 @@ const StudioShell: React.FC = () => {
               </>
             ) : (isZh ? '正在打开工作台…' : 'Opening workspace…')}
           </section>
+        ) : showLibraryWall ? (
+          <LibraryWallView
+            overview={systemOverview}
+            loading={overviewLoading}
+            error={overviewError}
+            activeProjectId={activeProjectId}
+            hardware={hardware}
+            bridgeStatus={bridgeStatus}
+            onRefresh={refreshSystemOverview}
+            onOpenProject={(projectId, targetTab, episodeId) => {
+              void handleOpenProjectFromLibrary(projectId, targetTab, episodeId).catch((error) => showToast(String(error)));
+            }}
+            onOpenNewProject={() => setNewProjOpen(true)}
+            onOpenLaunchpad={() => {
+              runViewTransition('section', () => {
+                setShowLibraryWall(false);
+                resetToZeroState();
+              });
+            }}
+            onOpenBridgeModal={() => setBridgeModalOpen(true)}
+            onOpenHardwareModal={() => setHwModalOpen(true)}
+            onOpenSettingsModal={() => setSettingsModalOpen(true)}
+            onDeleteProject={(id) => handleDeleteProject(id)}
+            onNotify={showToast}
+          />
         ) : (
         <div
           className="sc-workspace-panel"
@@ -1025,7 +1206,17 @@ const StudioShell: React.FC = () => {
                 }
                 if (queueData) setQueue(queueData);
                 setCoachSession(createdCoach);
-                setStreamingCoach(null);
+                if (createdCoach.initStatus === 'planning') {
+                  setStreamingCoach((prev) =>
+                    prev ?? {
+                      stepNumber: createdCoach.streamingStepNumber ?? 1,
+                      markdown: createdCoach.streamingMarkdown ?? '',
+                      conversationUrl: createdCoach.conversationUrl,
+                    },
+                  );
+                } else {
+                  setStreamingCoach(null);
+                }
                 setDriveSyncStatus(driveData);
                 if (bpData) {
                   setStoryBlueprint(bpData);
@@ -1466,12 +1657,40 @@ const StudioShell: React.FC = () => {
                   {isZh ? '视频导出硬件编码' : 'Video Export Acceleration'}
                 </span>
                 <strong>
-                  {hardware.gpuName} · {hardware.preferredEncoder}
+                  {hardware.ffmpegAvailable
+                    ? `${hardware.gpuName} · ${hardware.preferredEncoder}`
+                    : isZh
+                      ? '未检测到系统 FFmpeg'
+                      : 'System FFmpeg Not Found'}
                 </strong>
                 <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  {isZh ? '可用编码器：' : 'Available: '}
-                  {hardware.availableEncoders.join(', ') || 'libx264'}
+                  {hardware.ffmpegAvailable
+                    ? `${isZh ? '可用编码器：' : 'Available: '}${hardware.availableEncoders.join(', ') || 'libx264'}`
+                    : isZh
+                      ? '剪映草稿与 FCPXML 导出无需 FFmpeg；如需合成粗剪 MP4，请在终端运行 winget install Gyan.FFmpeg 后点击刷新。'
+                      : 'JianYing & FCPXML exports work without FFmpeg; install FFmpeg (winget install Gyan.FFmpeg) to enable MP4 rough-cut rendering.'}
                 </span>
+                {!hardware.ffmpegAvailable ? (
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--sm"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText('winget install Gyan.FFmpeg');
+                        showToast(isZh ? '已复制命令：winget install Gyan.FFmpeg' : 'Copied winget install Gyan.FFmpeg');
+                      }}
+                    >
+                      <span>{isZh ? '复制 Windows 一键安装命令' : 'Copy winget install'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-btn sc-btn--sm sc-btn--ghost"
+                      onClick={() => openExternalUrl('https://www.gyan.dev/ffmpeg/builds/')}
+                    >
+                      <span>{isZh ? '打开 FFmpeg 官方下载页' : 'Open FFmpeg Download'}</span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>

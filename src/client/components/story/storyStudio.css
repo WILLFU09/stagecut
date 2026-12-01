@@ -2624,6 +2624,57 @@ input.sc-visually-hidden:focus-visible + .sc-story-option-pill {
   min-width: 0;
 }
 
+.sc-coach-copilot-bar--bootstrapping {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sc-coach-bootstrap-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.sc-coach-bootstrap-status svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.sc-coach-init-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface-card));
+}
+
+.sc-coach-init-recovery__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+
+.sc-coach-init-recovery__head svg {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+
+.sc-coach-init-recovery__msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
 .sc-coach-ask-form {
   display: flex;
   align-items: center;

@@ -1,0 +1,578 @@
+/* ============================================================================
+   Peach-Inspired Series Poster Wall & 4-Point Environment Health Strip
+   (Apple Porcelain Light & Obsidian Dark · Restrained Apple Motion)
+   ============================================================================ */
+
+.sc-library-wall {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 6px 0 32px;
+  animation: sc-lib-fade-in var(--dur-panel) var(--ease-out);
+}
+
+@keyframes sc-lib-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Header bar inside Library Wall */
+.sc-library-wall__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sc-library-wall__title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sc-library-wall__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.sc-library-wall__title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sc-library-wall__count {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.sc-library-wall__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 4-Item Restrained Environment Self-Check Strip */
+.sc-env-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sc-env-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--dur-micro) var(--ease-out),
+    box-shadow var(--dur-ui) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+
+.sc-env-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--hairline-strong);
+}
+
+.sc-env-card:active {
+  transform: scale(0.99);
+}
+
+.sc-env-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sc-env-card__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.sc-env-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.sc-env-dot--ok {
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+}
+
+.sc-env-dot--warn {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.sc-env-dot--danger {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.sc-env-card__cta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sc-env-card__detail {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Poster Wall Grid */
+.sc-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(308px, 1fr));
+  gap: 18px;
+}
+
+.sc-poster-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition:
+    transform var(--dur-ui) var(--ease-out),
+    box-shadow var(--dur-ui) var(--ease-out),
+    border-color var(--dur-ui) var(--ease-out);
+}
+
+.sc-poster-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--hairline-strong);
+}
+
+.sc-poster-card--active {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-ring), var(--shadow-card);
+}
+
+/* Poster Cover Canvas */
+.sc-poster-card__media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--surface-secondary);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: block;
+  text-align: left;
+}
+
+.sc-poster-card__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 360ms var(--ease-out);
+}
+
+.sc-poster-card:hover .sc-poster-card__img {
+  transform: scale(1.03);
+}
+
+.sc-poster-card__fallback {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background:
+    radial-gradient(circle at 20% 20%, var(--ambient-glow), transparent 64%),
+    radial-gradient(circle at 84% 82%, var(--ambient-glow-secondary), transparent 58%),
+    var(--surface-secondary);
+  color: var(--text-tertiary);
+}
+
+.sc-poster-card__frame-guide {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-pill);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sc-poster-card__fallback-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.sc-poster-card__scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgb(12 14 20 / 0.28) 0%,
+    transparent 42%,
+    rgb(12 14 20 / 0.42) 100%
+  );
+  pointer-events: none;
+}
+
+.sc-poster-card__top-pills {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.sc-poster-card__pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Card Body */
+.sc-poster-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px 12px;
+  flex: 1;
+}
+
+.sc-poster-card__title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sc-poster-card__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-poster-card__time {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sc-poster-card__synopsis {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+}
+
+/* Progress Meter */
+.sc-poster-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sc-poster-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sc-poster-progress__track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  overflow: hidden;
+}
+
+.sc-poster-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 360ms var(--ease-out);
+}
+
+.sc-poster-progress__fill--done {
+  background: var(--success);
+}
+
+/* Diagnostics Quick-Jump Chips */
+.sc-poster-diag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-poster-diag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-apple-press);
+}
+
+.sc-poster-diag-chip:hover {
+  transform: translateY(-0.5px);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.sc-poster-diag-chip:active {
+  transform: scale(0.97);
+}
+
+.sc-poster-diag-chip--warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.sc-poster-diag-chip--ready {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+/* Card Footer */
+.sc-poster-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px 13px;
+  border-top: 1px solid var(--hairline);
+}
+
+.sc-poster-card__footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Empty State */
+.sc-library-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 56px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  border: 1px dashed var(--hairline-strong);
+  text-align: center;
+}
+
+.sc-library-empty__icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-library-empty__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sc-library-empty__desc {
+  margin: 0;
+  max-width: 440px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.sc-library-empty__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Header Brand Button & Library Pill */
+.sc-brand-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px 4px 2px;
+  margin: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  transition: background-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-apple-press);
+}
+
+.sc-brand-btn:hover {
+  background: var(--bg-segmented);
+}
+
+.sc-brand-btn:active {
+  transform: scale(0.98);
+}
+
+.sc-library-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgb(15 23 42 / 0.045);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-apple-press);
+}
+
+:root[data-appearance='dark'] .sc-library-nav-btn {
+  background: rgb(255 255 255 / 0.07);
+}
+
+.sc-library-nav-btn:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--glass-stroke);
+}
+
+.sc-library-nav-btn--active {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border-color: var(--accent-ring);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1100px) {
+  .sc-env-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .sc-env-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .sc-poster-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-library-wall,
+  .sc-env-card,
+  .sc-poster-card,
+  .sc-poster-card__img,
+  .sc-poster-progress__fill,
+  .sc-poster-diag-chip {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .sc-poster-card:hover .sc-poster-card__img {
+    transform: none;
+  }
+}

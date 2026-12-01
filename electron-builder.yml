@@ -1,0 +1,68 @@
+appId: dev.stagecut.studio
+productName: StageCut
+copyright: Copyright © StageCut Contributors (MIT)
+
+directories:
+  output: release
+
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+files:
+  - package.json
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - desktop/icons/icon.ico
+  - desktop/icons/icon.png
+  - desktop/icons/tray.png
+  - dist/client/**/*
+  - dist/server/server.cjs
+  - "!node_modules/**/*"
+  - "!projects/**/*"
+  - "!config/**/*"
+  - "!src/**/*"
+  - "!tools/**/*"
+  - "!extensions/**/*"
+  - "!release/**/*"
+
+extraResources:
+  - from: LICENSE
+    to: licenses/StageCut-MIT.txt
+  - from: dist/client/THIRD-PARTY-NOTICES.txt
+    to: licenses/client.txt
+  - from: dist/server/THIRD-PARTY-NOTICES.txt
+    to: licenses/server.txt
+  - from: extensions/stagecut-gemini-bridge
+    to: extensions/stagecut-gemini-bridge
+    filter:
+      - "**/*"
+  - from: tools/python
+    to: tools/python
+    filter:
+      - "*.py"
+
+win:
+  icon: desktop/icons/icon.ico
+  signAndEditExecutable: true
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  artifactName: StageCut-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: StageCut
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: StageCut-Portable-${version}.${ext}

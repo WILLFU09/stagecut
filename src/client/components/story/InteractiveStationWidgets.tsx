@@ -37,13 +37,14 @@ import {
   advanceStoryPhaseApi,
   deleteAssetCandidateApi,
   dispatchFlowMusicApi,
-  isEmbeddedInAntigravity,
+  getAgentHostName,
+  hasAgentChatHost,
   openConnectorTabApi,
   pullConnectorPageApi,
   refreshCoachStepsApi,
   saveStoryBlueprintApi,
   selectAssetCandidateApi,
-  sendInstructionToAntigravityHost,
+  sendInstructionToAgentHost,
   updateEpisodeBgmSettingsApi,
 } from './storyApi';
 
@@ -106,7 +107,7 @@ export const ConnectorStatusDock: React.FC<ConnectorStatusDockProps> = ({
 }) => {
   const [pullingId, setPullingId] = useState<ExternalConnectorId | null>(null);
   const connected = Boolean(bridgeStatus?.connected);
-  const embeddedAgy = isEmbeddedInAntigravity();
+  const embeddedHostName = getAgentHostName();
 
   const runningJobs = useMemo(
     () =>
@@ -177,10 +178,14 @@ export const ConnectorStatusDock: React.FC<ConnectorStatusDockProps> = ({
       aria-label={isZh ? '四路外部创作工具连接状态坞' : 'External Creative Connectors'}
     >
       <div className="sc-connector-dock__pills">
-        {embeddedAgy ? (
+        {embeddedHostName ? (
           <span className="sc-connector-pill sc-connector-pill--ready">
             <span className="sc-connector-dot sc-connector-dot--ready" aria-hidden="true" />
-            <span>{isZh ? 'Antigravity 原生工作台直连' : 'Antigravity Host Live'}</span>
+            <span>
+              {isZh
+                ? `${embeddedHostName} 原生工作台直连`
+                : `${embeddedHostName} Host Live`}
+            </span>
           </span>
         ) : null}
 
@@ -685,13 +690,18 @@ export const DramaticSpineEditorStation: React.FC<DramaticSpineEditorStationProp
     }
   };
 
+  const hostAgentName = getAgentHostName();
+  const showHostRefine = hasAgentChatHost();
+
   const handleAskAntigravityRefine = (): void => {
+    if (!showHostRefine) return;
+    const hostLabel = hostAgentName ?? 'AI';
     const prompt = `请帮我深度精修《${projectId}》（${episodeId}）的故事核、四幕冲突反转、物理光影闭环与声画对位设计，并直接写入 99_系统工程档案/episodes/${episodeId}/story_blueprint.json、bible.json 与 storyboard.json 后刷新教练步骤。当前故事核：${logline}`;
-    if (sendInstructionToAntigravityHost(prompt)) {
-      onNotify(isZh ? '已发送至 Antigravity 总导演对话立即执行！' : 'Sent to Antigravity chat!');
+    if (sendInstructionToAgentHost(prompt)) {
+      onNotify(isZh ? `已发送至 ${hostLabel} 总导演对话立即执行！` : `Sent to ${hostLabel} chat!`);
     } else {
       void navigator.clipboard?.writeText(prompt);
-      onNotify(isZh ? '已复制精修指令，可直接粘贴给 Antigravity 执行' : 'Copied prompt');
+      onNotify(isZh ? `已复制精修指令，可直接粘贴给 ${hostLabel} 执行` : 'Copied prompt');
     }
   };
 
@@ -710,14 +720,20 @@ export const DramaticSpineEditorStation: React.FC<DramaticSpineEditorStationProp
         </div>
 
         <div className="sc-station-panel__actions">
-          <button
-            type="button"
-            className="sc-btn sc-btn--sm"
-            onClick={handleAskAntigravityRefine}
-          >
-            <Wand2 size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>{isZh ? '交由 Antigravity 深度润色' : 'Refine with Antigravity'}</span>
-          </button>
+          {showHostRefine ? (
+            <button
+              type="button"
+              className="sc-btn sc-btn--sm"
+              onClick={handleAskAntigravityRefine}
+            >
+              <Wand2 size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {isZh
+                  ? `交由 ${hostAgentName ?? 'AI'} 深度润色`
+                  : `Refine with ${hostAgentName ?? 'AI'}`}
+              </span>
+            </button>
+          ) : null}
 
           <button
             type="button"

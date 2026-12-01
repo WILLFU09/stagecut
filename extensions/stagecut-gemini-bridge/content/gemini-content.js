@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const SCRIPT_VERSION = '2.3.3';
+  const SCRIPT_VERSION = '2.4.0';
   if (globalThis.__stagecutGeminiScriptVersion === SCRIPT_VERSION) {
     return;
   }
@@ -26,9 +26,13 @@
     'button[data-test-id="send-button"]',
     'button[aria-label*="Send message" i]',
     'button[aria-label*="Send" i]',
+    'button[aria-label*="Submit" i]',
     'button[aria-label*="发送"]',
+    'button[aria-label*="提交"]',
     'button[mattooltip*="Send" i]',
-    'button[mattooltip*="发送"]'
+    'button[mattooltip*="Submit" i]',
+    'button[mattooltip*="发送"]',
+    'button.submit'
   ];
 
   const STOP_BUTTON_SELECTORS = [
@@ -342,19 +346,33 @@
         }
         editor.appendChild(p);
       }
+      if (text.length > 0 && editor.classList && typeof editor.classList.remove === 'function') {
+        editor.classList.remove('ql-blank');
+      }
       placeCaretAtNode(editor, true);
-      editor.dispatchEvent(new InputEvent('input', {
-        bubbles: true,
-        cancelable: true,
-        inputType: 'insertFromPaste',
-        data: text
-      }));
+      if (typeof InputEvent === 'function') {
+        editor.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'insertFromPaste',
+          data: text
+        }));
+        editor.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'insertFromPaste',
+          data: text
+        }));
+      }
       editor.dispatchEvent(new Event('input', { bubbles: true }));
       editor.dispatchEvent(new Event('change', { bubbles: true }));
       await sleep(100);
       return;
     }
 
+    if (text.length > 0 && editor.classList && typeof editor.classList.remove === 'function') {
+      editor.classList.remove('ql-blank');
+    }
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     editor.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -364,7 +382,10 @@
     if (btn.disabled) return false;
     if (btn.getAttribute('aria-disabled') === 'true') return false;
     const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('mattooltip') || ''}`;
-    if (/stop|停止/i.test(label) || btn.classList.contains('stop-button')) {
+    if (
+      /stop|停止|mic|microphone|麦克风|语音/i.test(label) ||
+      btn.classList.contains('stop-button')
+    ) {
       return false;
     }
     return true;
@@ -382,13 +403,13 @@
     return null;
   }
 
-  async function submitPrompt(editor) {
-    const deadline = Date.now() + 4500;
+  async function submitPrompt(editor, waitBudgetMs = 4500) {
+    const deadline = Date.now() + waitBudgetMs;
     while (Date.now() < deadline) {
       const btn = findEnabledSendButton();
       if (btn) {
         btn.click();
-        return true;
+        return { submitted: true, method: 'button' };
       }
       await sleep(150);
     }
@@ -415,7 +436,22 @@
       cancelable: true
     });
     editor.dispatchEvent(enterUp);
-    return true;
+    return { submitted: false, method: 'enter' };
+  }
+
+  function editorStillContainsPrompt(editorEl, expectedNorm) {
+    if (!editorEl || !editorEl.isConnected || !expectedNorm) return false;
+    const raw =
+      editorEl.tagName === 'TEXTAREA' || editorEl.tagName === 'INPUT'
+        ? editorEl.value || ''
+        : editorEl.innerText || editorEl.textContent || '';
+    const currentNorm = normalizePromptWhitespace(raw);
+    if (!currentNorm) return false;
+    const prefix = expectedNorm.slice(0, Math.min(48, expectedNorm.length));
+    if (prefix.length >= 6 && currentNorm.includes(prefix)) {
+      return true;
+    }
+    return currentNorm.length >= Math.max(24, Math.floor(expectedNorm.length * 0.5));
   }
 
   function isStopIndicatorActive() {
@@ -814,10 +850,24 @@
       }
       if (runToken.aborted) return;
 
-      await submitPrompt(editor);
+      const timingOverrides =
+        globalThis.__STAGECUT_GEMINI_TIMINGS && typeof globalThis.__STAGECUT_GEMINI_TIMINGS === 'object'
+          ? globalThis.__STAGECUT_GEMINI_TIMINGS
+          : {};
+      const submitWaitBudgetMs = Number(timingOverrides.submitWaitBudgetMs) || 4500;
+      const submitRetryAfterMs = Number(timingOverrides.submitRetryAfterMs) || 6000;
+      const submitStuckFailMs = Number(timingOverrides.submitStuckFailMs) || 18000;
+      const noResponseAfterClearFailMs = Number(timingOverrides.noResponseAfterClearFailMs) || 75000;
+      const streamStallTimeoutMs = Number(timingOverrides.streamStallTimeoutMs) || 120000;
+      const pollIntervalMs = Number(timingOverrides.pollIntervalMs) || 220;
+
+      const initialUrl = location.href;
+      const expectedPromptNorm = normalizePromptWhitespace(prompt);
+
+      await submitPrompt(editor, submitWaitBudgetMs);
       if (runToken.aborted) return;
 
-      // Monitor streaming response via MutationObserver + 220ms polling
+      // Monitor streaming response via MutationObserver + polling with activity-aware keepalive
       let activeResponseEl = null;
       let lastMarkdown = '';
       let lastSignature = '';
@@ -825,8 +875,14 @@
       let lastStreamSentAt = 0;
       let lastHeartbeatSentAt = 0;
       let imageWaitStartedAt = null;
+      let responseStarted = false;
+      let submitRetried = false;
+      let initialClearHeartbeatSent = false;
+      let announcedConversationUrl = '';
+      const submitSentAt = Date.now();
       const turnStartedAt = Date.now();
-      const maxTurnDurationMs = expectImage ? 360000 : 300000;
+      // Generous 15-minute hard ceiling so deep-thinking Ultra/Carbon models are never cut off while actively streaming.
+      const maxTurnDurationMs = Number(timingOverrides.maxTurnDurationMs) || 900000;
 
       let mutationDirty = true;
       const observer = new MutationObserver(() => {
@@ -883,6 +939,64 @@
 
           const generating = isStopIndicatorActive();
           const thinking = isThinkingIndicatorActive();
+          if (activeResponseEl || generating || thinking || location.href !== initialUrl) {
+            responseStarted = true;
+          }
+
+          if (location.href !== initialUrl && location.href !== announcedConversationUrl) {
+            announcedConversationUrl = location.href;
+            lastHeartbeatSentAt = now;
+            safeSendRuntimeMessage({
+              type: 'ext:thinking_heartbeat',
+              requestId,
+              thinking: true,
+              conversationUrl: location.href,
+              statusText: '已建立独立 Gemini 新对话，正在生成方案…'
+            });
+          }
+
+          if (!responseStarted) {
+            const elapsedSinceSubmit = now - submitSentAt;
+            const stillInBox = editorStillContainsPrompt(editor, expectedPromptNorm);
+            if (!stillInBox && !initialClearHeartbeatSent) {
+              initialClearHeartbeatSent = true;
+              lastHeartbeatSentAt = now;
+              safeSendRuntimeMessage({
+                type: 'ext:thinking_heartbeat',
+                requestId,
+                thinking: true,
+                conversationUrl: location.href,
+                statusText: '已发送至网页 Gemini，等待总导演首字响应…'
+              });
+            }
+            if (stillInBox && !submitRetried && elapsedSinceSubmit >= submitRetryAfterMs) {
+              submitRetried = true;
+              safeSendRuntimeMessage({ type: 'ext:ensure_tab_awake', requestId });
+              await sleep(Math.min(350, pollIntervalMs * 2));
+              if (runToken.aborted) return;
+              editor.focus();
+              if (editor.classList && typeof editor.classList.remove === 'function') {
+                editor.classList.remove('ql-blank');
+              }
+              editor.dispatchEvent(new Event('input', { bubbles: true }));
+              await submitPrompt(editor, Math.min(2500, submitWaitBudgetMs));
+              if (runToken.aborted) return;
+            } else if (stillInBox && elapsedSinceSubmit >= submitStuckFailMs) {
+              if (document.hidden) {
+                throw new Error(
+                  'GEMINI_SUBMIT_HIDDEN_TAB: 网页 Gemini 标签页处于后台休眠或窗口最小化状态，未能触发发送，请打开 Gemini 页面后重试。'
+                );
+              }
+              throw new Error(
+                'GEMINI_SUBMIT_FAILED: 网页 Gemini 输入框未能触发发送，请打开 Gemini 页面确认登录状态或弹窗提示后重试。'
+              );
+            } else if (!stillInBox && elapsedSinceSubmit >= noResponseAfterClearFailMs) {
+              throw new Error(
+                'GEMINI_NO_RESPONSE_START: 已发送指令但网页 Gemini 超过 75 秒仍未开始生成，请打开 Gemini 页面检查账号配额或网络状态。'
+              );
+            }
+          }
+
           if (generating || thinking) {
             lastChangedAt = now;
             imageWaitStartedAt = null;
@@ -892,6 +1006,7 @@
                 type: 'ext:thinking_heartbeat',
                 requestId,
                 thinking: Boolean(thinking || currentMarkdown.length === 0),
+                conversationUrl: location.href,
                 statusText: thinking
                   ? 'Gemini 正在深度思考…'
                   : 'Gemini 正在流式生成…'
@@ -910,10 +1025,18 @@
                 // Extra 45s wait for expected generated image elapsed
                 break;
               }
+            } else if (now - lastChangedAt >= streamStallTimeoutMs) {
+              throw new Error(
+                'GEMINI_STREAM_STALLED: 网页 Gemini 已停止生成且未返回正文，可点击「从 Gemini 页面吸取结果」或重试。'
+              );
             }
+          } else if (responseStarted && !activeResponseEl && now - lastChangedAt >= streamStallTimeoutMs) {
+            throw new Error(
+              'GEMINI_STREAM_STALLED: 网页 Gemini 长时间无响应或中途中断，可点击「从 Gemini 页面吸取结果」或重试。'
+            );
           }
 
-          await sleep(220);
+          await sleep(pollIntervalMs);
         }
       } finally {
         observer.disconnect();

@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.3.8';
+const EXTENSION_VERSION = '2.4.0';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -241,7 +241,7 @@ async function ensureScriptInjected(tabId, scriptFile, requiredScriptVersion = '
 }
 
 function ensureGeminiScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/gemini-content.js', '2.3.3');
+  return ensureScriptInjected(tabId, 'content/gemini-content.js', '2.4.0');
 }
 
 function ensureFlowScriptInjected(tabId) {
@@ -298,7 +298,7 @@ async function inspectAllConnectors() {
     activeConversationUrl = primary.url || CONNECTOR_DEFAULTS.gemini;
     if (typeof primary.id === 'number') {
       let state = await sendTabMessageAsync(primary.id, { type: 'ext:check_state' });
-      if (!state && primary.status === 'complete') {
+      if ((!state || state.scriptVersion !== '2.4.0') && primary.status === 'complete') {
         await ensureGeminiScriptInjected(primary.id);
         state = await sendTabMessageAsync(primary.id, { type: 'ext:check_state' });
       }
@@ -480,7 +480,8 @@ async function resolveOrOpenGeminiTab(
   conversationUrl,
   focusTab = false,
   waitTimeoutMs = 20000,
-  forceNewChat = false
+  forceNewChat = false,
+  activateTab = false
 ) {
   const requestedUrl =
     !forceNewChat &&
@@ -489,6 +490,7 @@ async function resolveOrOpenGeminiTab(
       ? conversationUrl.trim()
       : '';
   const targetUrl = requestedUrl || CONNECTOR_DEFAULTS.gemini;
+  const shouldActivate = Boolean(focusTab || activateTab);
 
   const tabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
   if (tabs.length > 0) {
@@ -512,12 +514,15 @@ async function resolveOrOpenGeminiTab(
       const needsNav =
         Boolean(requestedUrl) &&
         normalizeUrlForCompare(targetTab.url) !== normalizeUrlForCompare(targetUrl);
+      const needsActivate = shouldActivate && !targetTab.active;
 
-      if (needsNav || focusTab) {
+      if (needsNav || needsActivate || focusTab) {
         const updateProps = {};
         if (needsNav) updateProps.url = targetUrl;
-        if (focusTab) updateProps.active = true;
-        await chrome.tabs.update(targetTab.id, updateProps);
+        if (needsActivate || focusTab) updateProps.active = true;
+        if (Object.keys(updateProps).length > 0) {
+          await chrome.tabs.update(targetTab.id, updateProps);
+        }
         if (focusTab && typeof targetTab.windowId === 'number') {
           await chrome.windows.update(targetTab.windowId, { focused: true });
         }
@@ -528,7 +533,9 @@ async function resolveOrOpenGeminiTab(
     }
   }
 
-  const created = await chrome.tabs.create({ url: targetUrl, active: focusTab });
+  // Activate newly created automation tabs inside their browser window (without focusing the OS window
+  // unless focusTab=true) so Chromium does not freeze rAF/Quill hydration on a never-shown background tab.
+  const created = await chrome.tabs.create({ url: targetUrl, active: shouldActivate });
   if (focusTab && typeof created.windowId === 'number') {
     await chrome.windows.update(created.windowId, { focused: true });
   }
@@ -747,7 +754,8 @@ async function handleSendPromptCommand(cmd) {
       shouldStartNewChat ? '' : requestedConversationUrl,
       false,
       20000,
-      shouldStartNewChat
+      shouldStartNewChat,
+      true
     );
     if (!tab || typeof tab.id !== 'number') {
       throw new Error('Failed to open or locate Gemini Web tab');
@@ -765,7 +773,7 @@ async function handleSendPromptCommand(cmd) {
       if (!verifiedTab || !isFreshGeminiAppUrl(verifiedTab.url)) {
         const freshCreated = await chrome.tabs.create({
           url: CONNECTOR_DEFAULTS.gemini,
-          active: false
+          active: true
         });
         const settledFresh = await waitForTabComplete(freshCreated.id, 20000);
         tab = settledFresh || freshCreated;
@@ -1801,7 +1809,14 @@ async function handlePullPageAssetsCommand(cmd) {
     else if (connector === 'colab') tabs = await queryColabTabs();
     else tabs = (await chrome.tabs.query({ url: 'https://gemini.google.com/*' })) || [];
 
-    let tab = tabs.find((t) => t.active) || tabs[0];
+    let tab = null;
+    if (connector === 'gemini' && typeof targetUrl === 'string' && targetUrl.startsWith('https://gemini.google.com/')) {
+      const targetNorm = normalizeUrlForCompare(targetUrl);
+      tab = tabs.find((t) => normalizeUrlForCompare(t.url) === targetNorm) || null;
+    }
+    if (!tab) {
+      tab = tabs.find((t) => t.active) || tabs[0];
+    }
     if (!tab) {
       tab = await resolveOrOpenConnectorTab(connector, targetUrl, true, 6500);
     }
@@ -2121,9 +2136,39 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   })();
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object') {
     return false;
+  }
+
+  if (message.type === 'ext:ensure_tab_awake') {
+    void (async () => {
+      try {
+        const tabId =
+          (sender && sender.tab && typeof sender.tab.id === 'number' && sender.tab.id) ||
+          (activeTurn && typeof activeTurn.tabId === 'number' ? activeTurn.tabId : null);
+        if (typeof tabId === 'number') {
+          const liveTab = await chrome.tabs.get(tabId).catch(() => null);
+          if (liveTab) {
+            if (!liveTab.active) {
+              await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
+            }
+            if (typeof liveTab.windowId === 'number') {
+              const win = await chrome.windows.get(liveTab.windowId).catch(() => null);
+              if (win && win.state === 'minimized') {
+                await chrome.windows
+                  .update(liveTab.windowId, { state: 'normal', focused: false })
+                  .catch(() => undefined);
+              }
+            }
+          }
+        }
+      } catch {
+        // Best-effort tab wake
+      }
+      sendResponse({ ok: true });
+    })();
+    return true;
   }
 
   if (message.type === 'ext:thinking_heartbeat') {
@@ -2133,7 +2178,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         type: 'bridge:thinking_heartbeat',
         requestId: message.requestId,
         thinking: Boolean(message.thinking),
-        statusText: message.statusText || 'Gemini 正在思考…'
+        statusText: message.statusText || 'Gemini 正在思考…',
+        ...(message.conversationUrl ? { conversationUrl: message.conversationUrl } : {})
       });
       sendResponse({ ok: true });
     })();

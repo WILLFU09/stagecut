@@ -21,7 +21,7 @@
    - **Tier 1（6G–12G 显存）**：通过 `uv` 自动托管隔离 Python 环境，按需运行本地 `Demucs` 拆离 `Veo 3.1` 原片的【纯净环境音效轨 + 对白干声轨】；
    - **Tier 2（16G+ 大显存）**：自动适配 Blackwell `cu128` 通道，并在设置中心预留标准可插拔接口（挂载本地 `ComfyUI` 与 `CosyVoice / GPT-SoVITS` 语音克隆）。
 5. **无感联动与三大后期出口**：
-   - 无感联动：勾选镜头写入 `agent_queue.json` 派单 + WebSocket 实时文件热刷 + 系统下载夹 **“焦点自动吸片”** + Chrome/Edge **四端全能外联扩展 v2.3.0**（[extensions/stagecut-gemini-bridge](./extensions/stagecut-gemini-bridge/README.md)，内置 CDP 真鼠键操控 **Google Flow `flow.google.com`** 多选图/Veo 视频、**Flow Music `flowmusic.app`** 电影配乐、**Gemini Web** 异步心跳副驾驶、**Google Colab** 精修回传），配合单卡**多候选选片灯箱（支持拍板定稿与废片删除）**；
+   - 无感联动：勾选镜头写入 `agent_queue.json` 派单 + WebSocket 实时文件热刷 + 系统下载夹 **“焦点自动吸片”** + Chrome/Edge **四端全能外联扩展 v2.4.0**（[extensions/stagecut-gemini-bridge](./extensions/stagecut-gemini-bridge/README.md)，内置 CDP 真鼠键操控 **Google Flow `flow.google.com`** 多选图/Veo 视频、**Flow Music `flowmusic.app`** 电影配乐、**Gemini Web** 异步心跳副驾驶、**Google Colab** 精修回传），配合单卡**多候选选片灯箱（支持拍板定稿与废片删除）**；
    - **五轨时间轴与配乐静音断崖 (`A3 · Flow Music BGM`)**：底部预览时间轴新增第 5 轨 `A3` 背景配乐轨，支持高潮前 `-∞ dB` 静音窗口切口、对白自动闪避（Ducking）与**① 达芬奇 / PR 多轨 `FCPXML`**、**② 剪映 5.9 / CapCut 明文多轨草稿目录**、**③ `FFmpeg` 硬件加速带字幕粗剪 MP4** 三大后期出口。
 
 ### 快速启动与多电脑工作台迁移
@@ -36,7 +36,25 @@
   npm.cmd run install:plugin   # 在本机一键安装 Antigravity「StageCut 导演台」双入口插件
   npm.cmd run dev
   ```
-  浏览器访问 `http://127.0.0.1:3210`，并在 `chrome://extensions` 加载（或刷新）`extensions/stagecut-gemini-bridge`（v2.3.0）。
+  浏览器访问 `http://127.0.0.1:3210`，并在 `chrome://extensions` 加载（或刷新）`extensions/stagecut-gemini-bridge`（v2.4.0）。
+
+### Windows 桌面版与 Cindy 插件
+
+Windows x64 可运行 `StageCut-Setup-<版本>.exe` 安装到当前用户，也可将 `StageCut-Portable-<版本>.exe` 放在可写文件夹里直接启动。点击顶栏品牌标或「全部剧集」进入海报墙。进度按角色定妆、场景概念、分集分镜、镜头首帧和视频的完成项计算。点击缺失项可进入相应剧集和分集，在设置里可以选择或打开剧集库。
+
+| 启动方式 | 默认剧集库 |
+| --- | --- |
+| 安装版 | `%APPDATA%\StageCut\projects` |
+| 便携版 | 可执行文件旁的 `StageCutData\projects`，目录不可写时回退到安装版数据位置 |
+| Web 开发与生产模式 | 仓库内的 `projects/`，沿用原有设置和 `STAGECUT_PROJECTS_ROOT` 覆盖值 |
+
+系统托盘可唤回工作台、重启引擎或复制 Chrome 扩展路径。便携版会在 `StageCutData` 中保留可长期加载的扩展副本。MP4 导出使用系统 PATH 中的 `ffmpeg` 和 `ffprobe`，海报墙的导出卡可查看检测结果和安装提示。FCPXML 与剪映草稿可独立使用。
+
+在 Windows 上执行 `npm.cmd ci` 和 `npm.cmd run dist:win`，两款可执行文件都输出到 `release/`。桌面包自带 esbuild 打成的单文件服务端，使用者无需安装 Node.js。本项目采用 MIT 许可证。开源分发请保留安装包或便携包内的 Electron、Chromium 及第三方依赖许可声明。未配置签名证书时构建产物为未签名版本。
+
+在 Cindy Desktop 0.1.150 或以上版本安装 StageCut 的 `.cindy` 包。从左侧「StageCut 导演台」可向选中的任务、项目或伙伴派活。从任务工具栏或标题栏打开分屏，导演指令会发往当前对话，还能附加剧集上下文。「原生预览」可在 Cindy 单独页签打开完整工作台。插件通过固定端口 **3210** 连接本机。端口冲突时，桌面端可在其他端口继续工作，插件会提示其固定地址的可用状态。
+
+使用便携版时，可在插件的桌面端路径设置中选填可执行文件的完整路径，以便按需唤醒。开发者可对 [插件源码目录](./extensions/stagecut-cindy-plugin) 使用 `ghost_forge_pack` 打包，使用 `ghost_forge_install` 安装本地开发副本。六个导演工具与跨模型生图流程见[随包导演手册](./extensions/stagecut-cindy-plugin/manual/stagecut-director/MANUAL.md)。
 
 ### 多宿主 AI 编程助手开箱即用
 

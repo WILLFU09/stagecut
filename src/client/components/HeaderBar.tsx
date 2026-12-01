@@ -8,6 +8,7 @@ import {
   Download,
   FolderOpen,
   Languages,
+  LayoutGrid,
   ListChecks,
   MoreHorizontal,
   Moon,
@@ -51,6 +52,7 @@ export interface HeaderBarProps {
   activeProject: ProjectMeta | null;
   activeEpisodeId: string;
   activeTab: WorkspaceTab;
+  showLibraryWall?: boolean;
   pendingQueueCount: number;
   focusedShotId?: string | null;
   hardware: HardwareProfile | null;
@@ -58,6 +60,7 @@ export interface HeaderBarProps {
   driveSyncStatus?: GoogleDriveSyncStatus | null;
   driveSyncBusy?: boolean;
   driveSyncedFlash?: boolean;
+  onToggleLibraryWall?: () => void;
   onSelectProject: (projectId: string) => void;
   onSelectEpisode: (episodeId: string) => void;
   onChangeAspectRatio?: (aspectRatio: AspectRatio) => void;
@@ -85,6 +88,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   activeProject,
   activeEpisodeId,
   activeTab,
+  showLibraryWall = false,
   pendingQueueCount,
   focusedShotId = null,
   hardware,
@@ -92,6 +96,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   driveSyncStatus = null,
   driveSyncBusy = false,
   driveSyncedFlash = false,
+  onToggleLibraryWall,
   onSelectProject,
   onSelectEpisode,
   onChangeAspectRatio,
@@ -213,17 +218,52 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   return (
     <header
-      className={`sc-header${activeProject ? ' sc-header--project' : ''}`}
+      className={`sc-header${activeProject && !showLibraryWall ? ' sc-header--project' : ''}`}
       data-scrolled={scrolled ? 'true' : undefined}
     >
-      {/* Left: Cinema Film-Gate Brand + Active Project Context */}
+      {/* Left: Cinema Film-Gate Brand + Library Wall Toggle + Active Project Context */}
       <div className="sc-header__left">
-        <div className="sc-brand" title={t('appSubtitle')}>
-          <span className="sc-brand__mark"><Clapperboard size={18} strokeWidth={1.85} aria-hidden="true" /></span>
-          <span>StageCut</span>
-        </div>
+        {onToggleLibraryWall ? (
+          <button
+            type="button"
+            className="sc-brand-btn"
+            title={
+              showLibraryWall
+                ? isZh
+                  ? '返回当前工作台'
+                  : 'Back to workspace'
+                : isZh
+                  ? '查看全部剧集海报墙'
+                  : 'View all series poster wall'
+            }
+            onClick={onToggleLibraryWall}
+          >
+            <span className="sc-brand">
+              <span className="sc-brand__mark"><Clapperboard size={18} strokeWidth={1.85} aria-hidden="true" /></span>
+              <span>StageCut</span>
+            </span>
+          </button>
+        ) : (
+          <div className="sc-brand" title={t('appSubtitle')}>
+            <span className="sc-brand__mark"><Clapperboard size={18} strokeWidth={1.85} aria-hidden="true" /></span>
+            <span>StageCut</span>
+          </div>
+        )}
 
-        {activeProject ? (
+        {onToggleLibraryWall && workspaceReady ? (
+          <button
+            type="button"
+            className={`sc-library-nav-btn${showLibraryWall ? ' sc-library-nav-btn--active' : ''}`}
+            aria-pressed={showLibraryWall}
+            onClick={onToggleLibraryWall}
+            title={isZh ? '切换剧集海报墙总览' : 'Toggle series poster wall'}
+          >
+            <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>{isZh ? '全部剧集' : 'All Series'}</span>
+          </button>
+        ) : null}
+
+        {activeProject && !showLibraryWall ? (
           <>
             <PorcelainSelect
               variant="header"
@@ -281,12 +321,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </button>
           </>
         ) : (
-          <span className="sc-header__context">{isZh ? '导演工作台' : 'Director workspace'}</span>
+          <span className="sc-header__context">
+            {showLibraryWall
+              ? isZh
+                ? '剧集总览'
+                : 'Library'
+              : isZh
+                ? '导演工作台'
+                : 'Director workspace'}
+          </span>
         )}
       </div>
 
-      {/* Center: Story-Driven Segmented Workflow Bar (Hidden in Zero-Project Launchpad) */}
-      {activeProject ? (
+      {/* Center: Story-Driven Segmented Workflow Bar (Hidden in Library Wall or Zero-Project Launchpad) */}
+      {activeProject && !showLibraryWall ? (
         <nav className="sc-header__nav" aria-label={isZh ? '创作流程导航' : 'Studio Workflow'}>
           <div
             className="sc-workspaces"

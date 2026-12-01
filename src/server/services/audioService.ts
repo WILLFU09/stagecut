@@ -11,8 +11,13 @@ import type {
 import { probeHardware } from './hardwareProfiler';
 import * as projectStore from './projectStore';
 
-const TTS_SCRIPT_PATH = path.join(projectStore.REPO_ROOT, 'tools', 'python', 'tts_edge.py');
-const DEMUCS_SCRIPT_PATH = path.join(projectStore.REPO_ROOT, 'tools', 'python', 'demucs_split.py');
+function getTtsScriptPath(): string {
+  return path.join(projectStore.getPythonToolsDir(), 'tts_edge.py');
+}
+
+function getDemucsScriptPath(): string {
+  return path.join(projectStore.getPythonToolsDir(), 'demucs_split.py');
+}
 
 export type WsBroadcastFn = (
   msg: Omit<WsMessage, 'timestamp'> & { timestamp?: string },
@@ -385,7 +390,7 @@ export async function synthesizeDialogueTts(
   let edgeTtsSucceeded = false;
 
   const scriptArgs = [
-    TTS_SCRIPT_PATH,
+    getTtsScriptPath(),
     '--text',
     effectiveText,
     '--voice',
@@ -779,7 +784,7 @@ export async function splitShotAudioStems(
       uvArgs.push('--index-strategy', 'unsafe-best-match');
     }
     uvArgs.push(
-      DEMUCS_SCRIPT_PATH,
+      getDemucsScriptPath(),
       '--input',
       absInput,
       '--out-vocals',

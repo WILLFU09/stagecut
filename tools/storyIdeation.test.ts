@@ -6,6 +6,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { supportsIsolatedNewChat } from '../src/server/services/geminiBridgeHub';
 import {
+  adoptCoachInitReply,
   CoachServiceError,
   getCoachSession,
   initCoachSession,
@@ -509,6 +510,7 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
   ];
   const sentTabMessages: Array<{ tabId: number; payload: Record<string, unknown> }> = [];
   const updatedTabs: Array<{ tabId: number; props: Record<string, unknown> }> = [];
+  const updatedWindows: Array<{ windowId: number; props: Record<string, unknown> }> = [];
   const createdTabs: MockTab[] = [];
   const storageData: Record<string, unknown> = {};
   const storageSessionData: Record<string, unknown> = {};
@@ -550,6 +552,7 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
         updatedTabs.push({ tabId, props });
         const t = openTabs.find((x) => x.id === tabId);
         if (t && typeof props.url === 'string') t.url = props.url;
+        if (t && typeof props.active === 'boolean') t.active = props.active;
         return t ?? null;
       },
       create: async (props: { url: string; active?: boolean }) => {
@@ -575,7 +578,7 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
             }
             hijackTabIdOnPing = null;
           }
-          return { ok: true, scriptVersion: '2.3.3', loggedIn: true, thinking: false };
+          return { ok: true, scriptVersion: '2.4.0', loggedIn: true, thinking: false };
         }
         if (payload.type === 'ext:start_prompt') {
           return { accepted: true };
@@ -587,7 +590,9 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
     },
     windows: {
       get: async () => ({ state: 'normal' }),
-      update: async () => undefined,
+      update: async (windowId: number, props: Record<string, unknown>) => {
+        updatedWindows.push({ windowId, props });
+      },
     },
     debugger: {
       onEvent: { addListener: () => undefined },
@@ -663,6 +668,16 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
   );
   assert.equal(updatedTabs.filter((u) => u.tabId === 101).length, 0);
   assert.equal(createdTabs.length, 1);
+  assert.equal(
+    createdTabs[0]!.active,
+    true,
+    'fresh isolated Gemini tab must be active inside its browser window to avoid Chromium background rAF freeze',
+  );
+  assert.equal(
+    updatedWindows.length,
+    0,
+    'activating Gemini automation tab must not steal OS window focus from StageCut/Antigravity',
+  );
 
   // Case B (TOCTOU): Blank /app tab 201 exists, gets chosen, then navigates onto Project A BEFORE send!
   const blankTabId = createdTabs[0]!.id;
@@ -688,8 +703,332 @@ test('P0-2: legacy extension gate blocks <2.3.8 and service-worker blocks Projec
     'drifted tab that navigated to Project A mid-load must receive 0 prompts',
   );
   assert.equal(createdTabs.length, 2, 'worker must spawn a guaranteed fresh fallback /app tab on URL drift');
+  assert.equal(createdTabs[1]!.active, true, 'fallback isolated tab must also activate to prevent hidden-tab stall');
+  assert.equal(updatedWindows.length, 0, 'fallback isolated tab must not steal OS window focus');
   const safeDelivery = sentTabMessages.filter(
     (m) => m.tabId === createdTabs[1]!.id && m.payload.requestId === 'req-proj-b-toctou',
   );
   assert.equal(safeDelivery.length, 1);
+});
+
+test('v2.3.9 gemini-content fast-fails with wake retry when prompt stays unsent in hidden tab', async () => {
+  const contentPath = path.join(
+    process.cwd(),
+    'extensions',
+    'stagecut-gemini-bridge',
+    'content',
+    'gemini-content.js',
+  );
+  const contentCode = await fs.readFile(contentPath, 'utf8');
+
+  type ContentMessageListener = (
+    msg: Record<string, unknown>,
+    sender: unknown,
+    sendResponse: (r: Record<string, unknown>) => void,
+  ) => boolean;
+  const runtimeMessages: Array<Record<string, unknown>> = [];
+  const registeredListeners: ContentMessageListener[] = [];
+
+  const editorEl = {
+    tagName: 'TEXTAREA',
+    isConnected: true,
+    value: '',
+    innerText: '',
+    textContent: '',
+    classList: { remove: () => undefined, contains: () => false },
+    focus: () => undefined,
+    dispatchEvent: () => true,
+    getBoundingClientRect: () => ({ width: 420, height: 48 }),
+  };
+
+  class FakeEvent {
+    type: string;
+    constructor(type: string) {
+      this.type = type;
+    }
+  }
+  class FakeMutationObserver {
+    observe(): void {
+      // no-op
+    }
+    disconnect(): void {
+      // no-op
+    }
+  }
+
+  const sandbox: Record<string, unknown> = {
+    __STAGECUT_GEMINI_TIMINGS: {
+      submitWaitBudgetMs: 30,
+      submitRetryAfterMs: 45,
+      submitStuckFailMs: 120,
+      noResponseAfterClearFailMs: 250,
+      pollIntervalMs: 15,
+    },
+    window: {
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+      getSelection: () => null,
+    },
+    document: {
+      hidden: true,
+      body: {},
+      querySelectorAll: (sel: string) => (sel === 'textarea' ? [editorEl] : []),
+    },
+    location: { href: 'https://gemini.google.com/app' },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    HTMLInputElement: { prototype: {} },
+    HTMLTextAreaElement: { prototype: {} },
+    Event: FakeEvent,
+    InputEvent: FakeEvent,
+    KeyboardEvent: FakeEvent,
+    MutationObserver: FakeMutationObserver,
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage: (payload: Record<string, unknown>, cb?: () => void) => {
+          runtimeMessages.push(payload);
+          cb?.();
+        },
+        onMessage: {
+          addListener: (fn: ContentMessageListener) => {
+            registeredListeners.push(fn);
+          },
+          removeListener: () => undefined,
+        },
+      },
+    },
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Date,
+    Math,
+    Set,
+    Array,
+    String,
+    Number,
+    Boolean,
+    Error,
+  };
+
+  vm.runInContext(contentCode, vm.createContext(sandbox));
+  const messageHandler = registeredListeners[0];
+  assert.ok(messageHandler, 'gemini-content.js must register chrome.runtime.onMessage listener');
+
+  let ack: Record<string, unknown> | undefined;
+  messageHandler(
+    {
+      type: 'ext:start_prompt',
+      requestId: 'req-stuck-hidden',
+      projectId: 'proj-test',
+      episodeId: 'ep01',
+      stepNumber: 1,
+      prompt: '《标准微笑配额》完整导演首步规划提示词测试文本',
+      attachments: [],
+      expectImage: false,
+    },
+    null,
+    (res: Record<string, unknown>) => {
+      ack = res;
+    },
+  );
+  assert.equal(ack?.accepted, true);
+
+  // Wait up to 900ms for fast-fail turn_error
+  const deadline = Date.now() + 900;
+  while (Date.now() < deadline) {
+    if (runtimeMessages.some((m) => m.type === 'ext:turn_error')) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  assert.equal(
+    runtimeMessages.some((m) => m.type === 'ext:ensure_tab_awake' && m.requestId === 'req-stuck-hidden'),
+    true,
+    'content script must request ext:ensure_tab_awake before giving up on a stuck hidden tab',
+  );
+  const errMsg = runtimeMessages.find((m) => m.type === 'ext:turn_error');
+  assert.ok(errMsg, 'content script must emit fast ext:turn_error instead of hanging 140s');
+  assert.match(String(errMsg?.error || ''), /GEMINI_SUBMIT_HIDDEN_TAB/);
+});
+
+test('v2.4.0 lean Turn-1 prompt, decoupled async init failure preservation, and adoptCoachInitReply recovery', async () => {
+  const created = await projectStore.createProject({
+    title: '微笑配额异步测试',
+    synopsis: '地铁里强迫微笑的矿工与鱼线断裂反转',
+    aspectRatio: '9:16',
+    stylePrompt: 'Cold brutalist sodium vapor',
+  });
+  const projId = created.id;
+
+  try {
+    let capturedMasterPrompt = '';
+    const bgRejectors: Array<(err: Error) => void> = [];
+
+    // 1. Start decoupled async init: must return immediately with initStatus='planning' while Gemini runs in background
+    const planningSession = await initCoachSession(projId, {
+      episodeId: 'ep01',
+      rawPremise: '阴冷东欧地铁车厢内，老卡特用鱼线勾住嘴角强撑微笑，列车颠簸鱼线崩断触发警报。',
+      shotCount: 5,
+      preferGeminiWeb: true,
+      newChat: true,
+      async: true,
+      isBridgeConnectedFn: () => true,
+      isGeminiLoggedInFn: () => true,
+      sendPromptFn: (opts) => {
+        capturedMasterPrompt = opts.prompt;
+        opts.onStreamDelta?.({
+          markdown: '正在思考…',
+          conversationUrl: 'https://gemini.google.com/app/smile-quota-thread-01',
+        });
+        return new Promise((_resolve, reject) => {
+          bgRejectors.push(reject);
+        });
+      },
+    });
+
+    assert.equal(planningSession.initStatus, 'planning');
+    assert.match(
+      capturedMasterPrompt,
+      /绝对不要在 `steps` 里输出 `actions`/,
+      'lean Turn-1 prompt must forbid giant action arrays in Turn 1',
+    );
+    assert.doesNotMatch(
+      capturedMasterPrompt,
+      /"promptOrCode":\s*"英文可直接执行Prompt或代码"/,
+      'lean Turn-1 prompt schema must omit promptOrCode boilerplate',
+    );
+
+    // 2. Simulate Gemini timeout/error in background: project MUST stay intact with initStatus='failed' and saved conversationUrl
+    const rejectBackgroundTurn = bgRejectors[0];
+    assert.ok(rejectBackgroundTurn);
+    rejectBackgroundTurn(new Error('GEMINI_STREAM_STALLED: mock network pause'));
+    await new Promise((r) => setTimeout(r, 80));
+
+    const failedSession = await getCoachSession(projId, 'ep01');
+    assert.ok(failedSession, 'failed async init must preserve coach session on disk for recovery');
+    assert.equal(failedSession?.initStatus, 'failed');
+    assert.equal(
+      failedSession?.conversationUrl,
+      'https://gemini.google.com/app/smile-quota-thread-01',
+      'failed async init must preserve live Gemini conversationUrl for 1-click adoption',
+    );
+    assert.ok(failedSession?.initError && failedSession.initError.length > 0);
+
+    // 3. Adopt already-generated lean Gemini reply from page: commits full Bible/Storyboard/12 Steps with auto-assembled actions!
+    const leanGeminiReply = [
+      '## 《微笑配额》规格锁死与 Step 1',
+      '',
+      '确认 9:16 竖屏东欧冷峻写实质感。',
+      '',
+      '```stagecut-roadmap',
+      JSON.stringify({
+        genre: '反乌托邦讽刺短剧',
+        filmStockPrompt: 'Cold brutalist subway tungsten-green 35mm realism',
+        logline: '老矿工用鱼线挂住嘴角强撑微笑，车厢颠簸崩断鱼线后惨遭微电流面罩强行“修复”出最灿烂的狂喜。',
+        openingHook3s: '满脸煤灰的矿工齐刷刷露出胶带粘住的僵硬八齿微笑。',
+        coreConflict: '丧子之痛与强制幸福配额制度的肉体对抗。',
+        midpointReversal: '列车骤停，一根鱼线崩断，半边嘴角垮下触发重度负能量警报。',
+        endingCliffhanger: '微电流脉冲面罩落下，老卡特在泪流满面中抽搐出全车最灿烂的笑容。',
+        directorNotes: '全程冷绿荧光灯与压抑特写，结尾反差刺痛。',
+        castDrafts: [
+          {
+            id: 'char_carter',
+            name: '老卡特',
+            role: '丧子矿工',
+            personalityAndArc: '隐忍麻木到濒临崩溃',
+            boneStructurePrompt: '58yo gaunt eastern european coal miner, sunken eyes, coal dust',
+            wardrobeVariants: [{ id: 'var_c_1', name: '夜班工装', wardrobePrompt: 'greasy dark wool overcoat' }],
+          },
+        ],
+        locationDrafts: [
+          {
+            id: 'loc_subway',
+            name: '东欧粗野主义地铁车厢',
+            roomPreset: 'alleyway_corner',
+            lightingMood: 'flickering cold green fluorescent tubes',
+            compassNotes: '北侧车窗映出隧道，南侧一排长椅',
+            dramaticFunction: '封闭情绪监牢',
+          },
+        ],
+        propDrafts: [
+          {
+            id: 'prop_urn',
+            name: '儿子骨灰盒',
+            category: 'token',
+            anchorPrompt: 'small dark wooden urn clutched tightly in coal-stained hands',
+            storySignificance: '触发悲伤与微笑伪装的核心信物',
+          },
+        ],
+        beats: [
+          { index: 1, beatType: 'opening_hook', sceneTitle: '地铁微笑群像', locationDraftId: 'loc_subway', characterDraftIds: ['char_carter'], narrativeText: '矿工们戴着胶带挂钩露齿微笑', dialogue: '', shotSize: 'WS', focalLengthMm: 35 },
+          { index: 2, beatType: 'escalation', sceneTitle: '怀抱骨灰盒', locationDraftId: 'loc_subway', characterDraftIds: ['char_carter'], narrativeText: '老卡特眼眶含泪死抱骨灰盒', dialogue: '', shotSize: 'MCU', focalLengthMm: 50 },
+          { index: 3, beatType: 'turn', sceneTitle: '鱼线崩断', locationDraftId: 'loc_subway', characterDraftIds: ['char_carter'], narrativeText: '车厢剧烈颠簸，鱼线崩断嘴角垮塌', dialogue: '', shotSize: 'ECU', focalLengthMm: 85 },
+          { index: 4, beatType: 'climax', sceneTitle: '脉冲面罩降下', locationDraftId: 'loc_subway', characterDraftIds: ['char_carter'], narrativeText: '车顶机械臂降下微电流面罩', dialogue: '检测到面部肌肉疲劳，已为您免费注射微电流愉悦辅助。', shotSize: 'CU', focalLengthMm: 50 },
+          { index: 5, beatType: 'cliffhanger', sceneTitle: '狂喜定格', locationDraftId: 'loc_subway', characterDraftIds: ['char_carter'], narrativeText: '老卡特浑身痉挛绽放全车最灿烂笑容', dialogue: '', shotSize: 'CU', focalLengthMm: 85 },
+        ],
+        steps: [
+          { stepNumber: 1, stageGroup: '一、筹备与规格锁死', title: '确认全片规格与目录', summary: '锁死9:16与东欧冷色调', acceptanceCriteria: ['确认规格'] },
+          { stepNumber: 2, stageGroup: '一、筹备与规格锁死', title: '核对五拍故事节拍', summary: '确认反转与卡点', acceptanceCriteria: ['确认节拍'] },
+          { stepNumber: 3, stageGroup: '二、母版定妆', title: '生成老卡特骨相母版', summary: '锁定矿工脸部特征', acceptanceCriteria: ['角色母版就绪'] },
+          { stepNumber: 8, stageGroup: '三、关键帧实拍', title: '生成五镜首尾关键帧', summary: '按3D机位出首尾帧', acceptanceCriteria: ['首尾帧就绪'] },
+        ],
+      }),
+      '```',
+    ].join('\n');
+
+    let pulledTargetUrl: string | undefined;
+    const adopted = await adoptCoachInitReply(projId, {
+      episodeId: 'ep01',
+      pullPageAssetsFn: async ({ targetUrl }) => {
+        pulledTargetUrl = targetUrl;
+        return {
+          ok: true,
+          connector: 'gemini',
+          tabUrl: 'https://gemini.google.com/app/smile-quota-thread-01',
+          markdown: leanGeminiReply,
+          imagesBase64: [],
+          videosBase64: [],
+          tracksBase64: [],
+        };
+      },
+    });
+
+    assert.equal(pulledTargetUrl, 'https://gemini.google.com/app/smile-quota-thread-01');
+    assert.equal(adopted.initStatus, 'ready');
+    assert.equal(adopted.initError, undefined);
+    assert.equal(adopted.steps.length, 4);
+    const step3 = adopted.steps.find((s) => s.stepNumber === 3);
+    const step8 = adopted.steps.find((s) => s.stepNumber === 8);
+    assert.ok(step3 && step3.actions.length > 0, 'lean step 3 without actions must auto-inherit tailored character master cards');
+    assert.ok(step8 && step8.actions.length >= 5, 'lean step 8 without actions must auto-inherit tailored shot keyframe cards');
+
+    // 4. Non-destructive async rebuild on already-ready project: if background turn fails, disk hash stays 100% identical!
+    const projectDir = projectStore.getProjectDir(projId);
+    const hashesBefore = await hashProjectTextFiles(projectDir);
+    const rebuildRejectors: Array<(err: Error) => void> = [];
+    await initCoachSession(projId, {
+      episodeId: 'ep01',
+      rawPremise: '尝试重建但中途失败',
+      preferGeminiWeb: true,
+      newChat: true,
+      async: true,
+      isBridgeConnectedFn: () => true,
+      isGeminiLoggedInFn: () => true,
+      sendPromptFn: () =>
+        new Promise((_resolve, reject) => {
+          rebuildRejectors.push(reject);
+        }),
+    });
+    const rejectRebuild = rebuildRejectors[0];
+    assert.ok(rejectRebuild);
+    rejectRebuild(new Error('GEMINI_TIMEOUT: rebuild failed'));
+    await new Promise((r) => setTimeout(r, 80));
+
+    const hashesAfter = await hashProjectTextFiles(projectDir);
+    assert.deepEqual(
+      hashesAfter,
+      hashesBefore,
+      'failed async rebuild on an already-ready project must leave 100% of disk files byte-identical',
+    );
+  } finally {
+    await projectStore.deleteProject(projId).catch(() => undefined);
+  }
 });
