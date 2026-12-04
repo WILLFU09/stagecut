@@ -191,8 +191,95 @@ const TOOLS = [
         visibility: ['app']
       }
     }
+  },
+  {
+    name: 'dispatch_antigravity_task',
+    title: '唤醒 Antigravity 后台导演会话',
+    description: '在左侧全屏视图无绑定对话时，通过官方 ConversationService 直接创建同项目 Antigravity 会话并送入导演指令。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '发送给 Antigravity 的导演执行指令' },
+        title: { type: 'string', description: '可选：新会话标题' }
+      },
+      required: ['text']
+    },
+    _meta: {
+      ui: {
+        visibility: ['app']
+      }
+    }
   }
 ];
+
+async function dispatchAntigravityTask(text, title) {
+  const promptText = String(text || '').trim();
+  if (!promptText) {
+    return { ok: false, error: 'Missing prompt text' };
+  }
+  const cleanTitle = String(title || 'StageCut 导演任务').trim().slice(0, 80);
+
+  const lsAddress = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const csrfToken = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  const projectId = String(
+    process.env.ANTIGRAVITY_PROJECT_ID || process.env.STAGECUT_AGY_PROJECT_ID || ''
+  ).trim();
+
+  if (lsAddress && csrfToken) {
+    try {
+      const res = await fetch(
+        `http://${lsAddress}/product.v1.ConversationService/CreateConversation`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Connect-Protocol-Version': '1',
+            'x-antigravity-csrf-token': csrfToken
+          },
+          body: JSON.stringify({
+            ...(projectId ? { projectId } : {}),
+            title: cleanTitle,
+            model: 'pro',
+            tags: ['stagecut'],
+            prompt: [{ text: promptText }]
+          }),
+          signal: AbortSignal.timeout(10000)
+        }
+      );
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const conv = data && data.conversation;
+        if (conv && conv.id) {
+          return {
+            ok: true,
+            conversationId: conv.id,
+            title: (conv.annotations && conv.annotations.title) || cleanTitle,
+            runState: (conv.state && conv.state.runState) || 'RUN_STATE_RUNNING',
+            via: 'conversation_service'
+          };
+        }
+      }
+    } catch {
+      // Fall through to StageCut backend proxy
+    }
+  }
+
+  try {
+    const res = await fetch(`${STUDIO_ORIGIN}/api/antigravity/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: promptText, title: cleanTitle }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.ok) {
+      return data;
+    }
+    return { ok: false, error: (data && data.error) || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 function writeJsonRpc(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -323,6 +410,30 @@ async function handleRpcRequest(req) {
     if (method === 'tools/call') {
       const toolName = params && params.name;
       const toolArgs = (params && params.arguments) || {};
+
+      if (toolName === 'dispatch_antigravity_task') {
+        const dispatchRes = await dispatchAntigravityTask(
+          toolArgs.text || toolArgs.prompt,
+          toolArgs.title
+        );
+        writeJsonRpc({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: dispatchRes.ok
+                  ? `已创建 Antigravity 会话 (${dispatchRes.conversationId})`
+                  : `派发失败: ${dispatchRes.error || 'unknown'}`
+              }
+            ],
+            structuredContent: dispatchRes,
+            ...(dispatchRes.ok ? {} : { isError: true })
+          }
+        });
+        return;
+      }
 
       if (
         toolName === 'open_stagecut' ||

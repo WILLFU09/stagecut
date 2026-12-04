@@ -815,6 +815,157 @@ export function isEmbeddedInAntigravity(): boolean {
   return detectHostEnv() === 'antigravity';
 }
 
+export interface AgentHostDispatchResult {
+  ok: boolean;
+  via?: 'active_chat' | 'background_conversation';
+  conversationId?: string;
+  title?: string;
+  reason?: 'not_embedded' | 'no_conversation' | 'host_rejected' | 'timeout';
+  error?: string;
+}
+
+export interface AgentHostDispatchOptions {
+  openNewConversation?: boolean;
+  title?: string;
+}
+
+async function dispatchViaLocalAntigravityApi(
+  text: string,
+  title?: string,
+): Promise<AgentHostDispatchResult> {
+  try {
+    const res = await fetch('/api/antigravity/dispatch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: text, title }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok && data.ok === true && typeof data.conversationId === 'string') {
+      return {
+        ok: true,
+        via: 'background_conversation',
+        conversationId: data.conversationId,
+        title: typeof data.title === 'string' ? data.title : title,
+      };
+    }
+    return {
+      ok: false,
+      reason: 'no_conversation',
+      error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'host_rejected',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function dispatchInstructionToAgentHost(
+  text: string,
+  options?: boolean | AgentHostDispatchOptions,
+): Promise<AgentHostDispatchResult> {
+  const openNewConversation =
+    typeof options === 'boolean' ? options : Boolean(options?.openNewConversation);
+  const title = typeof options === 'object' ? options?.title : undefined;
+
+  if (typeof window === 'undefined' || window.parent === window) {
+    return { ok: false, reason: 'not_embedded' };
+  }
+  const env = detectHostEnv();
+  if (env !== 'antigravity' && env !== 'cindy') {
+    return { ok: false, reason: 'not_embedded' };
+  }
+  if (env === 'cindy') {
+    try {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:host_send_message',
+          host: 'cindy',
+          text,
+          openNewConversation,
+        },
+        '*',
+      );
+      return { ok: true, via: 'active_chat' };
+    } catch {
+      return { ok: false, reason: 'host_rejected' };
+    }
+  }
+
+  const requestId = `agy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const parentResult = await new Promise<AgentHostDispatchResult>((resolve) => {
+    let settled = false;
+    const finish = (result: AgentHostDispatchResult): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(result);
+    };
+
+    const onMessage = (event: MessageEvent): void => {
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+      if (data.type !== 'stagecut:agy_send_result' || data.requestId !== requestId) return;
+      if (data.ok === true) {
+        finish({
+          ok: true,
+          via:
+            data.via === 'background_conversation' ? 'background_conversation' : 'active_chat',
+          conversationId:
+            typeof data.conversationId === 'string' ? data.conversationId : undefined,
+          title: typeof data.title === 'string' ? data.title : title,
+        });
+      } else {
+        const reason =
+          data.reason === 'no_conversation' || data.reason === 'host_rejected'
+            ? data.reason
+            : 'host_rejected';
+        finish({
+          ok: false,
+          reason,
+          error: typeof data.error === 'string' ? data.error : undefined,
+        });
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      finish({ ok: false, reason: 'timeout' });
+    }, 1500);
+
+    window.addEventListener('message', onMessage);
+    try {
+      window.parent.postMessage(
+        {
+          type: 'stagecut:agy_send_message',
+          requestId,
+          host: 'antigravity',
+          text,
+          title,
+          openNewConversation,
+        },
+        '*',
+      );
+    } catch {
+      finish({ ok: false, reason: 'host_rejected' });
+    }
+  });
+
+  if (parentResult.ok) {
+    return parentResult;
+  }
+
+  // Fallback directly to StageCut server's official Antigravity ConversationService endpoint
+  // so left-sidebar full-page views work immediately even before reloading the outer app.html shell!
+  const apiResult = await dispatchViaLocalAntigravityApi(text, title);
+  if (apiResult.ok) {
+    return apiResult;
+  }
+  return parentResult;
+}
+
 export function sendInstructionToAgentHost(text: string, openNewConversation = false): boolean {
   if (typeof window === 'undefined' || window.parent === window) {
     return false;

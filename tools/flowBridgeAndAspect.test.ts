@@ -104,7 +104,7 @@ test('flow-content.js v2.3.2 handles Trash blur recovery, DOM fill fallback, and
     path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'content', 'flow-content.js'),
     'utf8',
   );
-  assert.match(flowScript, /FLOW_SCRIPT_VERSION\s*=\s*['"]2\.4\.1['"]/);
+  assert.match(flowScript, /FLOW_SCRIPT_VERSION\s*=\s*['"]2\.4\.3['"]/);
 
   const createNode = (
     tagName: string,
@@ -1459,4 +1459,538 @@ test('saveAndMountImageCandidates blocks re-encoded Bible reference masters, pre
   });
   assert.equal(savedShot2.savedPaths.length, 1, 'shot_02 must skip bounced master, shot_01 image, and batch duplicate');
   assert.equal(savedShot2.skippedDuplicateCount, 3);
+});
+
+test('v2.4.2 Flow landing entry strips icon ligatures and 16:9->9:16 skips redundant mode click & supports nested aspect dropdown', async () => {
+  const flowScript = await fs.readFile(
+    path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'content', 'flow-content.js'),
+    'utf8',
+  );
+  const swScript = await fs.readFile(
+    path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'background', 'service-worker.js'),
+    'utf8',
+  );
+
+  // 1. Flow content script: landing page button `<button><span class="google-symbols">add</span>新建项目</button>`
+  const makeEl = (
+    tagName: string,
+    rect: MockRect,
+    opts: { attrs?: Record<string, string>; text?: string } = {},
+  ): MockNode => {
+    const node: MockNode = {
+      nodeType: tagName === '#text' ? 3 : 1,
+      tagName: tagName.toUpperCase(),
+      attributes: { ...(opts.attrs ?? {}) },
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      parentElement: null,
+      isConnected: true,
+      style: {},
+      className: opts.attrs?.class ?? '',
+      innerText: opts.text ?? '',
+      textContent: opts.text ?? '',
+      nodeValue: tagName === '#text' ? opts.text ?? '' : undefined,
+      clickCount: 0,
+      focusCount: 0,
+      blurCount: 0,
+      rect,
+      appendChild(child: MockNode) {
+        child.parentNode = this;
+        child.parentElement = this;
+        this.children.push(child);
+        this.childNodes.push(child);
+        if (child.textContent) {
+          this.textContent = `${this.textContent}${child.textContent}`;
+          this.innerText = this.textContent;
+        }
+        return child;
+      },
+      replaceChildren() {},
+      setAttribute(k: string, v: string) {
+        this.attributes[k] = String(v);
+      },
+      getAttribute(k: string) {
+        return this.attributes[k] ?? null;
+      },
+      hasAttribute(k: string) {
+        return k in this.attributes;
+      },
+      contains(other: unknown) {
+        if (other === this) return true;
+        return this.children.some((c) => c.contains(other));
+      },
+      closest() {
+        return null;
+      },
+      querySelectorAll(sel: string) {
+        const res: MockNode[] = [];
+        const walk = (n: MockNode) => {
+          for (const ch of n.children) {
+            if (matchesSimpleSelector(ch, sel)) res.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return res;
+      },
+      querySelector(sel: string) {
+        return this.querySelectorAll(sel)[0] ?? null;
+      },
+      getBoundingClientRect() {
+        return this.rect;
+      },
+      focus() {
+        this.focusCount += 1;
+      },
+      blur() {
+        this.blurCount += 1;
+      },
+      click() {
+        this.clickCount += 1;
+      },
+      dispatchEvent() {
+        return true;
+      },
+    };
+    return node;
+  };
+
+  const landingRoot = makeEl('body', makeRect(0, 0, 1280, 800));
+  const newProjBtn = makeEl('button', makeRect(540, 360, 160, 44));
+  const iconSpan = makeEl('span', makeRect(548, 370, 20, 20), { attrs: { class: 'google-symbols' } });
+  iconSpan.appendChild(makeEl('#text', makeRect(0, 0, 0, 0), { text: 'add' }));
+  newProjBtn.appendChild(iconSpan);
+  newProjBtn.appendChild(makeEl('#text', makeRect(0, 0, 0, 0), { text: '新建项目' }));
+  landingRoot.appendChild(newProjBtn);
+
+  let flowListener: RuntimeMsgListener | null = null;
+  const flowSandbox: Record<string, unknown> = {
+    window: {
+      innerHeight: 800,
+      innerWidth: 1280,
+      getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1' }),
+    },
+    document: {
+      body: landingRoot,
+      documentElement: landingRoot,
+      querySelectorAll: (sel: string) => landingRoot.querySelectorAll(sel),
+      querySelector: (sel: string) => landingRoot.querySelector(sel),
+    },
+    location: { href: 'https://flow.google.com/', pathname: '/' },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage: (_p: unknown, cb?: () => void) => cb?.(),
+        onMessage: {
+          addListener: (fn: RuntimeMsgListener) => {
+            flowListener = fn;
+          },
+          removeListener: () => {
+            flowListener = null;
+          },
+        },
+      },
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    Promise,
+    Set,
+    Map,
+    Array,
+    RegExp,
+    String,
+    Number,
+    Boolean,
+    Object,
+  };
+  flowSandbox.globalThis = flowSandbox;
+  vm.runInNewContext(flowScript, flowSandbox);
+  assert.ok(flowListener);
+
+  let entryResp: Record<string, unknown> = {};
+  (flowListener as RuntimeMsgListener)({ type: 'ext:locate_flow_project_entry' }, {}, (res) => {
+    entryResp = res;
+  });
+  assert.equal(entryResp.inProject, false);
+  assert.ok(entryResp.point, 'must locate 新建项目 button even with google-symbols "add" ligature');
+  assert.equal(entryResp.label, '新建项目');
+
+  // 2. Service worker driveFlowTabViaComputerUse: already in Image mode (16:9), target 9:16 inside nested aspect combobox!
+  let currentAspect: '16:9' | '9:16' = '16:9';
+  let aspectDropdownOpen = false;
+  let popoverOpen = false;
+  let modeClickedWrongly = 0;
+  let submitClicks = 0;
+  let popoverQueriesWithMode = 0;
+
+  const swSandbox: Record<string, unknown> = {
+    __STAGECUT_TEST_NO_BOOTSTRAP: true,
+    chrome: {
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {} },
+      },
+      alarms: {
+        get: async () => null,
+        create: async () => {},
+        onAlarm: { addListener() {} },
+      },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener() {} },
+      },
+      windows: { get: async () => ({ state: 'normal' }), update: async () => {} },
+      debugger: {
+        attach: async () => {},
+        detach: async () => {},
+        sendCommand: async (_t: unknown, method: string, params: Record<string, unknown> = {}) => {
+          if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') {
+            if (params.x === 680 && params.y === 740) popoverOpen = true;
+            else if (params.x === 620 && params.y === 560) modeClickedWrongly += 1;
+            else if (params.x === 650 && params.y === 610) aspectDropdownOpen = true;
+            else if (params.x === 650 && params.y === 650 && aspectDropdownOpen) {
+              currentAspect = '9:16';
+              aspectDropdownOpen = false;
+            } else if (params.x === 480 && params.y === 690) {
+              popoverOpen = false;
+              aspectDropdownOpen = false;
+            } else if (params.x === 910 && params.y === 740) {
+              submitClicks += 1;
+            }
+          }
+          return {};
+        },
+        onEvent: { addListener() {} },
+        onDetach: { addListener() {} },
+      },
+      tabs: {
+        sendMessage: async (_tabId: number, payload: Record<string, unknown>) => {
+          if (payload.type === 'ext:locate_flow_project_entry') {
+            return { ok: true, inProject: true, signInVisible: false, point: null };
+          }
+          if (payload.type === 'ext:locate_flow_ui') {
+            return {
+              ok: true,
+              signInVisible: false,
+              promptPoint: { x: 480, y: 690 },
+              promptCurrentText: submitClicks > 0 ? '' : 'Ultra-detailed cinema portrait of Ah Jie',
+              specPillPoint: { x: 680, y: 740 },
+              specPillText: 'Nano Banana Pro x4',
+              specPillMode: 'image',
+              specPillAspect: currentAspect,
+              submitPoint: { x: 910, y: 740 },
+              submitDisabled: false,
+              baselineImageUrls: [],
+              baselineVideoUrls: [],
+              attachedRefCount: 0,
+              generatingIndicatorVisible: submitClicks > 0,
+            };
+          }
+          if (payload.type === 'ext:locate_flow_popover') {
+            if (payload.mode) popoverQueriesWithMode += 1;
+            if (!popoverOpen) return { ok: true, modePoint: null, ratioPoint: null, ratioDropdownPoint: null, debugLabels: [] };
+            if (aspectDropdownOpen) {
+              return {
+                ok: true,
+                modePoint: null,
+                ratioPoint: { x: 650, y: 650 },
+                ratioDropdownPoint: null,
+                debugLabels: ['纵向 (9:16)', '横向 (16:9)'],
+              };
+            }
+            return {
+              ok: true,
+              modePoint: payload.mode ? { x: 620, y: 560 } : null,
+              ratioPoint: null,
+              ratioDropdownPoint: { x: 650, y: 610 },
+              debugLabels: ['图片', '视频', '宽高比 横向 (16:9)'],
+            };
+          }
+          if (payload.type === 'ext:focus_flow_prompt') {
+            return { ok: true, promptPoint: { x: 480, y: 690 } };
+          }
+          if (payload.type === 'ext:ensure_flow_prompt_filled') {
+            return {
+              ok: true,
+              filled: true,
+              text: payload.prompt,
+              submitPoint: { x: 910, y: 740 },
+              submitDisabled: false,
+            };
+          }
+          if (payload.type === 'ext:check_flow_submit_ack') {
+            return { ok: true, acked: submitClicks > 0, promptCleared: submitClicks > 0, generating: submitClicks > 0 };
+          }
+          return { ok: true };
+        },
+        onUpdated: { addListener() {}, removeListener() {} },
+        onRemoved: { addListener() {} },
+      },
+      scripting: { executeScript: async () => [] },
+    },
+    WebSocket: class {
+      static OPEN = 1;
+      readyState = 0;
+      addEventListener() {}
+      send() {}
+      close() {}
+    },
+    URL,
+    console,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Uint8Array,
+  };
+  swSandbox.globalThis = swSandbox;
+  vm.runInNewContext(swScript, swSandbox);
+  const exportsObj = swSandbox.__stagecutSwExports as {
+    driveFlowTabViaComputerUse: (tabId: number, opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  };
+
+  const res = await exportsObj.driveFlowTabViaComputerUse(77, {
+    mode: 'image',
+    prompt: 'Ultra-detailed cinema portrait of Ah Jie',
+    aspectRatio: '9:16',
+    attachments: [],
+    autoSubmit: true,
+  });
+
+  assert.equal(popoverQueriesWithMode, 0, 'must NEVER request mode switch when Flow is already in image mode');
+  assert.equal(modeClickedWrongly, 0, 'must NEVER click mode/model dropdown when only aspect ratio needs switching');
+  assert.equal(currentAspect, '9:16', 'must open nested aspect dropdown and switch to 9:16');
+  assert.equal(res.submitted, true, 'must cleanly submit once 9:16 is verified');
+  assert.equal(submitClicks, 1);
+});
+
+test('v2.4.3 settles shifted empty-canvas submitPoint, bypasses Trash toast obstruction, and uses hit-probe safely', async () => {
+  const swScript = await fs.readFile(
+    path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'background', 'service-worker.js'),
+    'utf8',
+  );
+
+  type Scenario = 'settled_shift' | 'toast_obscured' | 'probe_miss_fallback' | 'probe_hit_no_double';
+  let scenario: Scenario = 'settled_shift';
+  let locateCallsAfterType = 0;
+  let typed = false;
+  let submitted = false;
+  let cdpClickCoords: Array<{ x: number; y: number }> = [];
+  let domSubmitClicks = 0;
+  let probeArmed = false;
+
+  const sandbox: Record<string, unknown> = {
+    __STAGECUT_TEST_NO_BOOTSTRAP: true,
+    chrome: {
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {} },
+      },
+      alarms: {
+        get: async () => null,
+        create: async () => {},
+        onAlarm: { addListener() {} },
+      },
+      runtime: {
+        onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
+        onMessage: { addListener() {} },
+      },
+      windows: { get: async () => ({ state: 'normal' }), update: async () => {} },
+      debugger: {
+        attach: async () => {},
+        detach: async () => {},
+        sendCommand: async (_t: unknown, method: string, params: Record<string, unknown> = {}) => {
+          if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') {
+            const x = Number(params.x);
+            const y = Number(params.y);
+            cdpClickCoords.push({ x, y });
+            if (scenario === 'settled_shift' && x === 910 && y === 760) {
+              submitted = true;
+            }
+          }
+          return {};
+        },
+        onEvent: { addListener() {} },
+        onDetach: { addListener() {} },
+      },
+      tabs: {
+        sendMessage: async (_tabId: number, payload: Record<string, unknown>) => {
+          if (payload.type === 'ext:locate_flow_project_entry') {
+            return { ok: true, inProject: true, signInVisible: false, point: null };
+          }
+          if (payload.type === 'ext:focus_flow_prompt') {
+            return { ok: true, promptPoint: { x: 480, y: 500 } };
+          }
+          if (payload.type === 'ext:ensure_flow_prompt_filled') {
+            typed = true;
+            locateCallsAfterType = 0;
+            return {
+              ok: true,
+              filled: true,
+              promptCurrentText: String(payload.prompt ?? ''),
+              submitPoint: { x: 910, y: 520 }, // stale pre-expansion coordinate!
+              submitDisabled: false,
+            };
+          }
+          if (payload.type === 'ext:arm_flow_submit_probe') {
+            probeArmed = true;
+            return { ok: true, armed: true };
+          }
+          if (payload.type === 'ext:read_flow_submit_probe') {
+            const wasArmed = probeArmed;
+            probeArmed = false;
+            return {
+              ok: true,
+              armed: wasArmed,
+              buttonReceivedClick: scenario === 'probe_hit_no_double',
+              buttonReceivedPointerDown: scenario === 'probe_hit_no_double',
+              anyDocumentClick: true,
+              hitTag: scenario === 'probe_hit_no_double' ? 'button:创建' : 'div:textarea',
+            };
+          }
+          if (payload.type === 'ext:click_flow_submit_dom') {
+            domSubmitClicks += 1;
+            submitted = true;
+            return { ok: true, clicked: true };
+          }
+          if (payload.type === 'ext:locate_flow_ui') {
+            if (typed) locateCallsAfterType += 1;
+            const y =
+              scenario === 'settled_shift'
+                ? locateCallsAfterType <= 1
+                  ? 680
+                  : 760
+                : 760;
+            return {
+              ok: true,
+              inProject: true,
+              signInVisible: false,
+              promptPoint: { x: 480, y: 690 },
+              promptCurrentText: submitted ? '' : 'Ultra-detailed killer Ah Jie prompt',
+              specPillPoint: { x: 680, y },
+              specPillText: 'Nano Banana Pro x4',
+              specPillMode: 'image',
+              specPillAspect: '9:16',
+              submitPoint: { x: 910, y },
+              submitDisabled: false,
+              submitObscured: scenario === 'toast_obscured',
+              submitHitDesc: scenario === 'toast_obscured' ? 'div[role=status]:已移至回收站' : 'button:创建',
+              submitLabel: '创建',
+              generatingIndicatorVisible: submitted,
+              baselineImageUrls: [],
+              baselineVideoUrls: [],
+              baselineImageCount: 0,
+              baselineVideoCount: 0,
+            };
+          }
+          return { ok: true };
+        },
+        onUpdated: { addListener() {}, removeListener() {} },
+        onRemoved: { addListener() {} },
+      },
+      scripting: { executeScript: async () => [] },
+    },
+    setTimeout: (fn: () => void) => {
+      fn();
+      return 1;
+    },
+    clearTimeout() {},
+    URL,
+    console,
+    Promise,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Uint8Array,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(swScript, sandbox);
+  const exportsObj = sandbox.__stagecutSwExports as {
+    driveFlowTabViaComputerUse: (tabId: number, opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  };
+
+  const resetCase = (next: Scenario) => {
+    scenario = next;
+    locateCallsAfterType = 0;
+    typed = false;
+    submitted = false;
+    cdpClickCoords = [];
+    domSubmitClicks = 0;
+    probeArmed = false;
+  };
+
+  // 1. Empty-canvas composer shifted from y=520 -> 680 -> 760: MUST click settled (910, 760), NOT stale (910, 520)!
+  resetCase('settled_shift');
+  const r1 = await exportsObj.driveFlowTabViaComputerUse(88, {
+    mode: 'image',
+    prompt: 'Ultra-detailed killer Ah Jie prompt',
+    aspectRatio: '9:16',
+    attachments: [],
+    autoSubmit: true,
+  });
+  assert.equal(r1.submitted, true);
+  assert.equal(
+    cdpClickCoords.some((p) => p.x === 910 && p.y === 760),
+    true,
+    'must click settled submit coordinate (910, 760)',
+  );
+  assert.equal(
+    cdpClickCoords.some((p) => p.x === 910 && p.y === 520),
+    false,
+    'must NEVER click stale pre-expansion coordinate (910, 520)',
+  );
+  assert.equal(domSubmitClicks, 0);
+
+  // 2. Trash toast obscuring `->`: MUST skip CDP click on toast and fire direct DOM click!
+  resetCase('toast_obscured');
+  const r2 = await exportsObj.driveFlowTabViaComputerUse(88, {
+    mode: 'image',
+    prompt: 'Ultra-detailed killer Ah Jie prompt',
+    aspectRatio: '9:16',
+    attachments: [],
+    autoSubmit: true,
+  });
+  assert.equal(r2.submitted, true);
+  assert.equal(cdpClickCoords.some((p) => p.x === 910), false, 'must NOT CDP-click obscured toast');
+  assert.equal(domSubmitClicks, 1);
+
+  // 3. CDP click proved by armed probe to have MISSED submitBtnEl -> fire exactly ONE DOM fallback & succeed!
+  resetCase('probe_miss_fallback');
+  const r3 = await exportsObj.driveFlowTabViaComputerUse(88, {
+    mode: 'image',
+    prompt: 'Ultra-detailed killer Ah Jie prompt',
+    aspectRatio: '9:16',
+    attachments: [],
+    autoSubmit: true,
+  });
+  assert.equal(r3.submitted, true);
+  assert.equal(domSubmitClicks, 1, 'must recover with single DOM click when hit probe proves CDP missed');
+
+  // 4. CDP click proved by armed probe to have HIT submitBtnEl -> NEVER double-click even if Flow ack is slow!
+  resetCase('probe_hit_no_double');
+  const r4 = await exportsObj.driveFlowTabViaComputerUse(88, {
+    mode: 'image',
+    prompt: 'Ultra-detailed killer Ah Jie prompt',
+    aspectRatio: '9:16',
+    attachments: [],
+    autoSubmit: true,
+  });
+  assert.equal(r4.submitted, false);
+  assert.equal(domSubmitClicks, 0, 'must NEVER double-click when hit probe confirms submit button received click');
 });

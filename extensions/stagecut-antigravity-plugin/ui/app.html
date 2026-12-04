@@ -281,13 +281,99 @@
           }
         }
 
+        function pushHostCapabilitiesToFrame() {
+          if (!frameEl || !frameEl.contentWindow) return;
+          try {
+            frameEl.contentWindow.postMessage(
+              {
+                type: 'stagecut:agy_host_capabilities',
+                canSendMessage: Boolean(hostCapabilities && hostCapabilities.message),
+                canUpdateContext: Boolean(hostCapabilities && hostCapabilities.updateModelContext)
+              },
+              STUDIO_ORIGIN
+            );
+          } catch {
+            // Ignore cross-origin timing before frame settles
+          }
+        }
+
+        function replySendResultToFrame(requestId, payload) {
+          if (!frameEl || !frameEl.contentWindow) return;
+          try {
+            frameEl.contentWindow.postMessage(
+              {
+                type: 'stagecut:agy_send_result',
+                requestId,
+                ...payload
+              },
+              STUDIO_ORIGIN
+            );
+          } catch {
+            // Ignore postMessage failure
+          }
+        }
+
+        frameEl.addEventListener('load', () => {
+          pushHostCapabilitiesToFrame();
+        });
+
         window.addEventListener('message', (event) => {
           const data = event.data;
           if (!data || typeof data !== 'object') return;
 
           // 1. Messages coming from inner StageCut iframe (http://127.0.0.1:3210)
+          if (data.type === 'stagecut:agy_get_capabilities') {
+            pushHostCapabilitiesToFrame();
+            return;
+          }
+
           if (data.type === 'stagecut:agy_send_message' && typeof data.text === 'string') {
-            const useNewTarget = Boolean(data.openNewConversation) || !hostCapabilities.message;
+            const requestId = data.requestId || '';
+            const taskTitle = typeof data.title === 'string' && data.title.trim()
+              ? data.title.trim()
+              : 'StageCut 导演任务';
+
+            const dispatchViaBackgroundConversation = () => {
+              void sendHostRequest('tools/call', {
+                name: 'dispatch_antigravity_task',
+                arguments: { text: data.text, title: taskTitle }
+              })
+                .then((rpcRes) => {
+                  const sc = rpcRes && rpcRes.structuredContent;
+                  if (sc && sc.ok) {
+                    flashToast(`✓ 已唤醒 Antigravity 后台执行「${sc.title || taskTitle}」`);
+                    replySendResultToFrame(requestId, {
+                      ok: true,
+                      via: 'background_conversation',
+                      conversationId: sc.conversationId,
+                      title: sc.title || taskTitle
+                    });
+                    return;
+                  }
+                  const errMsg = (sc && sc.error) || '当前全屏视图暂未检测到 Antigravity 后台会话接口';
+                  flashToast(errMsg);
+                  replySendResultToFrame(requestId, {
+                    ok: false,
+                    reason: 'no_conversation',
+                    error: errMsg
+                  });
+                })
+                .catch((err) => {
+                  const errMsg = err instanceof Error ? err.message : '后台会话派发失败';
+                  flashToast(errMsg);
+                  replySendResultToFrame(requestId, {
+                    ok: false,
+                    reason: 'no_conversation',
+                    error: errMsg
+                  });
+                });
+            };
+
+            if (!hostCapabilities || !hostCapabilities.message) {
+              dispatchViaBackgroundConversation();
+              return;
+            }
+            const useNewTarget = Boolean(data.openNewConversation);
             void sendHostRequest('ui/message', {
               role: 'user',
               content: [{ type: 'text', text: data.text }],
@@ -295,8 +381,17 @@
                 ? { _meta: { 'com.google.antigravity/message': { target: 'new' } } }
                 : {})
             })
-              .then(() => flashToast('已派发给 Antigravity 代理执行'))
-              .catch(() => flashToast('当前全屏视图无绑定对话，请在右侧分屏使用'));
+              .then((res) => {
+                if (res && res.isError) {
+                  dispatchViaBackgroundConversation();
+                  return;
+                }
+                flashToast('✓ 已直发给当前 Antigravity 对话执行');
+                replySendResultToFrame(requestId, { ok: true, via: 'active_chat' });
+              })
+              .catch(() => {
+                dispatchViaBackgroundConversation();
+              });
             return;
           }
 
@@ -461,6 +556,7 @@
               if (hostCapabilities.updateModelContext) {
                 btnAttachCtx.hidden = false;
               }
+              pushHostCapabilitiesToFrame();
             }
             sendHostNotification('ui/notifications/initialized', {});
             void checkAndAutoRecoverServer(false);

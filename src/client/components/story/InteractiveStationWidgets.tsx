@@ -36,6 +36,7 @@ import { useImageZoom, type ZoomGalleryItem } from '../ImageZoomLightbox';
 import {
   advanceStoryPhaseApi,
   deleteAssetCandidateApi,
+  dispatchInstructionToAgentHost,
   dispatchFlowMusicApi,
   getAgentHostName,
   hasAgentChatHost,
@@ -44,7 +45,6 @@ import {
   refreshCoachStepsApi,
   saveStoryBlueprintApi,
   selectAssetCandidateApi,
-  sendInstructionToAgentHost,
   updateEpisodeBgmSettingsApi,
 } from './storyApi';
 
@@ -692,16 +692,36 @@ export const DramaticSpineEditorStation: React.FC<DramaticSpineEditorStationProp
 
   const hostAgentName = getAgentHostName();
   const showHostRefine = hasAgentChatHost();
+  const [refiningWithHost, setRefiningWithHost] = useState(false);
 
-  const handleAskAntigravityRefine = (): void => {
-    if (!showHostRefine) return;
+  const handleAskAntigravityRefine = async (): Promise<void> => {
+    if (!showHostRefine || refiningWithHost) return;
     const hostLabel = hostAgentName ?? 'AI';
+    const taskTitle = `StageCut · 润色《${projectId}》`;
     const prompt = `请帮我深度精修《${projectId}》（${episodeId}）的故事核、四幕冲突反转、物理光影闭环与声画对位设计，并直接写入 99_系统工程档案/episodes/${episodeId}/story_blueprint.json、bible.json 与 storyboard.json 后刷新教练步骤。当前故事核：${logline}`;
-    if (sendInstructionToAgentHost(prompt)) {
-      onNotify(isZh ? `已发送至 ${hostLabel} 总导演对话立即执行！` : `Sent to ${hostLabel} chat!`);
-    } else {
-      void navigator.clipboard?.writeText(prompt);
-      onNotify(isZh ? `已复制精修指令，可直接粘贴给 ${hostLabel} 执行` : 'Copied prompt');
+    setRefiningWithHost(true);
+    try {
+      const result = await dispatchInstructionToAgentHost(prompt, { title: taskTitle });
+      if (result.ok) {
+        onNotify(
+          result.via === 'background_conversation'
+            ? isZh
+              ? `✓ 已唤醒 ${hostLabel} 后台会话「${result.title || taskTitle}」执行（可在左侧项目栏查看实时进度，落盘后页面自动刷新）`
+              : `✓ Started ${hostLabel} background task "${result.title || taskTitle}" — UI auto-refreshes on save!`
+            : isZh
+              ? `✓ 已发送至当前 ${hostLabel} 对话立即执行！`
+              : `✓ Sent to ${hostLabel} chat!`,
+        );
+        return;
+      }
+      await navigator.clipboard?.writeText(prompt).catch(() => undefined);
+      onNotify(
+        isZh
+          ? `暂未连上 ${hostLabel} 后台会话服务，已将润色指令复制到剪贴板，请直接粘贴发给 ${hostLabel}`
+          : `Copied prompt—paste directly into ${hostLabel} chat`,
+      );
+    } finally {
+      setRefiningWithHost(false);
     }
   };
 
@@ -724,13 +744,22 @@ export const DramaticSpineEditorStation: React.FC<DramaticSpineEditorStationProp
             <button
               type="button"
               className="sc-btn sc-btn--sm"
-              onClick={handleAskAntigravityRefine}
+              disabled={refiningWithHost}
+              onClick={() => void handleAskAntigravityRefine()}
             >
-              <Wand2 size={12} strokeWidth={1.75} aria-hidden="true" />
+              {refiningWithHost ? (
+                <RefreshCw size={12} strokeWidth={1.75} className="sc-icon-spin" aria-hidden="true" />
+              ) : (
+                <Wand2 size={12} strokeWidth={1.75} aria-hidden="true" />
+              )}
               <span>
-                {isZh
-                  ? `交由 ${hostAgentName ?? 'AI'} 深度润色`
-                  : `Refine with ${hostAgentName ?? 'AI'}`}
+                {refiningWithHost
+                  ? isZh
+                    ? `正在唤醒 ${hostAgentName ?? 'AI'}…`
+                    : `Dispatching to ${hostAgentName ?? 'AI'}…`
+                  : isZh
+                    ? `交由 ${hostAgentName ?? 'AI'} 深度润色`
+                    : `Refine with ${hostAgentName ?? 'AI'}`}
               </span>
             </button>
           ) : null}

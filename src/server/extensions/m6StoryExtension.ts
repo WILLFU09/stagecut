@@ -10,6 +10,12 @@ import {
   type StoryBeatItem,
 } from '../../shared/types';
 import type { ServerContext } from '../index';
+import {
+  AntigravityDispatchError,
+  dispatchToAntigravityConversation,
+  getAntigravityConversationStatus,
+  getAntigravityDispatchAvailability,
+} from '../services/antigravityDispatchService';
 import { buildColorMatchNotebook } from '../services/colabColorMatch';
 import {
   attachPassiveConnectorAutoIngest,
@@ -131,6 +137,57 @@ export function registerM6Story(ctx: ServerContext): void {
       url: status.url,
     });
   });
+
+  app.get('/api/antigravity/status', (_req: Request, res: Response): void => {
+    res.json(getAntigravityDispatchAvailability());
+  });
+
+  app.post('/api/antigravity/dispatch', async (req: Request, res: Response): Promise<void> => {
+    try {
+      const body = asRecord(req.body);
+      const prompt = asOptionalString(body.prompt) ?? asOptionalString(body.text) ?? '';
+      if (!prompt) {
+        res.status(400).json({ error: 'Missing required field "prompt"' });
+        return;
+      }
+      const tagsRaw = Array.isArray(body.tags)
+        ? body.tags.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : undefined;
+      const result = await dispatchToAntigravityConversation({
+        prompt,
+        title: asOptionalString(body.title),
+        model: asOptionalString(body.model),
+        projectId: asOptionalString(body.projectId),
+        tags: tagsRaw,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof AntigravityDispatchError) {
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get(
+    '/api/antigravity/dispatch/:conversationId',
+    async (req: Request, res: Response): Promise<void> => {
+      try {
+        const conversationId = String(req.params.conversationId ?? '');
+        const status = await getAntigravityConversationStatus(conversationId);
+        res.json(status);
+      } catch (err) {
+        if (err instanceof AntigravityDispatchError) {
+          res.status(err.httpStatus).json({ error: err.message, code: err.code });
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ error: message });
+      }
+    },
+  );
 
   app.get(
     '/api/projects/:id/story-blueprint',

@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.4.1';
+const EXTENSION_VERSION = '2.4.3';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -260,7 +260,7 @@ function ensureGeminiScriptInjected(tabId) {
 }
 
 function ensureFlowScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.4.1');
+  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.4.3');
 }
 
 function ensureFlowMusicScriptInjected(tabId) {
@@ -338,7 +338,7 @@ async function inspectAllConnectors() {
     flowActiveUrl = primaryFlow.url || CONNECTOR_DEFAULTS.flow;
     if (typeof primaryFlow.id === 'number') {
       let fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
-      if ((!fState || fState.scriptVersion !== '2.4.1') && primaryFlow.status === 'complete') {
+      if ((!fState || fState.scriptVersion !== '2.4.3') && primaryFlow.status === 'complete') {
         await ensureFlowScriptInjected(primaryFlow.id);
         fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
       }
@@ -1275,17 +1275,64 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
     await sendTabMessageAsync(tabId, { type: 'ext:flow_drive_start' }).catch(() => {});
     driveSuppressActive = true;
 
-    // 1. If on Flow root page instead of `/project/<id>`, click "新建项目 / New project"
-    const projEntry = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry' });
-    if (projEntry && !projEntry.inProject && projEntry.point) {
+    // 1. If on Flow landing/dashboard instead of `/project/<id>`, poll and step through up to 2 hops
+    //    (e.g. landing CTA "使用 Flow 创作" -> project dashboard "+ 新建项目" -> `/project/<id>` canvas)
+    for (let entryAttempt = 0; entryAttempt < 2; entryAttempt += 1) {
+      let projEntry = null;
+      const entryPollStart = Date.now();
+      const pollBudgetMs = entryAttempt === 0 ? 6000 : 3500;
+      while (Date.now() - entryPollStart < pollBudgetMs) {
+        projEntry = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry' });
+        if (projEntry && (projEntry.inProject || projEntry.signInVisible || projEntry.point)) {
+          break;
+        }
+        await sleep(300);
+      }
+      if (projEntry && projEntry.signInVisible) {
+        return { ok: false, error: 'FLOW_NOT_LOGGED_IN' };
+      }
+      if (!projEntry || projEntry.inProject) {
+        break;
+      }
+      if (!projEntry.point) {
+        if (Array.isArray(projEntry.debugLabels) && projEntry.debugLabels.length > 0) {
+          await appendActivity(`Flow 首页未匹配入口按钮，当前可见: [${projEntry.debugLabels.join(' | ')}]`, 'info');
+        }
+        break;
+      }
+      await appendActivity(`自动进入 Flow 项目画布 (${projEntry.label || '新建项目'})…`);
       await cdpRealMouseClick(tabId, projEntry.point.x, projEntry.point.y);
-      await sleep(2200);
+      const navWaitStart = Date.now();
+      let entered = false;
+      while (Date.now() - navWaitStart < 3500) {
+        await sleep(350);
+        const check = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry' });
+        if (check && check.inProject) {
+          entered = true;
+          break;
+        }
+        // If page navigated to a new screen with a different CTA (e.g. splash -> dashboard "+ 新建项目"), advance immediately
+        if (check && check.point && check.label && check.label !== projEntry.label) {
+          break;
+        }
+      }
+      if (entered) {
+        break;
+      }
+      if (entryAttempt === 0) {
+        const recheck = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry' });
+        if (recheck && recheck.inProject) break;
+        if (recheck && recheck.point && recheck.label === projEntry.label) {
+          await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_project_entry', alsoClickDom: true });
+          await sleep(1400);
+        }
+      }
     }
 
-    // 2. Wait up to 7s for bottom composer bar (`您希望创作什么？`) to mount
+    // 2. Wait up to 10s for bottom composer bar (`您希望创作什么？`) to mount
     let ui = null;
     const waitStart = Date.now();
-    while (Date.now() - waitStart < 7000) {
+    while (Date.now() - waitStart < 10000) {
       ui = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
       if (ui && ui.signInVisible) {
         return { ok: false, error: 'FLOW_NOT_LOGGED_IN' };
@@ -1318,35 +1365,58 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
       const needSwitchToVideo =
         mode === 'video' &&
         (pillMode === 'image' || (/(图片|图像|image|nano\s*banana|\bimagen\b)/i.test(pillTxt) && pillMode !== 'video'));
+      const needModeSwitch = needSwitchToImage || needSwitchToVideo;
       const needSwitchAspect = Boolean(aspectRatio) && pillAspect !== targetFlowAspect;
 
-      if (needSwitchToImage || needSwitchToVideo || needSwitchAspect) {
+      if (needModeSwitch || needSwitchAspect) {
         await cdpRealMouseClick(tabId, ui.specPillPoint.x, ui.specPillPoint.y);
         await sleep(480);
 
-        const pop1 = await sendTabMessageAsync(tabId, {
-          type: 'ext:locate_flow_popover',
-          mode,
-          aspectRatio: targetFlowAspect,
-          alsoClickDom: false
-        });
-        if (pop1 && pop1.modePoint) {
-          await cdpRealMouseClick(tabId, pop1.modePoint.x, pop1.modePoint.y);
-          await sleep(380);
-        } else if ((needSwitchToImage || needSwitchToVideo) && pop1 && Array.isArray(pop1.debugLabels)) {
-          await appendActivity(`Flow 菜单项检测: [${pop1.debugLabels.join(' | ')}]`, 'info');
+        // ONLY click mode tab when mode actually needs to switch; otherwise clicking a mode/model button can hijack or close the popover!
+        if (needModeSwitch) {
+          const pop1 = await sendTabMessageAsync(tabId, {
+            type: 'ext:locate_flow_popover',
+            mode,
+            aspectRatio: '',
+            alsoClickDom: false
+          });
+          if (pop1 && pop1.modePoint) {
+            await cdpRealMouseClick(tabId, pop1.modePoint.x, pop1.modePoint.y);
+            await sleep(420);
+          } else if (pop1 && Array.isArray(pop1.debugLabels)) {
+            await appendActivity(`Flow 模式菜单项检测: [${pop1.debugLabels.join(' | ')}]`, 'info');
+          }
         }
 
-        // Re-locate aspect ratio inside the updated image/video popover
-        const pop2 = await sendTabMessageAsync(tabId, {
-          type: 'ext:locate_flow_popover',
-          mode,
-          aspectRatio: targetFlowAspect,
-          alsoClickDom: false
-        });
-        if (pop2 && pop2.ratioPoint) {
-          await cdpRealMouseClick(tabId, pop2.ratioPoint.x, pop2.ratioPoint.y);
-          await sleep(280);
+        // Locate target aspect ratio inside the opened settings popover (including nested aspect-ratio combobox!)
+        if (needSwitchAspect || needModeSwitch) {
+          const pop2 = await sendTabMessageAsync(tabId, {
+            type: 'ext:locate_flow_popover',
+            mode: '',
+            aspectRatio: targetFlowAspect,
+            alsoClickDom: false
+          });
+          if (pop2 && pop2.ratioPoint) {
+            await cdpRealMouseClick(tabId, pop2.ratioPoint.x, pop2.ratioPoint.y);
+            await sleep(280);
+          } else if (pop2 && pop2.ratioDropdownPoint) {
+            await cdpRealMouseClick(tabId, pop2.ratioDropdownPoint.x, pop2.ratioDropdownPoint.y);
+            await sleep(360);
+            const pop2Sub = await sendTabMessageAsync(tabId, {
+              type: 'ext:locate_flow_popover',
+              mode: '',
+              aspectRatio: targetFlowAspect,
+              alsoClickDom: false
+            });
+            if (pop2Sub && pop2Sub.ratioPoint) {
+              await cdpRealMouseClick(tabId, pop2Sub.ratioPoint.x, pop2Sub.ratioPoint.y);
+              await sleep(280);
+            } else if (pop2Sub && Array.isArray(pop2Sub.debugLabels)) {
+              await appendActivity(`Flow 二级画幅项检测: [${pop2Sub.debugLabels.join(' | ')}]`, 'info');
+            }
+          } else if (pop2 && Array.isArray(pop2.debugLabels)) {
+            await appendActivity(`Flow 画幅菜单项检测: [${pop2.debugLabels.join(' | ')}]`, 'info');
+          }
         }
 
         // Click prompt area once to close popover & verify the pill actually switched!
@@ -1368,17 +1438,30 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
           await sleep(480);
           const popRetry = await sendTabMessageAsync(tabId, {
             type: 'ext:locate_flow_popover',
-            mode,
-            aspectRatio: targetFlowAspect,
+            mode: modeMismatch ? mode : '',
+            aspectRatio: aspectMismatch ? targetFlowAspect : '',
             alsoClickDom: true
           });
           if (modeMismatch && popRetry && popRetry.modePoint) {
             await cdpRealMouseClick(tabId, popRetry.modePoint.x, popRetry.modePoint.y);
-            await sleep(320);
+            await sleep(340);
           }
-          if (popRetry && popRetry.ratioPoint) {
+          if (aspectMismatch && popRetry && popRetry.ratioPoint) {
             await cdpRealMouseClick(tabId, popRetry.ratioPoint.x, popRetry.ratioPoint.y);
-            await sleep(260);
+            await sleep(280);
+          } else if (aspectMismatch && popRetry && popRetry.ratioDropdownPoint) {
+            await cdpRealMouseClick(tabId, popRetry.ratioDropdownPoint.x, popRetry.ratioDropdownPoint.y);
+            await sleep(360);
+            const popRetrySub = await sendTabMessageAsync(tabId, {
+              type: 'ext:locate_flow_popover',
+              mode: '',
+              aspectRatio: targetFlowAspect,
+              alsoClickDom: true
+            });
+            if (popRetrySub && popRetrySub.ratioPoint) {
+              await cdpRealMouseClick(tabId, popRetrySub.ratioPoint.x, popRetrySub.ratioPoint.y);
+              await sleep(280);
+            }
           }
           await cdpRealMouseClick(tabId, ui.promptPoint.x, ui.promptPoint.y);
           await sleep(240);
@@ -1530,22 +1613,67 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
       };
     }
 
-    // Refresh gallery baseline right before clicking `→` so any delayed reference master appearing
-    // during prompt typing is NEVER mistaken for a newly generated output!
-    const preSubmitUi = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
-    if (preSubmitUi) {
-      if (Array.isArray(preSubmitUi.baselineImageUrls)) {
-        baselineImageUrls = Array.from(new Set([...baselineImageUrls, ...preSubmitUi.baselineImageUrls]));
+    // Refresh gallery baseline AND wait for `submitPoint` to finish settling after composer expansion
+    // (critical on an empty canvas after deleting prior images, where a multi-line prompt expands downward!)
+    let settledSubmitUi = uiAfterType;
+    let prevPt = uiAfterType.submitPoint || null;
+    for (let settleIdx = 0; settleIdx < 4; settleIdx += 1) {
+      const freshUi = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
+      if (freshUi) {
+        if (Array.isArray(freshUi.baselineImageUrls)) {
+          baselineImageUrls = Array.from(new Set([...baselineImageUrls, ...freshUi.baselineImageUrls]));
+        }
+        if (Array.isArray(freshUi.baselineVideoUrls)) {
+          baselineVideoUrls = Array.from(new Set([...baselineVideoUrls, ...freshUi.baselineVideoUrls]));
+        }
+        settledSubmitUi = freshUi;
+        const curPt = freshUi.submitPoint || null;
+        if (
+          curPt &&
+          prevPt &&
+          Math.abs(curPt.x - prevPt.x) <= 2 &&
+          Math.abs(curPt.y - prevPt.y) <= 2
+        ) {
+          break;
+        }
+        prevPt = curPt;
       }
-      if (Array.isArray(preSubmitUi.baselineVideoUrls)) {
-        baselineVideoUrls = Array.from(new Set([...baselineVideoUrls, ...preSubmitUi.baselineVideoUrls]));
+      if (settleIdx < 3) {
+        await sleep(160);
       }
     }
 
-    // Execute AT MOST ONE submit action so we never double-charge generation credits!
-    if (uiAfterType.submitPoint) {
-      await cdpRealMouseClick(tabId, uiAfterType.submitPoint.x, uiAfterType.submitPoint.y);
+    if (settledSubmitUi && settledSubmitUi.submitDisabled) {
+      return {
+        ok: true,
+        submitted: false,
+        injected: true,
+        baselineImageUrls,
+        baselineVideoUrls,
+        message: '提示词已完整填入 Flow，但生成按钮仍处于禁用态（可能页面正在处理或缺少素材），未执行提交，请检查 Flow 页面后点 →。'
+      };
+    }
+
+    const finalSubmitPoint = (settledSubmitUi && settledSubmitUi.submitPoint) || uiAfterType.submitPoint;
+    const submitObscured = Boolean(settledSubmitUi && settledSubmitUi.submitObscured);
+
+    // Execute AT MOST ONE real click on `→` so we never double-charge generation credits!
+    // If a Trash/Undo toast physically covers `→`, click the real button DOM directly underneath instead of clicking the toast.
+    // Otherwise arm a one-shot DOM click hit-probe before CDP click; ONLY if the probe proves with 100% certainty
+    // that the CDP click MISSED the button completely (0 hits on `→`) do we fire a single DOM click fallback.
+    let probeArmed = false;
+    let usedDomFallback = false;
+    if (finalSubmitPoint && !submitObscured) {
+      const armRes = await sendTabMessageAsync(tabId, { type: 'ext:arm_flow_submit_probe' });
+      probeArmed = Boolean(armRes && armRes.armed === true);
+      await cdpRealMouseClick(tabId, finalSubmitPoint.x, finalSubmitPoint.y);
     } else {
+      usedDomFallback = true;
+      if (submitObscured) {
+        await appendActivity(
+          `检测到 Flow 提示条遮挡提交按钮 (${settledSubmitUi.submitHitDesc || 'overlay'})，已改用 DOM 直点提交…`
+        );
+      }
       await sendTabMessageAsync(tabId, { type: 'ext:click_flow_submit_dom' });
     }
 
@@ -1563,13 +1691,43 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
     };
 
     let uiCheck = null;
-    for (const waitMs of [450, 450, 500, 500]) {
+    let probeResult = null;
+    for (const [idx, waitMs] of [350, 450, 500, 500].entries()) {
       await sleep(waitMs);
       uiCheck = await sendTabMessageAsync(tabId, { type: 'ext:locate_flow_ui' });
       if (isSubmissionConfirmed(uiCheck)) break;
+
+      if (idx === 0 && probeArmed && !usedDomFallback) {
+        probeResult = await sendTabMessageAsync(tabId, { type: 'ext:read_flow_submit_probe' });
+        probeArmed = false;
+        if (
+          probeResult &&
+          probeResult.armed === true &&
+          probeResult.buttonReceivedClick === false &&
+          probeResult.buttonReceivedPointerDown === false &&
+          uiCheck &&
+          !uiCheck.submitDisabled &&
+          uiCheck.promptCurrentText &&
+          !uiCheck.generatingIndicatorVisible
+        ) {
+          usedDomFallback = true;
+          await appendActivity(
+            `Flow CDP 坐标点击未命中提交按钮 (实击=${probeResult.hitTag || 'none'})，执行 DOM 直点兜底…`,
+            'info'
+          );
+          await sendTabMessageAsync(tabId, { type: 'ext:click_flow_submit_dom' });
+        }
+      }
+    }
+    if (probeArmed) {
+      probeResult = await sendTabMessageAsync(tabId, { type: 'ext:read_flow_submit_probe' }).catch(() => null);
     }
 
     if (!isSubmissionConfirmed(uiCheck)) {
+      await appendActivity(
+        `Flow 提交未确认 (pt=${finalSubmitPoint ? `${finalSubmitPoint.x},${finalSubmitPoint.y}` : 'none'}, obscured=${submitObscured}, label=${(settledSubmitUi && settledSubmitUi.submitLabel) || ''}, hit=${(probeResult && probeResult.hitTag) || (settledSubmitUi && settledSubmitUi.submitHitDesc) || ''})`,
+        'warn'
+      );
       return {
         ok: true,
         submitted: false,

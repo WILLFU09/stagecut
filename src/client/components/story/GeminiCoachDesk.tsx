@@ -60,6 +60,7 @@ import {
   askCoachInStepApi,
   dispatchFlowImageApi,
   dispatchFlowVideoApi,
+  dispatchInstructionToAgentHost,
   executeCoachImageApi,
   fetchCoachSessionApi,
   getAgentHostName,
@@ -70,7 +71,6 @@ import {
   pullConnectorPageApi,
   resetCoachActionApi,
   selectCoachStepApi,
-  sendInstructionToAgentHost,
 } from './storyApi';
 import {
   collectAllProjectMasterReferences,
@@ -1203,19 +1203,28 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     const text = askInput.trim()
       ? `【StageCut 导演台 · Step ${activeStep.stepNumber}（${activeStep.title}）】项目：${projectId}（${episodeId}）。修改指令：${askInput.trim()}`
       : `请检查并完善 StageCut 项目《${projectId}》（${episodeId}）当前 Step ${activeStep.stepNumber}（${activeStep.title}）的设定与资产配置。`;
-    if (sendInstructionToAgentHost(text)) {
-      if (askInput.trim()) setAskInput('');
-      onNotify(
-        isZh ? `✓ 已直发至 ${hostLabel} 总导演会话立即执行！` : `✓ Sent to ${hostLabel}!`,
-      );
-    } else {
-      void navigator.clipboard?.writeText(text);
+    const taskTitle = `StageCut · ${projectId} Step ${activeStep.stepNumber}`;
+    void dispatchInstructionToAgentHost(text, { title: taskTitle }).then(async (result) => {
+      if (result.ok) {
+        if (askInput.trim()) setAskInput('');
+        onNotify(
+          result.via === 'background_conversation'
+            ? isZh
+              ? `✓ 已唤醒 ${hostLabel} 后台会话「${result.title || taskTitle}」执行（左侧项目栏可见进度，落盘后自动刷新）`
+              : `✓ Started ${hostLabel} background task "${result.title || taskTitle}"!`
+            : isZh
+              ? `✓ 已直发至当前 ${hostLabel} 对话立即执行！`
+              : `✓ Sent to ${hostLabel}!`,
+        );
+        return;
+      }
+      await navigator.clipboard?.writeText(text).catch(() => undefined);
       onNotify(
         isZh
-          ? `✓ 已复制指令，粘贴给 ${hostLabel} 即可直接修改工程`
+          ? `暂未连上 ${hostLabel} 后台会话服务，已复制指令到剪贴板，请直接粘贴给 ${hostLabel} 执行`
           : '✓ Prompt copied!',
       );
-    }
+    });
   };
 
   const handleAdvanceStep = async (): Promise<void> => {
@@ -1345,18 +1354,25 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
         ? '请使用 Cindy 媒体生图能力（media）或本机已连接的四端工具'
         : '请使用内置 image-generator';
     const agyText = `${imageToolHint}为项目《${projectId}》（${episodeId}）生成「${action.title}」，保存至 \`projects/${projectId}/${outRel}\` 并同步回填 bible.json / storyboard.json / gemini_coach.json。${refNote}\nPrompt:\n${finalPrompt}`;
-    if (sendInstructionToAgentHost(agyText)) {
+    const taskTitle = `StageCut · 生图 ${action.title}`.slice(0, 64);
+    void dispatchInstructionToAgentHost(agyText, { title: taskTitle }).then(async (result) => {
+      if (result.ok) {
+        onNotify(
+          result.via === 'background_conversation'
+            ? isZh
+              ? `✓ 已唤醒 ${hostLabel} 后台会话生图「${action.title}」（左侧项目栏可见进度，出图后自动回填灯箱）`
+              : `✓ Started ${hostLabel} background image task!`
+            : isZh
+              ? `✓ 已直发至当前 ${hostLabel} 对话生图`
+              : `✓ Sent to ${hostLabel} image tool!`,
+        );
+        return;
+      }
+      await navigator.clipboard?.writeText(agyText).catch(() => undefined);
       onNotify(
-        isZh
-          ? `✓ 已派发至 ${hostLabel} 会话生图`
-          : `✓ Sent to ${hostLabel} image tool!`,
+        isZh ? `暂未连上 ${hostLabel} 后台会话服务，已复制生图指令到剪贴板，发给 ${hostLabel} 即可出图落盘` : '✓ Copied!',
       );
-    } else {
-      void navigator.clipboard?.writeText(agyText);
-      onNotify(
-        isZh ? `✓ 已复制生图任务指令，发给 ${hostLabel} 即可直接出图落盘` : '✓ Copied!',
-      );
-    }
+    });
   };
 
   const handlePullFlowImage = async (action: CoachStepActionCard): Promise<void> => {

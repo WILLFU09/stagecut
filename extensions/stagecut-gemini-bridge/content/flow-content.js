@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const FLOW_SCRIPT_VERSION = '2.4.1';
+  const FLOW_SCRIPT_VERSION = '2.4.3';
   if (globalThis.__stagecutFlowContentVersion === FLOW_SCRIPT_VERSION) {
     return;
   }
@@ -230,7 +230,7 @@
   }
 
   const ICON_LIGATURE_PREFIX_RE =
-    /^(image|images|videocam|movie|photo|photo_spark|smart_display|crop_portrait|crop_landscape|crop_16_9|crop_9_16|stay_current_portrait|stay_current_landscape|auto_awesome|spark|check|expand_more|arrow_drop_down|tune|sliders)\b\s*/gi;
+    /^(add|add_2|add_circle|add_box|arrow_forward|east|edit|image|images|videocam|movie|photo|photo_spark|smart_display|crop_portrait|crop_landscape|crop_16_9|crop_9_16|stay_current_portrait|stay_current_landscape|auto_awesome|spark|check|expand_more|arrow_drop_down|tune|sliders)\b\s*/gi;
 
   function getCleanHumanText(el) {
     if (!el) return '';
@@ -463,7 +463,7 @@
     const TOAST_ANCESTOR_SEL =
       '[role="status"], [role="alert"], [data-sonner-toast], [data-radix-toast-viewport]';
     const NON_SUBMIT_LABEL_RE =
-      /^(撤销|撤回|关闭|取消|回收站|在回收站中查看|undo|dismiss|close|cancel|trash|delete|view\s+in\s+trash)$/i;
+      /^(撤销|撤回|关闭|取消|清除|清空|重置|回收站|在回收站中查看|增强|音频|声音|静音|undo|dismiss|close|cancel|clear|reset|trash|delete|view\s+in\s+trash|enhance|audio|sound|mute|volume)$/i;
     const SUBMIT_SEMANTIC_RE =
       /^(?:→|->|arrow_forward|arrow_upward|(?:发送|生成|创建|提交)(?:图片|图像|视频)?|(?:send|generate|create|submit)(?:\s+(?:image|images|video|videos|prompt))?)$/i;
 
@@ -523,21 +523,30 @@
           )
         : [];
       const searchPool = scopedButtons.length > 0 ? scopedButtons : bottomButtons;
-      const rightSideBtns = searchPool
-        .filter((btn) => {
-          if (btn === specPillEl || (specPillEl && specPillEl.contains(btn))) return false;
-          if (btn.getAttribute('role') === 'switch') return false;
-          if (isToastOrNonSubmitBtn(btn)) return false;
-          const r = btn.getBoundingClientRect();
-          const cy = (r.top + r.bottom) / 2;
-          return Math.abs(cy - toolbarCenterY) < 60 && r.left > toolbarLeftBound + 60;
-        })
-        .sort((a, b) => {
-          const aSem = hasSubmitSemantics(a) ? 1 : 0;
-          const bSem = hasSubmitSemantics(b) ? 1 : 0;
-          if (aSem !== bSem) return bSem - aSem;
-          return b.getBoundingClientRect().right - a.getBoundingClientRect().right;
-        });
+      const isRightToolbarSubmitCandidate = (btn) => {
+        if (btn === specPillEl || (specPillEl && specPillEl.contains(btn))) return false;
+        if (
+          btn.getAttribute('role') === 'switch' ||
+          btn.hasAttribute('aria-pressed') ||
+          btn.hasAttribute('aria-checked')
+        ) {
+          return false;
+        }
+        if (isToastOrNonSubmitBtn(btn)) return false;
+        const r = btn.getBoundingClientRect();
+        const cy = (r.top + r.bottom) / 2;
+        return Math.abs(cy - toolbarCenterY) < 60 && r.left > toolbarLeftBound + 60;
+      };
+      const allRightBtns = searchPool.filter(isRightToolbarSubmitCandidate);
+      const strictlyRightOfPill = specPillRect
+        ? allRightBtns.filter((btn) => btn.getBoundingClientRect().left >= specPillRect.right - 6)
+        : [];
+      const rightSideBtns = (strictlyRightOfPill.length > 0 ? strictlyRightOfPill : allRightBtns).sort((a, b) => {
+        const aSem = hasSubmitSemantics(a) ? 1 : 0;
+        const bSem = hasSubmitSemantics(b) ? 1 : 0;
+        if (aSem !== bSem) return bSem - aSem;
+        return b.getBoundingClientRect().right - a.getBoundingClientRect().right;
+      });
 
       if (rightSideBtns.length > 0) {
         submitBtnEl = rightSideBtns[0];
@@ -579,9 +588,40 @@
       ? Boolean(
           submitBtnEl.disabled ||
             submitBtnEl.getAttribute('aria-disabled') === 'true' ||
-            submitBtnEl.hasAttribute('disabled')
+            submitBtnEl.getAttribute('data-disabled') === 'true' ||
+            submitBtnEl.hasAttribute('disabled') ||
+            submitBtnEl.hasAttribute('data-disabled')
         )
       : true;
+
+    const submitPoint = submitBtnEl ? centerOfRect(submitBtnEl.getBoundingClientRect(), 0.5) : null;
+    let submitObscured = false;
+    let submitHitDesc = '';
+    const submitLabel = submitBtnEl
+      ? (
+          getCleanHumanText(submitBtnEl) ||
+          submitBtnEl.getAttribute('aria-label') ||
+          submitBtnEl.getAttribute('title') ||
+          (submitBtnEl.textContent || '').replace(/\s+/g, ' ').trim()
+        ).slice(0, 32)
+      : '';
+    if (submitBtnEl && submitPoint && typeof document.elementFromPoint === 'function') {
+      try {
+        const hitEl = document.elementFromPoint(submitPoint.x, submitPoint.y);
+        if (hitEl) {
+          const hitRole = typeof hitEl.getAttribute === 'function' ? hitEl.getAttribute('role') || '' : '';
+          const hitText = (hitEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+          submitHitDesc = `${(hitEl.tagName || '').toLowerCase()}${hitRole ? `[${hitRole}]` : ''}${hitText ? `:${hitText}` : ''}`;
+          const isSameOrNested =
+            hitEl === submitBtnEl ||
+            (typeof submitBtnEl.contains === 'function' && submitBtnEl.contains(hitEl)) ||
+            (typeof hitEl.contains === 'function' && hitEl.contains(submitBtnEl));
+          submitObscured = !isSameOrNested;
+        }
+      } catch {
+        // ignore elementFromPoint failure
+      }
+    }
 
     const composerRefs = skipRefCount
       ? { attachedCount: 0, uploadingCount: 0 }
@@ -603,8 +643,11 @@
       specPillText,
       specPillMode,
       specPillAspect,
-      submitPoint: submitBtnEl ? centerOfRect(submitBtnEl.getBoundingClientRect(), 0.5) : null,
+      submitPoint,
       submitDisabled,
+      submitObscured,
+      submitHitDesc,
+      submitLabel,
       generatingIndicatorVisible,
       composerRefCount: composerRefs.attachedCount,
       composerUploadingCount: composerRefs.uploadingCount,
@@ -631,22 +674,34 @@
     const vh = window.innerHeight || 800;
     const vw = window.innerWidth || 1280;
 
-    // Exclude the bottom composer bar itself (`specPillEl`) so we click inside the opened popover above it!
-    const composerSnapshot = locateFlowComposerTargets();
+    // Exclude the bottom composer bar trigger (`specPillEl`) itself so Radix `[data-state="open"]` on the trigger
+    // is never mistaken for the opened popover, while allowing tall/nested popovers inside overlayRoots.
+    const composerSnapshot = locateFlowComposerTargets(true, true);
+    const specPillEl = composerSnapshot._specPillEl || null;
+    const composerContainer = composerSnapshot._composerContainer || null;
     const specBarTop = composerSnapshot.specPillPoint ? composerSnapshot.specPillPoint.top - 4 : vh - 42;
 
     // Prefer open dialog/menu/popover roots if present
     const overlayRoots = queryAllDeep(
-      '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], .cdk-overlay-pane, [data-state="open"]'
+      '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [popover], .cdk-overlay-pane, [data-state="open"]'
     ).filter((el) => {
-      if (!isElementVisible(el, 80, 44)) return false;
+      if (specPillEl && (el === specPillEl || (typeof specPillEl.contains === 'function' && specPillEl.contains(el)))) {
+        return false;
+      }
+      if (
+        composerContainer &&
+        (el === composerContainer || (typeof el.contains === 'function' && el.contains(composerContainer)))
+      ) {
+        return false;
+      }
+      if (!isElementVisible(el, 60, 36)) return false;
       const r = el.getBoundingClientRect();
-      return r.width < vw * 0.85 && r.height < vh * 0.85;
+      return r.width < vw * 0.9 && r.height < vh * 0.9;
     });
 
     const rawCandidates = [];
     const selector =
-      'button, [role="tab"], [role="radio"], [role="option"], [role="menuitem"], [role="menuitemradio"], [data-state], label, div[tabindex], span';
+      'button, [role="tab"], [role="radio"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="combobox"], [data-state], label, div[tabindex], span';
 
     if (overlayRoots.length > 0) {
       for (const root of overlayRoots) {
@@ -663,29 +718,51 @@
     const candidates = [];
     for (const el of rawCandidates) {
       if (seen.has(el) || !isElementVisible(el, 18, 14)) continue;
+      if (specPillEl && (el === specPillEl || (typeof specPillEl.contains === 'function' && specPillEl.contains(el)))) {
+        continue;
+      }
+      const inOverlay = overlayRoots.some((root) => root === el || (typeof root.contains === 'function' && root.contains(el)));
       const r = el.getBoundingClientRect();
-      if (r.top < vh * 0.12 || r.top >= specBarTop || r.width > 280 || r.height > 84) continue;
+      if (r.top < 12 || r.width > 460 || r.height > 110) continue;
+      if (!inOverlay && r.top >= specBarTop + 4) continue;
       seen.add(el);
       const cleanTxt = getCleanHumanText(el);
-      const ariaTxt = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      const ariaTxt = [
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('title') || '',
+        el.getAttribute('data-value') || '',
+        el.getAttribute('value') || ''
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const rawTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      const isDropdownTrigger =
+        el.getAttribute('role') === 'combobox' ||
+        Boolean(el.getAttribute('aria-haspopup')) ||
+        /expand_more|arrow_drop_down|keyboard_arrow_down|unfold_more/i.test(rawTxt);
       candidates.push({
         el,
         cleanTxt,
         ariaTxt,
         rawTxt,
+        inOverlay,
+        isDropdownTrigger,
         area: r.width * r.height,
         rect: r
       });
     }
 
-    // Sort smallest interactive elements first (inner `<button>图片</button>` before outer wrapper `<div>图片 视频</div>`)
-    candidates.sort((a, b) => a.area - b.area);
+    // Prioritize items INSIDE the opened popover first, then smallest interactive controls first
+    candidates.sort((a, b) => {
+      if (a.inOverlay !== b.inOverlay) return a.inOverlay ? -1 : 1;
+      return a.area - b.area;
+    });
 
     const debugLabels = candidates
       .map((c) => c.cleanTxt || c.ariaTxt)
-      .filter((s) => s && s.length <= 24)
-      .slice(0, 18);
+      .filter((s) => s && s.length <= 28)
+      .slice(0, 22);
 
     let modeItem = null;
     if (mode === 'image' || mode === 'video') {
@@ -698,9 +775,10 @@
       const forbidRe = wantImg ? /(视频|\bvideos?\b|720p|1080p|秒|\bveo\b)/i : /(图片|图像|\bimages?\b|nano\s*banana|\bimagen\b)/i;
 
       modeItem =
-        candidates.find((c) => exactRe.test(c.cleanTxt) || exactRe.test(c.ariaTxt)) ||
+        candidates.find((c) => !c.isDropdownTrigger && (exactRe.test(c.cleanTxt) || exactRe.test(c.ariaTxt))) ||
         candidates.find(
           (c) =>
+            !c.isDropdownTrigger &&
             c.cleanTxt.length <= 16 &&
             (containRe.test(c.cleanTxt) || containRe.test(c.ariaTxt)) &&
             !forbidRe.test(c.cleanTxt) &&
@@ -708,6 +786,7 @@
         ) ||
         candidates.find(
           (c) =>
+            !c.isDropdownTrigger &&
             c.cleanTxt.length <= 24 &&
             (modelContainRe.test(c.cleanTxt) || modelContainRe.test(c.ariaTxt)) &&
             !forbidRe.test(c.cleanTxt) &&
@@ -720,39 +799,73 @@
     }
 
     let ratioItem = null;
+    let ratioDropdownItem = null;
     if (aspectRatio) {
       const wantPortrait = aspectRatio === '9:16';
       const exactRatioRe = wantPortrait
-        ? /^(9\s*:\s*16|竖屏|纵向|竖向|竖版|portrait|vertical|9:16\s*竖屏|纵向\s*\(?9:16\)?)$/i
-        : /^(16\s*:\s*9|横屏|横向|横版|landscape|horizontal|16:9\s*横屏|横向\s*\(?16:9\)?)$/i;
+        ? /^(9\s*:\s*16|竖屏|纵向|竖向|竖版|直向|直屏|portrait|vertical|9\s*:\s*16\s*竖屏|9\s*:\s*16\s*纵向|(?:纵向|竖屏|竖向|竖版|portrait)\s*[(（]?\s*9\s*:\s*16\s*[)）]?)$/i
+        : /^(16\s*:\s*9|横屏|横向|横版|landscape|horizontal|16\s*:\s*9\s*横屏|16\s*:\s*9\s*横向|(?:横向|横屏|横版|landscape)\s*[(（]?\s*16\s*:\s*9\s*[)）]?)$/i;
       const looseRatioRe = wantPortrait
-        ? /(9\s*:\s*16|竖屏|纵向|竖向|portrait|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i
-        : /(16\s*:\s*9|横屏|横向|横版|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i;
+        ? /(9\s*:\s*16|竖屏|纵向|竖向|竖版|直向|直屏|portrait|vertical|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i
+        : /(16\s*:\s*9|横屏|横向|横版|landscape|horizontal|crop_landscape|crop_16_9|stay_current_landscape)/i;
       const forbidRatioRe = wantPortrait
-        ? /(16\s*:\s*9|横屏|横向|横版|landscape|crop_landscape|crop_16_9|stay_current_landscape)/i
-        : /(9\s*:\s*16|竖屏|纵向|竖向|竖版|portrait|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i;
+        ? /(16\s*:\s*9|横屏|横向|横版|landscape|horizontal|crop_landscape|crop_16_9|stay_current_landscape)/i
+        : /(9\s*:\s*16|竖屏|纵向|竖向|竖版|直向|直屏|portrait|vertical|crop_portrait|crop_9_16|stay_current_portrait|smartphone)/i;
       const targetSvgAspect = wantPortrait ? '9:16' : '16:9';
 
       ratioItem =
-        candidates.find((c) => exactRatioRe.test(c.cleanTxt) || exactRatioRe.test(c.ariaTxt)) ||
+        candidates.find((c) => !c.isDropdownTrigger && (exactRatioRe.test(c.cleanTxt) || exactRatioRe.test(c.ariaTxt))) ||
         candidates.find(
           (c) =>
-            c.cleanTxt.length <= 20 &&
+            !c.isDropdownTrigger &&
+            c.cleanTxt.length <= 24 &&
             (looseRatioRe.test(c.cleanTxt) || looseRatioRe.test(c.ariaTxt) || looseRatioRe.test(c.rawTxt)) &&
             !forbidRatioRe.test(c.cleanTxt) &&
             !forbidRatioRe.test(c.ariaTxt)
         ) ||
         candidates.find(
           (c) =>
-            c.cleanTxt.length <= 20 &&
+            !c.isDropdownTrigger &&
+            c.cleanTxt.length <= 24 &&
             !forbidRatioRe.test(c.cleanTxt) &&
             !forbidRatioRe.test(c.ariaTxt) &&
             !forbidRatioRe.test(c.rawTxt) &&
             detectSvgAspectHint(c.el) === targetSvgAspect
-        );
+        ) ||
+        // Fallback: allow dropdown/combobox-like element ONLY if it literally matches target ratio directly
+        candidates.find((c) => exactRatioRe.test(c.cleanTxt) || exactRatioRe.test(c.ariaTxt));
+
+      // If target ratio is hidden inside a nested aspect-ratio dropdown/combobox (or current-value button) inside the popover, locate that trigger!
+      if (!ratioItem) {
+        const aspectDropdownRe =
+          /(宽高比|纵横比|长宽比|画幅|比例|aspect\s*ratio|16\s*:\s*9|9\s*:\s*16|横向|横屏|横版|纵向|竖屏|竖版|landscape|portrait)/i;
+        const excludeDropdownRe = /(nano\s*banana|\bimagen\b|\bveo\b|720p|1080p|4k|\bx\s*[1-4]\b|质量|quality|输出数量|outputs?)/i;
+        ratioDropdownItem =
+          candidates.find(
+            (c) =>
+              c.isDropdownTrigger &&
+              c.cleanTxt.length <= 32 &&
+              (aspectDropdownRe.test(c.cleanTxt) || aspectDropdownRe.test(c.ariaTxt)) &&
+              !excludeDropdownRe.test(c.cleanTxt) &&
+              !excludeDropdownRe.test(c.ariaTxt)
+          ) ||
+          candidates.find(
+            (c) =>
+              c.inOverlay &&
+              c.cleanTxt.length <= 32 &&
+              (forbidRatioRe.test(c.cleanTxt) ||
+                forbidRatioRe.test(c.ariaTxt) ||
+                /(宽高比|纵横比|长宽比|画幅|aspect\s*ratio)/i.test(c.cleanTxt)) &&
+              !excludeDropdownRe.test(c.cleanTxt) &&
+              !excludeDropdownRe.test(c.ariaTxt)
+          ) ||
+          null;
+      }
 
       if (ratioItem && alsoClickDom) {
         clickElementDom(ratioItem.el);
+      } else if (!ratioItem && ratioDropdownItem && alsoClickDom) {
+        clickElementDom(ratioDropdownItem.el);
       }
     }
 
@@ -760,26 +873,76 @@
       ok: true,
       modePoint: modeItem ? centerOfRect(modeItem.rect, 0.5) : null,
       ratioPoint: ratioItem ? centerOfRect(ratioItem.rect, 0.5) : null,
+      ratioDropdownPoint: ratioDropdownItem ? centerOfRect(ratioDropdownItem.rect, 0.5) : null,
       debugLabels
     };
   }
 
   /**
-   * Locates "New project / 新建项目 / NEON SKIN" card if user is on Flow root instead of `/project/<id>`.
+   * Locates "New project / 新建项目" CTA (or existing project link fallback) if user is on Flow root instead of `/project/<id>`.
    */
-  function locateProjectEntryPoint() {
-    if (location.pathname.includes('/project/')) {
-      return { ok: true, inProject: true, point: null };
+  function locateProjectEntryPoint(alsoClickDom = false) {
+    if (location.pathname.includes('/project/') || Boolean(resolveFlowPromptElement())) {
+      return { ok: true, inProject: true, signInVisible: false, point: null };
     }
-    const clickables = queryAllDeep('button, a, [role="button"]').filter((el) => isElementVisible(el, 36, 20));
-    const newBtn = clickables.find((el) => {
-      const txt = `${el.textContent || ''} ${el.getAttribute('aria-label') || ''}`.replace(/\s+/g, ' ').trim();
-      return /^(新建项目|\+\s*新建|创建项目|new\s*project|\+\s*new\s*project|\+\s*new|start\s*creating)$/i.test(txt);
-    });
-    if (newBtn) {
-      return { ok: true, inProject: false, point: centerOfRect(newBtn.getBoundingClientRect(), 0.5) };
+    if (hasSignInGate()) {
+      return { ok: true, inProject: false, signInVisible: true, point: null };
     }
-    return { ok: true, inProject: false, point: null };
+
+    const clickables = queryAllDeep('button, a, [role="button"]').filter((el) => isElementVisible(el, 32, 20));
+    const exactNewRe =
+      /^(新建项目|创建项目|新项目|\+\s*新建项目?|\+\s*创建|开始创作|开始制作|立即创作|立即开始|开始使用|使用\s*flow\s*创作|用\s*flow\s*创作|进入\s*flow|new\s*project|\+\s*new\s*project|create\s*project|\+\s*new|start\s*creating|create\s*with\s*flow|try\s*flow|open\s*flow)$/i;
+    const looseNewRe =
+      /(新建项目|创建项目|新项目|开始创作|使用\s*flow\s*创作|用\s*flow\s*创作|new\s*project|create\s*project|start\s*creating|create\s*with\s*flow)/i;
+
+    const extractTexts = (el) => {
+      const clean = getCleanHumanText(el);
+      const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      return { clean, aria };
+    };
+
+    let targetEl =
+      clickables.find((el) => {
+        const { clean, aria } = extractTexts(el);
+        return exactNewRe.test(clean) || exactNewRe.test(aria);
+      }) ||
+      clickables.find((el) => {
+        const { clean, aria } = extractTexts(el);
+        return (
+          (clean.length > 0 && clean.length <= 36 && looseNewRe.test(clean)) ||
+          (aria.length > 0 && aria.length <= 36 && looseNewRe.test(aria))
+        );
+      }) ||
+      // Fallback: click an existing Flow project card `<a href="/project/...">` if dashboard has no visible New Project CTA
+      clickables.find((el) => {
+        const href = el.getAttribute('href') || '';
+        return /\/project\/[a-z0-9_-]+/i.test(href);
+      }) ||
+      null;
+
+    const debugLabels = clickables
+      .map((el) => {
+        const { clean, aria } = extractTexts(el);
+        return clean || aria;
+      })
+      .filter((s) => s && s.length <= 28)
+      .slice(0, 16);
+
+    if (targetEl) {
+      if (alsoClickDom) {
+        clickElementDom(targetEl);
+      }
+      const { clean, aria } = extractTexts(targetEl);
+      return {
+        ok: true,
+        inProject: false,
+        signInVisible: false,
+        label: clean || aria || 'project-entry',
+        point: centerOfRect(targetEl.getBoundingClientRect(), 0.5),
+        debugLabels
+      };
+    }
+    return { ok: true, inProject: false, signInVisible: false, point: null, debugLabels };
   }
 
   const FLOATING_OVERLAY_SEL =
@@ -1975,6 +2138,92 @@
     };
   }
 
+  let activeSubmitProbe = null;
+
+  function teardownSubmitProbe() {
+    if (!activeSubmitProbe) return;
+    const prev = activeSubmitProbe;
+    activeSubmitProbe = null;
+    if (prev.timer) clearTimeout(prev.timer);
+    try {
+      document.removeEventListener('pointerdown', prev.onPointerDown, true);
+      document.removeEventListener('click', prev.onClick, true);
+    } catch {
+      // ignore
+    }
+  }
+
+  function describeProbeEventTarget(target) {
+    if (!target || target.nodeType !== 1) return '';
+    const tag = (target.tagName || '').toLowerCase();
+    const role = typeof target.getAttribute === 'function' ? target.getAttribute('role') || '' : '';
+    const txt = (target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    return `${tag}${role ? `[${role}]` : ''}${txt ? `:${txt}` : ''}`;
+  }
+
+  function armFlowSubmitProbe() {
+    teardownSubmitProbe();
+    const snap = locateFlowComposerTargets(true, true);
+    const submitEl = snap._submitBtnEl || null;
+    if (!submitEl || typeof document.addEventListener !== 'function') {
+      return { ok: true, armed: false };
+    }
+    const state = {
+      armed: true,
+      buttonReceivedClick: false,
+      buttonReceivedPointerDown: false,
+      anyDocumentClick: false,
+      hitTag: '',
+      timer: null,
+      onPointerDown: null,
+      onClick: null
+    };
+    const matchesSubmit = (ev) => {
+      if (typeof ev.composedPath === 'function') {
+        const path = ev.composedPath();
+        if (Array.isArray(path) && path.includes(submitEl)) return true;
+      }
+      const t = ev.target;
+      return Boolean(t && (t === submitEl || (typeof submitEl.contains === 'function' && submitEl.contains(t))));
+    };
+    state.onPointerDown = (ev) => {
+      if (!state.hitTag) state.hitTag = describeProbeEventTarget(ev.target);
+      if (matchesSubmit(ev)) {
+        state.buttonReceivedPointerDown = true;
+      }
+    };
+    state.onClick = (ev) => {
+      state.anyDocumentClick = true;
+      state.hitTag = describeProbeEventTarget(ev.target) || state.hitTag;
+      if (matchesSubmit(ev)) {
+        state.buttonReceivedClick = true;
+      }
+    };
+    document.addEventListener('pointerdown', state.onPointerDown, true);
+    document.addEventListener('click', state.onClick, true);
+    state.timer = setTimeout(() => {
+      if (activeSubmitProbe === state) teardownSubmitProbe();
+    }, 5000);
+    activeSubmitProbe = state;
+    return { ok: true, armed: true };
+  }
+
+  function readAndDisarmFlowSubmitProbe() {
+    if (!activeSubmitProbe) {
+      return { ok: true, armed: false, buttonReceivedClick: false, buttonReceivedPointerDown: false, anyDocumentClick: false, hitTag: '' };
+    }
+    const result = {
+      ok: true,
+      armed: true,
+      buttonReceivedClick: activeSubmitProbe.buttonReceivedClick,
+      buttonReceivedPointerDown: activeSubmitProbe.buttonReceivedPointerDown,
+      anyDocumentClick: activeSubmitProbe.anyDocumentClick,
+      hitTag: activeSubmitProbe.hitTag
+    };
+    teardownSubmitProbe();
+    return result;
+  }
+
   function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
 
@@ -2018,11 +2267,24 @@
       return false;
     }
 
+    if (message.type === 'ext:arm_flow_submit_probe') {
+      sendResponse(armFlowSubmitProbe());
+      return false;
+    }
+
+    if (message.type === 'ext:read_flow_submit_probe') {
+      sendResponse(readAndDisarmFlowSubmitProbe());
+      return false;
+    }
+
     if (message.type === 'ext:click_flow_submit_dom') {
-      const snap = locateFlowComposerTargets(true);
+      const snap = locateFlowComposerTargets(true, true);
       const submitEl = snap._submitBtnEl;
       delete snap._promptEl;
+      delete snap._specPillEl;
       delete snap._submitBtnEl;
+      delete snap._plusBtnEl;
+      delete snap._composerContainer;
       if (submitEl && !snap.submitDisabled) {
         clickElementDom(submitEl);
         sendResponse({ ok: true, clicked: true, ...snap });
@@ -2040,7 +2302,7 @@
     }
 
     if (message.type === 'ext:locate_flow_project_entry') {
-      sendResponse(locateProjectEntryPoint());
+      sendResponse(locateProjectEntryPoint(Boolean(message.alsoClickDom)));
       return false;
     }
 
@@ -2134,6 +2396,7 @@
   chrome.runtime.onMessage.addListener(onRuntimeMessage);
 
   globalThis.__stagecutFlowCleanup = () => {
+    teardownSubmitProbe();
     chrome.runtime.onMessage.removeListener(onRuntimeMessage);
     if (passiveObserver) {
       passiveObserver.disconnect();
