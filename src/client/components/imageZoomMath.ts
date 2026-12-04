@@ -109,9 +109,13 @@ export function createLightboxSelectionState(
   };
 }
 
+export interface SelectionInFlightRef {
+  current: boolean;
+}
+
 /**
  * Coordinates an async active-take selection inside the zoom lightbox:
- * - Prevents duplicate concurrent saves while in-flight
+ * - Prevents duplicate concurrent saves synchronously via `inFlightRef` (safe under React 18 batched async `setState`)
  * - Ignores late resolutions if the lightbox closed or reopened (sessionId changed)
  * - Only promotes `activeUrl` on confirmed success (never on `false` or rejection)
  */
@@ -121,17 +125,25 @@ export async function runGuardedActiveSelection(params: {
   selectFn: () => Promise<boolean | void> | boolean | void;
   onStateChange: (updater: (prev: LightboxSelectionState) => LightboxSelectionState) => void;
   fallbackErrorText: string;
+  inFlightRef?: SelectionInFlightRef;
 }): Promise<boolean> {
   const capturedSessionId = params.getSessionId();
-  let started = false;
+  const lock = params.inFlightRef;
+  if (lock?.current) {
+    return false;
+  }
+  if (lock) {
+    lock.current = true;
+  }
+
+  // Never gate execution on a side effect inside React 18's `setState(prev => ...)` updater,
+  // which is batched and deferred until the next render pass.
   params.onStateChange((prev) => {
-    if (prev.sessionId !== capturedSessionId || prev.selecting) {
+    if (prev.sessionId !== capturedSessionId) {
       return prev;
     }
-    started = true;
     return { ...prev, selecting: true, errorMessage: null };
   });
-  if (!started) return false;
 
   try {
     const result = await params.selectFn();
@@ -165,5 +177,9 @@ export async function runGuardedActiveSelection(params: {
       );
     }
     return false;
+  } finally {
+    if (lock && params.getSessionId() === capturedSessionId) {
+      lock.current = false;
+    }
   }
 }

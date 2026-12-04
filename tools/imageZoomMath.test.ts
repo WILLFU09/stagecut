@@ -145,3 +145,71 @@ test('runGuardedActiveSelection supports A -> B -> A, blocks failed saves, and i
   assert.equal(state.activeUrl, '/media/D.png');
   assert.equal(state.selecting, false);
 });
+
+test('runGuardedActiveSelection works with React 18 deferred/batched setState updaters without getting stuck on saving', async () => {
+  const sessionId = 1;
+  const inFlightRef = { current: false };
+  let state: LightboxSelectionState = createLightboxSelectionState(sessionId, '/media/A.png');
+  const pendingUpdaters: Array<(prev: LightboxSelectionState) => LightboxSelectionState> = [];
+  let flushScheduled = false;
+
+  // Mimic React 18 automatic batching: functional updaters NEVER run synchronously during setState()!
+  const deferredSetState = (updater: (prev: LightboxSelectionState) => LightboxSelectionState) => {
+    pendingUpdaters.push(updater);
+    if (!flushScheduled) {
+      flushScheduled = true;
+      queueMicrotask(() => {
+        flushScheduled = false;
+        while (pendingUpdaters.length > 0) {
+          const fn = pendingUpdaters.shift()!;
+          state = fn(state);
+        }
+      });
+    }
+  };
+
+  let saveCalls = 0;
+  let resolveSave!: (ok: boolean) => void;
+
+  const firstAttempt = runGuardedActiveSelection({
+    getSessionId: () => sessionId,
+    targetUrl: '/media/B.png',
+    selectFn: () => {
+      saveCalls += 1;
+      return new Promise<boolean>((resolve) => {
+        resolveSave = resolve;
+      });
+    },
+    onStateChange: deferredSetState,
+    fallbackErrorText: 'save failed',
+    inFlightRef,
+  });
+
+  // Duplicate concurrent click before React flushes must be blocked synchronously via inFlightRef
+  const duplicateAttempt = await runGuardedActiveSelection({
+    getSessionId: () => sessionId,
+    targetUrl: '/media/C.png',
+    selectFn: async () => {
+      saveCalls += 1;
+      return true;
+    },
+    onStateChange: deferredSetState,
+    fallbackErrorText: 'save failed',
+    inFlightRef,
+  });
+  assert.equal(duplicateAttempt, false);
+  assert.equal(saveCalls, 1, 'must invoke selectFn immediately even when setState is deferred, and block duplicates');
+
+  // Let React microtask flush -> should show selecting=true while in-flight
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(state.selecting, true);
+
+  resolveSave(true);
+  const ok = await firstAttempt;
+  await new Promise((r) => setTimeout(r, 0));
+
+  assert.equal(ok, true);
+  assert.equal(state.selecting, false, 'must clear selecting=false after save resolves');
+  assert.equal(state.activeUrl, '/media/B.png');
+  assert.equal(inFlightRef.current, false);
+});

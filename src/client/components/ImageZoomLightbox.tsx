@@ -107,6 +107,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const openSessionIdRef = useRef<number>(0);
+  const selectingInFlightRef = useRef<boolean>(false);
   const pointerDownOutsideRef = useRef<boolean>(false);
   const dragSessionRef = useRef<{
     pointerId: number;
@@ -139,6 +140,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const boundedIdx = Math.max(0, Math.min(cleanItems.length - 1, rawIdx));
     const nextSessionId = openSessionIdRef.current + 1;
     openSessionIdRef.current = nextSessionId;
+    selectingInFlightRef.current = false;
     const initialActiveUrl = cleanItems.find((it) => it.isActiveTake)?.url ?? null;
     setItems(cleanItems);
     setIndex(boundedIdx);
@@ -160,6 +162,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const closeImageZoom = useCallback((): void => {
     openSessionIdRef.current += 1;
+    selectingInFlightRef.current = false;
     setSelectionState((prev) => ({
       ...prev,
       sessionId: openSessionIdRef.current,
@@ -373,6 +376,7 @@ export const ImageZoomProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       selectFn: currentItem.onSelectAsActive,
       onStateChange: setSelectionState,
       fallbackErrorText: isZh ? '定稿保存失败，请重试' : 'Failed to save active take',
+      inFlightRef: selectingInFlightRef,
     });
   };
 
