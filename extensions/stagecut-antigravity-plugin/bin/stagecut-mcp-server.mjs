@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,33 +37,87 @@ async function isStudioHealthy() {
   return Boolean(health && (health.ok || health.status === 'ok'));
 }
 
+let startingStudioPromise = null;
+
+/**
+ * Resolve single-process Node launch arguments for StageCut's backend server.
+ * Avoids `tsx/dist/cli.mjs`, whose intermediate wrapper spawns a child `node.exe`
+ * without `windowsHide: true` on Windows and pops up a visible console window.
+ */
+export function resolveStudioServerLaunchArgs(repoRoot = REPO_ROOT) {
+  const serverEntry = path.join(repoRoot, 'src', 'server', 'index.ts');
+  const tsxLoader = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'loader.mjs');
+  const tsxPreflight = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'preflight.cjs');
+  const serverBundle = path.join(repoRoot, 'dist', 'server', 'server.cjs');
+
+  if (fsSync.existsSync(serverEntry) && fsSync.existsSync(tsxLoader)) {
+    const args = [];
+    if (fsSync.existsSync(tsxPreflight)) {
+      args.push('--require', tsxPreflight);
+    }
+    args.push('--import', pathToFileURL(tsxLoader).href, serverEntry, '--prod');
+    return {
+      mode: 'tsx-loader',
+      args,
+    };
+  }
+
+  if (fsSync.existsSync(serverBundle)) {
+    return {
+      mode: 'bundle',
+      args: [serverBundle, '--prod'],
+    };
+  }
+
+  throw new Error(
+    `StageCut server entrypoint not found under ${repoRoot} (missing src/server/index.ts + tsx loader and dist/server/server.cjs).`
+  );
+}
+
 async function ensureStudioServerRunning() {
   if (await isStudioHealthy()) {
     return true;
   }
 
-  try {
-    const tsxCli = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-    const serverEntry = path.join(REPO_ROOT, 'src', 'server', 'index.ts');
-
-    const child = spawn(process.execPath, [tsxCli, serverEntry, '--prod'], {
-      cwd: REPO_ROOT,
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore'
-    });
-    child.unref();
-  } catch {
-    return false;
+  if (startingStudioPromise) {
+    return startingStudioPromise;
   }
 
-  for (let i = 0; i < 16; i += 1) {
-    await sleep(350);
-    if (await isStudioHealthy()) {
-      return true;
+  startingStudioPromise = (async () => {
+    let spawnFailed = false;
+    try {
+      const { args } = resolveStudioServerLaunchArgs(REPO_ROOT);
+      const child = spawn(process.execPath, args, {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          PORT: String(STUDIO_PORT)
+        },
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore'
+      });
+      child.once('error', () => {
+        spawnFailed = true;
+      });
+      child.unref();
+    } catch {
+      return false;
     }
-  }
-  return false;
+
+    for (let i = 0; i < 16; i += 1) {
+      if (spawnFailed) return false;
+      await sleep(350);
+      if (await isStudioHealthy()) {
+        return true;
+      }
+    }
+    return false;
+  })().finally(() => {
+    startingStudioPromise = null;
+  });
+
+  return startingStudioPromise;
 }
 
 async function collectStudioSnapshot(requestedProjectId) {
@@ -482,18 +537,36 @@ async function handleRpcRequest(req) {
   }
 }
 
-const rl = readline.createInterface({
-  input: process.stdin,
-  crlfDelay: Infinity
-});
-
-rl.on('line', (line) => {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith('Content-Length:')) return;
+function resolveComparablePath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  let canonical = resolved;
   try {
-    const parsed = JSON.parse(trimmed);
-    void handleRpcRequest(parsed);
+    canonical = fsSync.realpathSync.native(resolved);
   } catch {
-    // Ignore malformed stdin line
+    canonical = resolved;
   }
-});
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+}
+
+function isDirectCliEntry() {
+  if (!process.argv[1]) return false;
+  return resolveComparablePath(process.argv[1]) === resolveComparablePath(__filename);
+}
+
+if (isDirectCliEntry()) {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity
+  });
+
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('Content-Length:')) return;
+    try {
+      const parsed = JSON.parse(trimmed);
+      void handleRpcRequest(parsed);
+    } catch {
+      // Ignore malformed stdin line
+    }
+  });
+}
