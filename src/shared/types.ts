@@ -144,6 +144,10 @@ export interface GoogleDriveSyncResult {
   receiptErrors: string[];
   totalFiles: number;
   syncedAt: string;
+  /** v3: project-relative paths where `.conflict-<host>` sidecars were preserved. */
+  conflicts?: string[];
+  syncMode?: DriveSyncMode;
+  conversationId?: string;
 }
 
 export type RoomPresetId =

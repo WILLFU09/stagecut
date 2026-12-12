@@ -35,7 +35,8 @@ function isIgnoredDriveOrTempPath(targetPath: string, resolvedRoot: string): boo
     return false;
   }
   const normalized = targetPath.replace(/\\/g, '/');
-  if (normalized.toLowerCase().includes('.shortcut-targets-by-id')) {
+  const lowerNorm = normalized.toLowerCase();
+  if (lowerNorm.includes('.shortcut-targets-by-id') || /(?:^|\/)_slates(?:\/|$)/.test(lowerNorm)) {
     return true;
   }
   const base = path.basename(targetPath);
@@ -43,7 +44,9 @@ function isIgnoredDriveOrTempPath(targetPath: string, resolvedRoot: string): boo
   const lower = base.toLowerCase();
   if (base.startsWith('.') || base.startsWith('~$')) return true;
   if (lower === 'desktop.ini' || lower === 'thumbs.db' || lower === '.ds_store') return true;
-  if (lower.includes('.tmp.') || lower.startsWith('_seg_')) return true;
+  if (lower.includes('.tmp.') || lower.includes('.conflict-') || lower.startsWith('_seg_')) {
+    return true;
+  }
   return false;
 }
 
@@ -146,6 +149,19 @@ function mapChangedPathToWsEvent(
         ? `${eventType}:${projectId}:${episodeId ?? 'ep01'}`
         : `${eventType}:${projectId}:${episodeId ?? ''}:${sceneId ?? ''}:${projectSubPath}`,
   };
+}
+
+let activeSyncHubHandle: SyncHubHandle | null = null;
+
+/**
+ * Runs a multi-file filesystem mutation (e.g. a cross-PC Drive pull or clone) with the Chokidar
+ * watcher paused when a live SyncHub is active, falling back to a direct call in unit tests.
+ */
+export async function runWithPausedSyncWatcher<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeSyncHubHandle) {
+    return activeSyncHubHandle.withPausedWatcher(fn);
+  }
+  return fn();
 }
 
 export function startSyncHub(ctx: ServerContext): SyncHubHandle {
@@ -272,6 +288,9 @@ export function startSyncHub(ctx: ServerContext): SyncHubHandle {
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    if (activeSyncHubHandle === handle) {
+      activeSyncHubHandle = null;
+    }
     clearPendingTimers();
     await activeWatcher.close().catch(() => undefined);
   };
@@ -280,7 +299,7 @@ export function startSyncHub(ctx: ServerContext): SyncHubHandle {
     void close();
   });
 
-  return {
+  const handle: SyncHubHandle = {
     get watcher(): FSWatcher {
       return activeWatcher;
     },
@@ -288,4 +307,6 @@ export function startSyncHub(ctx: ServerContext): SyncHubHandle {
     withPausedWatcher,
     close,
   };
+  activeSyncHubHandle = handle;
+  return handle;
 }
