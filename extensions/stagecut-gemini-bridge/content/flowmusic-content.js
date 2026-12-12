@@ -31,6 +31,7 @@
   let activeMusicJobCount = 0;
   const seenPassiveAudioUrls = new Set();
   let passiveBaselineReady = false;
+  let activeSlotLease = null;
 
   function sleep(ms) {
     return new Promise((resolve) => {
@@ -441,6 +442,7 @@
           safeSendRuntimeMessage({
             type: 'ext:passive_media',
             connector: 'flow_music',
+            leaseId: (activeSlotLease && activeSlotLease.leaseId) || '',
             tabUrl: location.href,
             ...packed
           });
@@ -457,6 +459,12 @@
 
   function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
+
+    if (message.type === 'ext:active_slot_update') {
+      activeSlotLease = message.lease || null;
+      sendResponse({ ok: true });
+      return false;
+    }
 
     if (message.type === 'ext:ping' || message.type === 'ext:check_state') {
       sendResponse(checkFlowMusicState());

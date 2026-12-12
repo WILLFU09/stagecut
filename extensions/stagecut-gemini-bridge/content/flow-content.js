@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const FLOW_SCRIPT_VERSION = '2.4.3';
+  const FLOW_SCRIPT_VERSION = '2.5.0';
   if (globalThis.__stagecutFlowContentVersion === FLOW_SCRIPT_VERSION) {
     return;
   }
@@ -14,6 +14,7 @@
   }
   globalThis.__stagecutFlowContentVersion = FLOW_SCRIPT_VERSION;
 
+  const BINARY_CHUNK_BYTES = 4 * 1024 * 1024;
   let activeFlowJobCount = 0;
   let activeDriveSuppressCount = 0;
   const seenPassiveMediaUrls = new Set();
@@ -21,6 +22,150 @@
   let passiveBaselineReady = false;
   let passiveObserver = null;
   let lateVideo = null;
+  let activeSlotLease = null;
+  let pendingManualSubmissions = []; // Array<{ leaseId: string, submittedAt: number }>
+  let manualSubmitListenersInstalled = false;
+  let onManualSubmitClickRef = null;
+  let onManualSubmitKeydownRef = null;
+
+  function renderSlotHudPill() {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
+      return;
+    }
+    try {
+      let hud = document.getElementById('stagecut-slot-hud');
+      if (!activeSlotLease) {
+        if (hud && hud.parentNode) hud.parentNode.removeChild(hud);
+        return;
+      }
+      if (!hud) {
+        hud = document.createElement('div');
+        hud.id = 'stagecut-slot-hud';
+        hud.setAttribute('role', 'status');
+        hud.style.cssText =
+          'position:fixed;top:12px;right:16px;z-index:2147483640;pointer-events:none;' +
+          'background:rgba(15,23,42,0.88);color:#f8fafc;border:1px solid rgba(56,189,248,0.45);' +
+          'border-radius:999px;padding:5px 12px;font:500 12px/1.3 system-ui,-apple-system,sans-serif;' +
+          'box-shadow:0 4px 16px rgba(0,0,0,0.28);backdrop-filter:blur(8px);max-width:340px;' +
+          'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        document.body.appendChild(hud);
+      }
+      const label =
+        activeSlotLease.label ||
+        activeSlotLease.shotId ||
+        activeSlotLease.targetEntityId ||
+        activeSlotLease.targetRole;
+      hud.textContent = `StageCut 接片中 · ${label}`;
+    } catch {
+      // Ignore HUD render issues in headless/minimal DOM environments
+    }
+  }
+
+  function recordManualSubmitEpoch() {
+    if (activeDriveSuppressCount > 0 || activeFlowJobCount > 0) return;
+    const now = Date.now();
+    pendingManualSubmissions = pendingManualSubmissions
+      .filter((entry) => now - entry.submittedAt <= 8 * 60_000)
+      .slice(-3);
+    pendingManualSubmissions.push({
+      leaseId: (activeSlotLease && activeSlotLease.leaseId) || '',
+      submittedAt: now
+    });
+  }
+
+  function resolvePassiveLeaseId() {
+    const now = Date.now();
+    pendingManualSubmissions = pendingManualSubmissions.filter(
+      (entry) => now - entry.submittedAt <= 8 * 60_000
+    );
+    if (pendingManualSubmissions.length > 0) {
+      const latest = pendingManualSubmissions[pendingManualSubmissions.length - 1];
+      if (latest && latest.leaseId) return latest.leaseId;
+    }
+    return (activeSlotLease && activeSlotLease.leaseId) || '';
+  }
+
+  function bytesToBase64(bytes) {
+    const step = 0x4000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += step) {
+      const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
+      parts.push(String.fromCharCode.apply(null, slice));
+    }
+    return btoa(parts.join(''));
+  }
+
+  /**
+   * Streams a page-scoped `blob:` media asset to the MV3 service worker in 4MB Base64 chunks
+   * over `chrome.runtime.connect` Port (Chrome MV3 Port.postMessage uses JSON, not Structured Clone).
+   */
+  async function streamBlobViaPort(params) {
+    const { url, kind, connector = 'flow', leaseId = '', fallbackMime = 'video/mp4', durationSec } = params;
+    if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.connect !== 'function') {
+      return false;
+    }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const mimeType = blob.type || fallbackMime;
+      const buffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const totalChunks = Math.max(1, Math.ceil(bytes.length / BINARY_CHUNK_BYTES));
+      const transferId = `bin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          try {
+            port.disconnect();
+          } catch {
+            // ignore disconnect error
+          }
+          resolve(ok);
+        };
+        const port = chrome.runtime.connect({ name: 'stagecut-binary-stream' });
+        const timer = setTimeout(() => finish(false), 45_000);
+        port.onMessage.addListener((reply) => {
+          if (reply && reply.transferId === transferId && reply.done) {
+            clearTimeout(timer);
+            finish(Boolean(reply.ok));
+          }
+        });
+        port.onDisconnect.addListener(() => {
+          clearTimeout(timer);
+          finish(false);
+        });
+        port.postMessage({
+          type: 'chunk_start',
+          transferId,
+          connector,
+          kind,
+          mimeType,
+          leaseId,
+          tabUrl: location.href,
+          durationSec,
+          totalChunks,
+          totalBytes: bytes.length
+        });
+        for (let idx = 0; idx < totalChunks; idx += 1) {
+          const start = idx * BINARY_CHUNK_BYTES;
+          const end = Math.min(bytes.length, start + BINARY_CHUNK_BYTES);
+          port.postMessage({
+            type: 'chunk_data',
+            transferId,
+            index: idx,
+            base64Chunk: bytesToBase64(bytes.subarray(start, end))
+          });
+        }
+        port.postMessage({ type: 'chunk_end', transferId });
+      });
+    } catch {
+      return false;
+    }
+  }
 
   function sendRuntimeMessageWithReply(payload) {
     return new Promise((resolve) => {
@@ -1905,6 +2050,44 @@
   }
 
   function installPassiveFlowSniffer() {
+    if (!manualSubmitListenersInstalled && typeof document.addEventListener === 'function') {
+      manualSubmitListenersInstalled = true;
+      onManualSubmitClickRef = (ev) => {
+        if (activeDriveSuppressCount > 0 || activeFlowJobCount > 0) return;
+        const snap = locateFlowComposerTargets(true, true);
+        const submitEl = snap._submitBtnEl;
+        if (!submitEl) return;
+        const target = ev.target;
+        const hit =
+          target === submitEl ||
+          (typeof submitEl.contains === 'function' && submitEl.contains(target)) ||
+          (typeof ev.composedPath === 'function' && ev.composedPath().includes(submitEl));
+        if (hit && !snap.submitDisabled) {
+          recordManualSubmitEpoch();
+        }
+      };
+      onManualSubmitKeydownRef = (ev) => {
+        if (activeDriveSuppressCount > 0 || activeFlowJobCount > 0) return;
+        if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
+        const resolved = resolveFlowPromptElement();
+        if (!resolved || !resolved.el) return;
+        const target = ev.target;
+        if (target === resolved.el || (typeof resolved.el.contains === 'function' && resolved.el.contains(target))) {
+          recordManualSubmitEpoch();
+        }
+      };
+      document.addEventListener('click', onManualSubmitClickRef, true);
+      document.addEventListener('keydown', onManualSubmitKeydownRef, true);
+    }
+
+    // Hydrate current active slot lease from service worker on page mount
+    void sendRuntimeMessageWithReply({ type: 'ext:get_active_slot' }).then((resp) => {
+      if (resp && resp.ok) {
+        activeSlotLease = resp.lease || null;
+        renderSlotHudPill();
+      }
+    });
+
     setTimeout(() => {
       for (const item of collectPageImages(180)) seenPassiveMediaUrls.add(item.src);
       for (const item of collectPageVideos()) seenPassiveMediaUrls.add(item.src);
@@ -1913,21 +2096,84 @@
 
     let debounceTimer = null;
     passiveObserver = new MutationObserver(() => {
-      if (!lateVideo || !passiveBaselineReady || activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
+      if (!passiveBaselineReady || activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
         if (activeFlowJobCount > 0 || activeDriveSuppressCount > 0) return;
         void (async () => {
-          const target = lateVideo;
-          if (!target) return;
-          const newVids = collectPageVideos().filter(item => !target.baselineSet.has(item.src));
-          if (!newVids.length) return;
-          lateVideo = null;
-          const packedVids = await packageVideoItems(newVids, 2);
-          await deliverCollectedVideo({ type: 'ext:flow_video_done', requestId: target.requestId,
-            ok: true, tabUrl: location.href, ...packedVids });
+          // 1. Late-arriving video for an explicit timed-out RPC job stays strictly pinned to its requestId
+          if (lateVideo) {
+            const target = lateVideo;
+            const newVids = collectPageVideos().filter((item) => !target.baselineSet.has(item.src));
+            if (newVids.length > 0) {
+              lateVideo = null;
+              const packedVids = await packageVideoItems(newVids, 2);
+              await deliverCollectedVideo({
+                type: 'ext:flow_video_done',
+                requestId: target.requestId,
+                ok: true,
+                tabUrl: location.href,
+                ...packedVids
+              });
+            }
+            return;
+          }
 
+          // 2. General v2.5.0 Passive Auto-Catch (manual tweaks / manual -> clicks / light dispatch)
+          const freshImages = collectPageImages(180).filter(
+            (item) => !seenPassiveMediaUrls.has(item.src) && !knownReferenceMediaUrls.has(item.src)
+          );
+          const freshVideos = collectPageVideos().filter(
+            (item) => !seenPassiveMediaUrls.has(item.src)
+          );
+          if (freshImages.length === 0 && freshVideos.length === 0) return;
+
+          const leaseId = resolvePassiveLeaseId();
+
+          // Stream blob: videos in 4MB Base64 chunks over Port; send HTTPS video URLs via passive_media
+          const httpsVideos = [];
+          for (const vid of freshVideos.slice(0, 3)) {
+            seenPassiveMediaUrls.add(vid.src);
+            if (vid.src.startsWith('blob:')) {
+              const streamed = await streamBlobViaPort({
+                url: vid.src,
+                kind: 'video',
+                connector: 'flow',
+                leaseId,
+                fallbackMime: 'video/mp4',
+                durationSec: vid.durationSec
+              });
+              if (!streamed) {
+                httpsVideos.push(vid);
+              }
+            } else {
+              httpsVideos.push(vid);
+            }
+          }
+
+          const packedImgs = freshImages.length > 0
+            ? await packageImageItems(freshImages.slice(0, 6), 6)
+            : { inlineImages: [], imageUrls: [] };
+          const packedVids = httpsVideos.length > 0
+            ? await packageVideoItems(httpsVideos, 3)
+            : { inlineVideos: [], videoUrls: [] };
+
+          const totalRemaining =
+            packedImgs.inlineImages.length +
+            packedImgs.imageUrls.length +
+            packedVids.inlineVideos.length +
+            packedVids.videoUrls.length;
+          if (totalRemaining > 0) {
+            safeSendRuntimeMessage({
+              type: 'ext:passive_media',
+              connector: 'flow',
+              leaseId,
+              tabUrl: location.href,
+              ...packedImgs,
+              ...packedVids
+            });
+          }
         })();
       }, 2200);
     });
@@ -2227,6 +2473,13 @@
   function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
 
+    if (message.type === 'ext:active_slot_update') {
+      activeSlotLease = message.lease || null;
+      renderSlotHudPill();
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (message.type === 'ext:ping' || message.type === 'ext:check_state') {
       const ui = locateFlowComposerTargets();
       sendResponse({
@@ -2397,6 +2650,17 @@
 
   globalThis.__stagecutFlowCleanup = () => {
     teardownSubmitProbe();
+    if (manualSubmitListenersInstalled && typeof document.removeEventListener === 'function') {
+      if (onManualSubmitClickRef) document.removeEventListener('click', onManualSubmitClickRef, true);
+      if (onManualSubmitKeydownRef) document.removeEventListener('keydown', onManualSubmitKeydownRef, true);
+      manualSubmitListenersInstalled = false;
+    }
+    try {
+      const hud = typeof document !== 'undefined' && document.getElementById('stagecut-slot-hud');
+      if (hud && hud.parentNode) hud.parentNode.removeChild(hud);
+    } catch {
+      // ignore
+    }
     chrome.runtime.onMessage.removeListener(onRuntimeMessage);
     if (passiveObserver) {
       passiveObserver.disconnect();

@@ -1,6 +1,6 @@
 'use strict';
 
-const EXTENSION_VERSION = '2.4.3';
+const EXTENSION_VERSION = '2.5.0';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:3210/ws?role=gemini-bridge';
 const FALLBACK_WS_URL = 'ws://localhost:3210/ws?role=gemini-bridge';
 const KEEPALIVE_ALARM_NAME = 'stagecut-keepalive';
@@ -8,13 +8,17 @@ const RECONNECT_ALARM_NAME = 'stagecut-reconnect';
 const STORAGE_SETTINGS_KEY = 'stagecut_bridge_settings';
 const STORAGE_STATE_KEY = 'stagecut_bridge_state';
 const STORAGE_ACTIVITY_KEY = 'stagecut_bridge_activity';
+const STORAGE_ACTIVE_SLOT_KEY = 'stagecut_active_slot';
 
 const CONNECTOR_DEFAULTS = {
   flow: 'https://flow.google.com/',
   flow_music: 'https://www.flowmusic.app/?utm_source=flow',
   gemini: 'https://gemini.google.com/app',
-  colab: 'https://colab.research.google.com/'
+  colab: 'https://colab.research.google.com/',
+  notebooklm: 'https://notebooklm.google.com/'
 };
+
+let activeSlotLeaseCache = null;
 
 let ws = null;
 let connectPromise = null;
@@ -192,6 +196,8 @@ async function getBridgeState() {
     colabReady: Boolean(stored.colabReady),
     colabActiveUrl: typeof stored.colabActiveUrl === 'string' ? stored.colabActiveUrl : '',
     colabRuntimeState: typeof stored.colabRuntimeState === 'string' ? stored.colabRuntimeState : 'idle',
+    notebookLmTabOpen: Boolean(stored.notebookLmTabOpen),
+    notebookLmReady: Boolean(stored.notebookLmReady),
     busy: Boolean(stored.busy),
     activeRequestId: typeof stored.activeRequestId === 'string' ? stored.activeRequestId : '',
     lastError: typeof stored.lastError === 'string' ? stored.lastError : '',
@@ -260,7 +266,7 @@ function ensureGeminiScriptInjected(tabId) {
 }
 
 function ensureFlowScriptInjected(tabId) {
-  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.4.3');
+  return ensureScriptInjected(tabId, 'content/flow-content.js', '2.5.0');
 }
 
 function ensureFlowMusicScriptInjected(tabId) {
@@ -269,6 +275,14 @@ function ensureFlowMusicScriptInjected(tabId) {
 
 function ensureColabScriptInjected(tabId) {
   return ensureScriptInjected(tabId, 'content/colab-content.js');
+}
+
+function ensureNotebookLmScriptInjected(tabId) {
+  return ensureScriptInjected(tabId, 'content/notebooklm-content.js', '2.5.0');
+}
+
+async function queryNotebookLmTabs() {
+  return (await chrome.tabs.query({ url: 'https://notebooklm.google.com/*' })) || [];
 }
 
 async function queryFlowTabs() {
@@ -338,7 +352,7 @@ async function inspectAllConnectors() {
     flowActiveUrl = primaryFlow.url || CONNECTOR_DEFAULTS.flow;
     if (typeof primaryFlow.id === 'number') {
       let fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
-      if ((!fState || fState.scriptVersion !== '2.4.3') && primaryFlow.status === 'complete') {
+      if ((!fState || fState.scriptVersion !== '2.5.0') && primaryFlow.status === 'complete') {
         await ensureFlowScriptInjected(primaryFlow.id);
         fState = await sendTabMessageAsync(primaryFlow.id, { type: 'ext:check_state' });
       }
@@ -388,6 +402,23 @@ async function inspectAllConnectors() {
     }
   }
 
+  // 5. NotebookLM
+  const notebookTabs = await queryNotebookLmTabs();
+  let notebookLmTabOpen = false;
+  let notebookLmReady = false;
+  if (notebookTabs.length > 0) {
+    notebookLmTabOpen = true;
+    const primaryNb = notebookTabs.find((t) => t.active) || notebookTabs[0];
+    if (typeof primaryNb.id === 'number') {
+      let nState = await sendTabMessageAsync(primaryNb.id, { type: 'ext:check_state' });
+      if ((!nState || nState.scriptVersion !== '2.5.0') && primaryNb.status === 'complete') {
+        await ensureNotebookLmScriptInjected(primaryNb.id);
+        nState = await sendTabMessageAsync(primaryNb.id, { type: 'ext:check_state' });
+      }
+      notebookLmReady = nState && typeof nState.ready === 'boolean' ? nState.ready : true;
+    }
+  }
+
   return {
     geminiTabOpen,
     geminiLoggedIn,
@@ -401,7 +432,9 @@ async function inspectAllConnectors() {
     colabTabOpen,
     colabReady,
     colabActiveUrl,
-    colabRuntimeState
+    colabRuntimeState,
+    notebookLmTabOpen,
+    notebookLmReady
   };
 }
 
@@ -428,6 +461,8 @@ async function buildAndPushState(eventType = 'bridge:state_update') {
     colabReady: state.colabReady,
     colabActiveUrl: state.colabActiveUrl || undefined,
     colabRuntimeState: state.colabRuntimeState || 'idle',
+    notebookLmTabOpen: state.notebookLmTabOpen,
+    notebookLmReady: state.notebookLmReady,
     lastError: state.lastError || ''
   });
   return state;
@@ -1265,7 +1300,22 @@ async function driveFlowTabViaComputerUse(tabId, opts) {
     if (/Another debugger is already attached/i.test(msg)) {
       attachedDebugger = true;
     } else {
-      throw new Error(`CDP 真鼠键驱动附加失败（请在 chrome://extensions 刷新一次扩展以生效 debugger 权限）：${msg}`);
+      // v2.5.0 Light Dispatch fallback: fill prompt + attach refs via pure DOM without failing!
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        await sendTabMessageAsync(tabId, { type: 'ext:attach_flow_files', attachments }).catch(() => {});
+      }
+      const domFill = await sendTabMessageAsync(tabId, {
+        type: 'ext:ensure_flow_prompt_filled',
+        prompt
+      }).catch(() => null);
+      return {
+        ok: true,
+        submitted: false,
+        injected: Boolean(domFill && domFill.filled),
+        baselineImageUrls: (domFill && domFill.baselineImageUrls) || [],
+        baselineVideoUrls: (domFill && domFill.baselineVideoUrls) || [],
+        message: '已进入轻派发模式填入提示词与参考图，请在 Flow 页面确认参数后点 →，出图/出片将自动回流至当前槽位。'
+      };
     }
   }
 
@@ -2130,6 +2180,12 @@ async function handleServerMessage(rawText) {
     case 'server:pull_page_assets':
       await handlePullPageAssetsCommand(msg);
       return;
+    case 'server:active_slot':
+      await handleActiveSlotUpdate(msg.lease || null);
+      return;
+    case 'server:notebooklm_ask':
+      await handleNotebookLmAskCommand(msg);
+      return;
     default:
       return;
   }
@@ -2358,6 +2414,7 @@ function isTrackedExternalUrl(url) {
   if (typeof url !== 'string') return false;
   return (
     url.startsWith('https://gemini.google.com/') ||
+    url.startsWith('https://notebooklm.google.com/') ||
     url.includes('flow.google.com') ||
     url.includes('labs.google/fx/tools/flow') ||
     url.includes('flowmusic.app') ||
@@ -2629,26 +2686,116 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'ext:passive_media') {
-    if (message.connector === 'flow') {
-      sendResponse({ ok: false, error: '请从目标镜头吸取所选视频。' });
-      return false;
-    }
+  if (message.type === 'ext:get_active_slot') {
     void (async () => {
-      const hydrated = await hydrateMediaPackToBase64(message);
+      const lease = await getStoredActiveSlotLease();
+      sendResponse({ ok: true, lease });
+    })();
+    return true;
+  }
+
+  if (message.type === 'ext:passive_media') {
+    void (async () => {
+      const connector = message.connector || 'flow';
+      const storedLease = await getStoredActiveSlotLease();
+      const leaseId =
+        (typeof message.leaseId === 'string' && message.leaseId.trim()) ||
+        (storedLease && storedLease.leaseId) ||
+        '';
+      await ensureWebSocketConnected();
+
+      // Stream videos directly via binary HTTP POST to avoid large Base64 WS JSON spikes
+      const remainingInlineVideos = [];
+      const remainingVideoUrls = [];
+      let streamedVideos = 0;
+
+      if (activeStudio && activeStudio.origin) {
+        if (Array.isArray(message.videoUrls)) {
+          for (const vidItem of message.videoUrls) {
+            const url = typeof vidItem === 'string' ? vidItem : vidItem && vidItem.url;
+            if (!url) continue;
+            try {
+              const res = await fetch(url, { credentials: 'include' });
+              if (res.ok) {
+                const mimeType = (res.headers.get('content-type') || 'video/mp4').split(';')[0].trim();
+                const bytes = new Uint8Array(await res.arrayBuffer());
+                const posted = await postBinaryToStudio(bytes, {
+                  connector,
+                  kind: 'video',
+                  mimeType,
+                  leaseId,
+                  tabUrl: message.tabUrl,
+                  durationSec: typeof vidItem === 'object' && vidItem ? vidItem.durationSec : undefined
+                });
+                if (posted) {
+                  streamedVideos += 1;
+                  continue;
+                }
+              }
+            } catch {
+              // Fall back to WS hydration below
+            }
+            remainingVideoUrls.push(vidItem);
+          }
+        }
+        if (Array.isArray(message.inlineVideos)) {
+          for (const vid of message.inlineVideos) {
+            if (!vid || !vid.dataBase64) continue;
+            try {
+              const bytes = decodeBase64ToBytes(vid.dataBase64);
+              const posted = await postBinaryToStudio(bytes, {
+                connector,
+                kind: 'video',
+                mimeType: vid.mimeType || 'video/mp4',
+                leaseId,
+                tabUrl: message.tabUrl,
+                durationSec: vid.durationSec
+              });
+              if (posted) {
+                streamedVideos += 1;
+                continue;
+              }
+            } catch {
+              // Fall back to WS below
+            }
+            remainingInlineVideos.push(vid);
+          }
+        }
+      } else {
+        if (Array.isArray(message.videoUrls)) remainingVideoUrls.push(...message.videoUrls);
+        if (Array.isArray(message.inlineVideos)) remainingInlineVideos.push(...message.inlineVideos);
+      }
+
+      const hydrated = await hydrateMediaPackToBase64({
+        inlineImages: message.inlineImages,
+        imageUrls: message.imageUrls,
+        inlineVideos: remainingInlineVideos,
+        videoUrls: remainingVideoUrls,
+        inlineTracks: message.inlineTracks,
+        trackUrls: message.trackUrls
+      });
       const total =
-        hydrated.imagesBase64.length + hydrated.videosBase64.length + hydrated.tracksBase64.length;
+        streamedVideos +
+        hydrated.imagesBase64.length +
+        hydrated.videosBase64.length +
+        hydrated.tracksBase64.length;
       if (total > 0) {
-        await appendActivity(`自动捕获 ${message.connector || 'flow'} 新媒体 (${total})`);
-        await ensureWebSocketConnected();
+        await appendActivity(`自动捕获 ${connector} 新媒体 (${total})`);
+      }
+      if (
+        hydrated.imagesBase64.length > 0 ||
+        hydrated.videosBase64.length > 0 ||
+        hydrated.tracksBase64.length > 0
+      ) {
         sendWsJson({
           type: 'bridge:passive_media_captured',
-          connector: message.connector || 'flow',
+          connector,
+          leaseId,
           tabUrl: message.tabUrl,
           ...hydrated
         });
       }
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, streamedVideos });
     })();
     return true;
   }
@@ -2746,8 +2893,230 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
+function decodeBase64ToBytes(rawBase64) {
+  const clean = String(rawBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!clean) return new Uint8Array(0);
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Reassembles ordered Base64 string slices streamed over a Chrome MV3 Port into a contiguous Uint8Array.
+ */
+function reassembleBase64Chunks(chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return new Uint8Array(0);
+  const parts = [];
+  let totalLength = 0;
+  for (const slice of chunks) {
+    const bytes = decodeBase64ToBytes(slice);
+    parts.push(bytes);
+    totalLength += bytes.length;
+  }
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of parts) {
+    merged.set(part, offset);
+    offset += part.length;
+  }
+  return merged;
+}
+
+async function getStoredActiveSlotLease() {
+  if (activeSlotLeaseCache !== null) return activeSlotLeaseCache;
+  try {
+    const data = await chrome.storage.session.get(STORAGE_ACTIVE_SLOT_KEY);
+    activeSlotLeaseCache = data[STORAGE_ACTIVE_SLOT_KEY] || null;
+  } catch {
+    activeSlotLeaseCache = null;
+  }
+  return activeSlotLeaseCache;
+}
+
+async function handleActiveSlotUpdate(lease) {
+  activeSlotLeaseCache = lease || null;
+  try {
+    await chrome.storage.session.set({ [STORAGE_ACTIVE_SLOT_KEY]: activeSlotLeaseCache });
+  } catch {
+    // ignore storage failure in minimal test harnesses
+  }
+  const flowTabs = await queryFlowTabs().catch(() => []);
+  const musicTabs = await queryFlowMusicTabs().catch(() => []);
+  for (const tab of [...flowTabs, ...musicTabs]) {
+    if (tab && typeof tab.id === 'number') {
+      await sendTabMessageAsync(tab.id, { type: 'ext:active_slot_update', lease: activeSlotLeaseCache });
+    }
+  }
+}
+
+async function postBinaryToStudio(bytes, meta = {}) {
+  if (!activeStudio || !activeStudio.origin || !bytes || bytes.length === 0) return false;
+  try {
+    const mimeType = meta.mimeType || 'application/octet-stream';
+    const headers = {
+      'Content-Type': mimeType,
+      'X-StageCut-Connector': meta.connector || 'flow',
+      'X-StageCut-Kind': meta.kind || 'video',
+      'X-StageCut-Root': encodeURIComponent(activeStudio.dataRoot || '')
+    };
+    if (meta.leaseId) headers['X-StageCut-Lease-Id'] = String(meta.leaseId);
+    if (meta.fileName) headers['X-StageCut-FileName'] = encodeURIComponent(String(meta.fileName));
+    if (meta.tabUrl) headers['X-StageCut-Tab-Url'] = encodeURIComponent(String(meta.tabUrl));
+    if (typeof meta.durationSec === 'number' && Number.isFinite(meta.durationSec)) {
+      headers['X-StageCut-Duration-Sec'] = String(meta.durationSec);
+    }
+    const body = typeof Blob === 'function' ? new Blob([bytes], { type: mimeType }) : bytes;
+    const res = await fetch(`${activeStudio.origin}/api/connectors/ingest-binary`, {
+      method: 'POST',
+      headers,
+      body
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function handleNotebookLmAskCommand(cmd) {
+  const { requestId, notebookUrl, question } = cmd;
+  if (!requestId) return;
+  try {
+    const targetUrl =
+      typeof notebookUrl === 'string' && notebookUrl.startsWith('https://notebooklm.google.com/')
+        ? notebookUrl.trim()
+        : CONNECTOR_DEFAULTS.notebooklm;
+    const existing = await queryNotebookLmTabs();
+    const exactNorm = normalizeUrlForCompare(targetUrl);
+    let tab =
+      existing.find((t) => normalizeUrlForCompare(t.url) === exactNorm) ||
+      existing.find((t) => (t.url || '').includes('/notebook/')) ||
+      existing[0] ||
+      null;
+    if (tab && typeof tab.id === 'number') {
+      const updateProps = { active: true };
+      if (targetUrl.includes('/notebook/') && normalizeUrlForCompare(tab.url) !== exactNorm) {
+        updateProps.url = targetUrl;
+      }
+      await chrome.tabs.update(tab.id, updateProps);
+      await focusBrowserWindow(tab.windowId);
+      tab = (await waitForTabComplete(tab.id, 15000)) || tab;
+    } else {
+      tab = await chrome.tabs.create({ url: targetUrl, active: true });
+      await focusBrowserWindow(tab.windowId);
+      tab = (await waitForTabComplete(tab.id, 15000)) || tab;
+    }
+    if (!tab || typeof tab.id !== 'number') {
+      throw new Error('无法打开 NotebookLM 标签页');
+    }
+    const ping = await ensureNotebookLmScriptInjected(tab.id);
+    if (!ping || !ping.ok) {
+      throw new Error('无法注入 NotebookLM 内容脚本，请刷新扩展后重试。');
+    }
+    const reply = await sendTabMessageAsync(tab.id, {
+      type: 'ext:notebooklm_ask',
+      requestId,
+      question
+    });
+    await ensureWebSocketConnected();
+    if (!reply || reply.ok === false) {
+      sendWsJson({
+        type: 'bridge:notebooklm_done',
+        requestId,
+        ok: false,
+        error: (reply && reply.error) || 'NotebookLM 未返回有效回答'
+      });
+      return;
+    }
+    await appendActivity(`NotebookLM 返回引用考据 (${(reply.citations || []).length} 条引用)`);
+    sendWsJson({
+      type: 'bridge:notebooklm_done',
+      requestId,
+      ok: true,
+      markdown: reply.markdown || '',
+      citations: Array.isArray(reply.citations) ? reply.citations : [],
+      tabUrl: reply.tabUrl || tab.url
+    });
+    await buildAndPushState('bridge:state_update');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await ensureWebSocketConnected();
+    sendWsJson({
+      type: 'bridge:notebooklm_done',
+      requestId,
+      ok: false,
+      error: msg
+    });
+  }
+}
+
+if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onConnect) {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || port.name !== 'stagecut-binary-stream') return;
+    const transfers = new Map();
+    port.onMessage.addListener((msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'chunk_start' && msg.transferId) {
+        transfers.set(msg.transferId, {
+          meta: msg,
+          chunks: new Array(Math.max(1, Number(msg.totalChunks) || 1)).fill('')
+        });
+        return;
+      }
+      if (msg.type === 'chunk_data' && msg.transferId) {
+        const state = transfers.get(msg.transferId);
+        if (state && typeof msg.index === 'number' && msg.index >= 0) {
+          state.chunks[msg.index] = String(msg.base64Chunk || '');
+        }
+        return;
+      }
+      if (msg.type === 'chunk_end' && msg.transferId) {
+        const state = transfers.get(msg.transferId);
+        transfers.delete(msg.transferId);
+        void (async () => {
+          let ok = false;
+          try {
+            if (state) {
+              await ensureWebSocketConnected();
+              const merged = reassembleBase64Chunks(state.chunks);
+              const storedLease = await getStoredActiveSlotLease();
+              const leaseId =
+                (typeof state.meta.leaseId === 'string' && state.meta.leaseId.trim()) ||
+                (storedLease && storedLease.leaseId) ||
+                '';
+              ok = await postBinaryToStudio(merged, {
+                connector: state.meta.connector || 'flow',
+                kind: state.meta.kind || 'video',
+                mimeType: state.meta.mimeType || 'video/mp4',
+                leaseId,
+                tabUrl: state.meta.tabUrl,
+                durationSec: state.meta.durationSec
+              });
+              if (ok) {
+                await appendActivity(`分块流式回传 ${state.meta.connector || 'flow'} 视频 (${(merged.length / (1024 * 1024)).toFixed(1)} MB)`);
+              }
+            }
+          } catch {
+            ok = false;
+          }
+          try {
+            port.postMessage({ transferId: msg.transferId, done: true, ok });
+          } catch {
+            // port may already be closed
+          }
+        })();
+      }
+    });
+  });
+}
+
 globalThis.__stagecutSwExports = {
-  driveFlowTabViaComputerUse
+  EXTENSION_VERSION,
+  driveFlowTabViaComputerUse,
+  reassembleBase64Chunks,
+  handleActiveSlotUpdate
 };
 
 if (!globalThis.__STAGECUT_TEST_NO_BOOTSTRAP) {
