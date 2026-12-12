@@ -66,6 +66,7 @@ export interface DirectorDeskV3Props {
   driveSyncStatus: GoogleDriveSyncStatus | null;
   driveSyncBusy: boolean;
   rightPanelOpen: boolean;
+  onCenterModeChange?: (mode: CenterStageViewMode) => void;
   onSelectGate: (gate: ProducerGateId) => void;
   onSelectShot: (shotId: string) => void;
   onFocusSlot: (target: ActiveSlotFocusTarget) => void;
@@ -108,6 +109,7 @@ export const DirectorDeskV3: React.FC<DirectorDeskV3Props> = ({
   driveSyncStatus,
   driveSyncBusy,
   rightPanelOpen,
+  onCenterModeChange,
   onSelectGate,
   onSelectShot,
   onFocusSlot,
@@ -149,11 +151,13 @@ export const DirectorDeskV3: React.FC<DirectorDeskV3Props> = ({
     if (activeGate === 'gate3_dailies') {
       setCenterMode('monitor');
       setLeftRailMode('shots');
+      onCenterModeChange?.('monitor');
     } else if (activeGate === 'gate2_animatic') {
       setCenterMode('overview');
       setLeftRailMode('assets');
+      onCenterModeChange?.('overview');
     }
-  }, [activeGate]);
+  }, [activeGate, onCenterModeChange]);
 
   // Cache stage layouts per scene so every shot card renders a real evaluateStage180Safety badge
   const [sceneLayouts, setSceneLayouts] = useState<Record<string, StageLayout>>({});
@@ -232,6 +236,7 @@ export const DirectorDeskV3: React.FC<DirectorDeskV3Props> = ({
       setCenterMode(nextMode);
       setLeftRailMode(nextMode === 'monitor' ? 'shots' : 'assets');
     });
+    onCenterModeChange?.(nextMode);
   };
 
   const handleSelectShotCard = (shot: ShotItem): void => {
@@ -249,6 +254,7 @@ export const DirectorDeskV3: React.FC<DirectorDeskV3Props> = ({
       setCenterMode('monitor');
       setLeftRailMode('shots');
     });
+    onCenterModeChange?.('monitor');
   };
 
   const isGate1View = activeGate === 'gate1_cast_sets';
@@ -257,7 +263,7 @@ export const DirectorDeskV3: React.FC<DirectorDeskV3Props> = ({
     <div
       className={`sc-v3-desk${isGate1View ? ' sc-v3-desk--no-left' : ''}${
         !rightPanelOpen ? ' sc-v3-desk--no-right' : ''
-      }`}
+      }${!isGate1View && centerMode === 'monitor' ? ' sc-v3-desk--monitor' : ''}`}
     >
       {/* Left Rail: Cast & Sets Crate ⇄ Compact Shot Rail (hidden in Gate 1 where full Bible is center) */}
       {!isGate1View ? (

@@ -521,11 +521,17 @@ export const ShotDualMonitor: React.FC<ShotDualMonitorProps> = ({
         <div className="sc-v3-dailies-stage">
           <div
             className={`sc-v3-dailies-frame${aspectSpec.aspectNum < 1 ? ' is-vertical' : ''}`}
-            style={{ aspectRatio: String(aspectSpec.aspectNum) }}
+            style={
+              {
+                aspectRatio: String(aspectSpec.aspectNum),
+                '--frame-aspect': String(aspectSpec.aspectNum),
+              } as React.CSSProperties
+            }
           >
             {slotKind === 'video' && activeCandidate && activeUrl ? (
               <video
                 key={activeCandidate.id}
+                className="sc-v3-dailies-frame__media"
                 src={activeUrl}
                 controls
                 playsInline
@@ -534,6 +540,8 @@ export const ShotDualMonitor: React.FC<ShotDualMonitorProps> = ({
             ) : activeUrl ? (
               <>
                 <img
+                  key={activeUrl}
+                  className="sc-v3-dailies-frame__media"
                   src={activeUrl}
                   alt={formatShotCode(shot.index)}
                   onClick={() => openKeyframeLightbox(activeCandidate?.id)}
@@ -659,7 +667,7 @@ export const ShotDualMonitor: React.FC<ShotDualMonitorProps> = ({
               ) : (
                 <Check size={14} strokeWidth={2.2} aria-hidden="true" />
               )}
-              <span>{isZh ? '✓ 过审定稿 Pass' : '✓ Pass'}</span>
+              <span>{isZh ? '过审定稿 Pass' : 'Pass'}</span>
             </button>
 
             <button
@@ -669,7 +677,7 @@ export const ShotDualMonitor: React.FC<ShotDualMonitorProps> = ({
               onClick={() => setRetakeComposerOpen((open) => !open)}
             >
               <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
-              <span>{isZh ? '↻ 局部重拍 Retake' : '↻ Retake'}</span>
+              <span>{isZh ? '局部重拍 Retake' : 'Retake'}</span>
             </button>
           </div>
         </div>

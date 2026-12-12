@@ -1124,7 +1124,8 @@ dialog::backdrop {
 }
 
 .sc-header--project {
-  padding-inline: clamp(14px, 2vw, 38px);
+  padding-inline: clamp(12px, 1.4vw, 24px);
+  gap: 10px;
 }
 
 .sc-header__left, .sc-header__right, .sc-header__nav {
@@ -1133,8 +1134,8 @@ dialog::backdrop {
   align-items: center;
 }
 
-.sc-header__left { gap: 8px; }
-.sc-header__right { justify-content: flex-end; gap: 6px; }
+.sc-header__left { gap: 7px; flex-shrink: 0; }
+.sc-header__right { justify-content: flex-end; gap: 6px; flex-shrink: 0; }
 .sc-header__context {
   margin-left: 8px;
   padding-left: 16px;
@@ -1202,17 +1203,21 @@ dialog::backdrop {
 }
 
 .sc-header-select--project {
-  max-width: 180px;
-  min-width: 82px;
+  max-width: 176px;
+  min-width: 112px;
+  flex-shrink: 0;
 }
 
 .sc-header-select--episode {
   max-width: 96px;
   min-width: 72px;
+  flex-shrink: 0;
 }
 
 .sc-header-select--aspect {
-  max-width: 124px;
+  max-width: 120px;
+  min-width: 96px;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2473,18 +2478,52 @@ dialog.sc-zoom-dialog {
 .sc-header__nav--v3 {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .sc-gate-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px 5px;
   border-radius: var(--radius-pill);
   background: var(--bg-segmented);
   border: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.sc-gate-step__label--short {
+  display: none;
+}
+
+@media (max-width: 1600px) {
+  .sc-gate-step__label--full {
+    display: none;
+  }
+  .sc-gate-step__label--short {
+    display: inline;
+  }
+  .sc-gate-step {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1520px) {
+  .sc-header--project .sc-library-nav-btn > span {
+    display: none;
+  }
+  .sc-header--project .sc-library-nav-btn {
+    padding-inline: 8px;
+  }
+}
+
+.sc-views-menu {
+  position: relative;
+  flex-shrink: 0;
 }
 
 .sc-gate-stepper__sep {
@@ -2555,10 +2594,6 @@ dialog.sc-zoom-dialog {
 .sc-gate-step.is-active .sc-gate-step__num {
   background: var(--accent-primary);
   color: var(--on-accent);
-}
-
-.sc-views-menu {
-  position: relative;
 }
 
 .sc-views-menu__trigger {
@@ -2637,6 +2672,15 @@ dialog.sc-zoom-dialog {
 }
 
 @media (max-width: 1180px) {
+  .sc-header--project {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .sc-header__nav--v3 {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: center;
+  }
   .sc-gate-step {
     padding: 4px 8px;
     font-size: 12px;

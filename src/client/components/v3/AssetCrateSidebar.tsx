@@ -147,9 +147,10 @@ export const AssetCrateSidebar: React.FC<AssetCrateSidebarProps> = ({
             aria-selected={mode === 'assets'}
             className={`sc-v3-rail__tab${mode === 'assets' ? ' is-active' : ''}`}
             onClick={() => onChangeMode('assets')}
+            title={isZh ? '剧组资产箱（演员 / 场景 / 道具）' : 'Cast, Sets & Props'}
           >
-            <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>{isZh ? '剧组资产箱' : 'Cast & Sets'}</span>
+            <Users size={12} strokeWidth={1.85} aria-hidden="true" />
+            <span>{isZh ? '资产箱' : 'Cast'}</span>
             <span className="sc-v3-count sc-tabular">{totalAssets}</span>
           </button>
           <button
@@ -158,9 +159,10 @@ export const AssetCrateSidebar: React.FC<AssetCrateSidebarProps> = ({
             aria-selected={mode === 'shots'}
             className={`sc-v3-rail__tab${mode === 'shots' ? ' is-active' : ''}`}
             onClick={() => onChangeMode('shots')}
+            title={isZh ? '镜头列表' : 'Shot List'}
           >
-            <Film size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>{isZh ? '镜头列表' : 'Shots'}</span>
+            <Film size={12} strokeWidth={1.85} aria-hidden="true" />
+            <span>{isZh ? '镜头' : 'Shots'}</span>
             <span className="sc-v3-count sc-tabular">{shots.length}</span>
           </button>
         </div>
@@ -172,7 +174,7 @@ export const AssetCrateSidebar: React.FC<AssetCrateSidebarProps> = ({
             onClick={onOpenBibleEditor}
             title={isZh ? '进入定妆布景编辑完整母版' : 'Edit full Series Bible'}
           >
-            {isZh ? '定妆编辑' : 'Edit'}
+            {isZh ? '编辑' : 'Edit'}
           </button>
         ) : null}
       </div>

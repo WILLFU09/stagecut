@@ -122,6 +122,7 @@ const StudioShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('desk');
   const [activeGate, setActiveGate] = useState<ProducerGateId>('gate2_animatic');
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
+  const rightPanelUserOverrideRef = useRef<boolean | null>(null);
   const [activeSlotLease, setActiveSlotLease] = useState<ActiveSlotLease | null>(null);
   const [pendingLeaseDraft, setPendingLeaseDraft] = useState<ActiveSlotLeaseDraft | null>(null);
   const [catchPoolRevision, setCatchPoolRevision] = useState<number>(0);
@@ -359,7 +360,16 @@ const StudioShell: React.FC = () => {
 
       const sceneId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
       setFallbackSceneId(sceneId);
-      setActiveGate(deriveProducerGates(bibleData, sbData).recommendedGate);
+      const nextGate = deriveProducerGates(bibleData, sbData).recommendedGate;
+      setActiveGate(nextGate);
+      if (
+        nextGate === 'gate3_dailies' &&
+        rightPanelUserOverrideRef.current === null &&
+        typeof window !== 'undefined' &&
+        window.innerWidth <= 1560
+      ) {
+        setRightPanelOpen(false);
+      }
       await refreshFocusStatus(projectId);
     },
     [refreshFocusStatus],
@@ -1133,12 +1143,32 @@ const StudioShell: React.FC = () => {
         setActiveTab('desk');
         setActiveGate(nextGate);
       });
+      if (typeof window !== 'undefined' && window.innerWidth <= 1560) {
+        if (nextGate === 'gate3_dailies') {
+          setRightPanelOpen(false);
+        } else if (rightPanelUserOverrideRef.current !== false) {
+          setRightPanelOpen(true);
+        }
+      }
     },
     [],
   );
 
+  const handleDeskCenterModeChange = useCallback((mode: 'overview' | 'monitor') => {
+    if (typeof window === 'undefined' || window.innerWidth > 1560) return;
+    if (mode === 'monitor') {
+      setRightPanelOpen(false);
+    } else if (rightPanelUserOverrideRef.current !== false) {
+      setRightPanelOpen(true);
+    }
+  }, []);
+
+  const isV3DeskActive = Boolean(
+    bootstrap.status === 'ready' && activeProject && !showLibraryWall && activeTab === 'desk',
+  );
+
   return (
-    <div className="sc-app">
+    <div className={`sc-app${isV3DeskActive ? ' sc-app--v3-desk' : ''}`}>
       <HeaderBar
         projects={projects}
         activeProject={bootstrap.status === 'ready' ? activeProject : null}
@@ -1162,7 +1192,13 @@ const StudioShell: React.FC = () => {
         onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
         onSelectTab={handleSelectWorkspaceTab}
         onSelectGate={handleSelectGate}
-        onToggleRightPanel={() => setRightPanelOpen((open) => !open)}
+        onToggleRightPanel={() => {
+          setRightPanelOpen((open) => {
+            const next = !open;
+            rightPanelUserOverrideRef.current = next;
+            return next;
+          });
+        }}
         onClearFocusShot={() => void handleClearFocusShot()}
         onOpenNewProject={() => setNewProjOpen(true)}
         onOpenWorkshop={() => setWorkshopModalOpen(true)}
@@ -1176,7 +1212,9 @@ const StudioShell: React.FC = () => {
 
       <main
         key={showLibraryWall ? 'library' : 'workspace'}
-        className={`sc-main${activeProject && !showLibraryWall ? ' sc-main--workspace' : ''}`}
+        className={`sc-main${activeProject && !showLibraryWall ? ' sc-main--workspace' : ''}${
+          isV3DeskActive ? ' sc-main--v3-desk' : ''
+        }`}
       >
         {bootstrap.status !== 'ready' ? (
           <section className="sc-workspace-notice" role="status">
@@ -1222,7 +1260,7 @@ const StudioShell: React.FC = () => {
           />
         ) : (
         <div
-          className="sc-workspace-panel"
+          className={`sc-workspace-panel${isV3DeskActive ? ' sc-workspace-panel--v3' : ''}`}
           role={activeProject ? 'tabpanel' : undefined}
           id="sc-workspace-panel"
           aria-labelledby={activeProject ? `sc-workspace-${activeTab}` : undefined}
@@ -1277,6 +1315,7 @@ const StudioShell: React.FC = () => {
             driveSyncStatus={driveSyncStatus}
             driveSyncBusy={driveSyncBusy}
             rightPanelOpen={rightPanelOpen}
+            onCenterModeChange={handleDeskCenterModeChange}
             onSelectGate={handleSelectGate}
             onSelectShot={setSelectedShotId}
             onFocusSlot={handleFocusSlot}
@@ -1636,35 +1675,37 @@ const StudioShell: React.FC = () => {
           />
         ) : null}
 
-        {/* Persistent V1/A1/A2/A3 Multi-Track Timeline Dock (always mounted when a project is open) */}
+        {/* Persistent V1/A1/A2/A3 Multi-Track Timeline Dock (always mounted, cleanly in-flow below v3 stage) */}
         {activeProject ? (
-          <TimelineDock
-            projectId={activeProject.id}
-            episodeId={activeEpisodeId}
-            aspectRatio={activeProject.aspectRatio}
-            fps={activeProject.fps}
-            bible={bible}
-            storyboard={storyboard}
-            selectedShotId={selectedShotId}
-            onSelectShot={(shotId) => {
-              setSelectedShotId(shotId);
-              const target = storyboard?.shots.find((s) => s.id === shotId);
-              if (target) {
-                handleFocusSlot(
-                  activeGate === 'gate3_dailies'
-                    ? { kind: 'shot_video', shot: target }
-                    : { kind: 'shot_keyframe_a', shot: target, gate: 'gate2_animatic' },
-                );
-              }
-            }}
-            onOpenShotCabin={(shot) => {
-              setSelectedShotId(shot.id);
-              setCabinInitialTab('candidates');
-              setCabinShotId(shot.id);
-            }}
-            onSaveStoryboard={handleSaveStoryboard}
-            onNotify={showToast}
-          />
+          <div className={isV3DeskActive ? 'sc-v3-timeline-slot' : undefined}>
+            <TimelineDock
+              projectId={activeProject.id}
+              episodeId={activeEpisodeId}
+              aspectRatio={activeProject.aspectRatio}
+              fps={activeProject.fps}
+              bible={bible}
+              storyboard={storyboard}
+              selectedShotId={selectedShotId}
+              onSelectShot={(shotId) => {
+                setSelectedShotId(shotId);
+                const target = storyboard?.shots.find((s) => s.id === shotId);
+                if (target) {
+                  handleFocusSlot(
+                    activeGate === 'gate3_dailies'
+                      ? { kind: 'shot_video', shot: target }
+                      : { kind: 'shot_keyframe_a', shot: target, gate: 'gate2_animatic' },
+                  );
+                }
+              }}
+              onOpenShotCabin={(shot) => {
+                setSelectedShotId(shot.id);
+                setCabinInitialTab('candidates');
+                setCabinShotId(shot.id);
+              }}
+              onSaveStoryboard={handleSaveStoryboard}
+              onNotify={showToast}
+            />
+          </div>
         ) : null}
         </div>
         )}

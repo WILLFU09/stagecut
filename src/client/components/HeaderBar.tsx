@@ -399,8 +399,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     <span className="sc-gate-step__num" aria-hidden="true">
                       {gate.done ? <Check size={11} strokeWidth={2.5} /> : gate.index}
                     </span>
-                    <span className="sc-gate-step__label">
+                    <span className="sc-gate-step__label sc-gate-step__label--full">
                       {isZh ? gate.labelZh : gate.labelEn}
+                    </span>
+                    <span className="sc-gate-step__label sc-gate-step__label--short" aria-hidden="true">
+                      {gate.index === 1
+                        ? isZh
+                          ? '定妆布景'
+                          : 'Cast'
+                        : gate.index === 2
+                          ? isZh
+                            ? '有声故事板'
+                            : 'Animatic'
+                          : isZh
+                            ? '样片终审'
+                            : 'Dailies'}
                     </span>
                     {gate.done ? (
                       <Check size={12} strokeWidth={2.4} className="sc-gate-step__tick" aria-hidden="true" />
@@ -489,7 +502,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
       {/* Right: Focused Project Actions + Quiet System Controls */}
       <div className="sc-header__right">
-        {activeProject && focusedShotId ? (
+        {activeProject && focusedShotId && activeTab !== 'desk' ? (
           <span
             className="sc-focus-pill"
             title={

@@ -1,22 +1,116 @@
 /* ============================================================================
    StageCut v3 — A+C Single-Screen 3-Gate Director Workstation
-   Uses unified design tokens & Apple motion curves across Light & Dark themes
+   In-flow Viewport Shell: workspace scrolls independently above TimelineDock
    ============================================================================ */
+
+@media (min-width: 1121px) and (min-height: 700px) {
+  .sc-app--v3-desk {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .sc-app--v3-desk .sc-header {
+    flex-shrink: 0;
+  }
+
+  .sc-main--v3-desk {
+    flex: 1;
+    min-height: 0;
+    max-width: none;
+    overflow: hidden;
+    padding: 10px 16px 10px;
+    gap: 10px;
+  }
+
+  .sc-workspace-panel--v3 {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    gap: 10px;
+  }
+
+  .sc-workspace-panel--v3 > .sc-v3-desk {
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .sc-workspace-panel--v3 .sc-v3-rail {
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+  }
+
+  .sc-workspace-panel--v3 .sc-v3-center {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .sc-v3-timeline-slot {
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  .sc-v3-timeline-slot .sc-tl-dock {
+    position: static;
+    bottom: auto;
+    z-index: auto;
+  }
+
+  .sc-v3-timeline-slot .sc-tl-header {
+    padding: 6px 14px;
+    gap: 8px;
+  }
+
+  .sc-v3-timeline-slot .sc-tl-track-label {
+    min-height: 28px;
+    padding: 3px 8px;
+  }
+
+  .sc-v3-timeline-slot .sc-tl-lane {
+    min-height: 28px;
+  }
+
+  .sc-v3-timeline-slot .sc-tl-lane--video {
+    min-height: 44px;
+  }
+}
+
+.sc-app--v3-desk .sc-toast {
+  bottom: auto;
+  top: 68px;
+  transform: translate3d(-50%, -8px, 0) scale(0.97);
+}
+
+.sc-app--v3-desk .sc-toast[data-visible='true'] {
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
 
 .sc-v3-desk {
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr) 296px;
-  gap: 14px;
+  grid-template-columns: 256px minmax(0, 1fr) 288px;
+  gap: 12px;
   align-items: start;
   min-width: 0;
 }
 
+.sc-v3-desk--monitor {
+  grid-template-columns: 196px minmax(0, 1fr) 276px;
+}
+
 .sc-v3-desk--no-left {
-  grid-template-columns: minmax(0, 1fr) 296px;
+  grid-template-columns: minmax(0, 1fr) 288px;
 }
 
 .sc-v3-desk--no-right {
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: 256px minmax(0, 1fr);
+}
+
+.sc-v3-desk--monitor.sc-v3-desk--no-right {
+  grid-template-columns: 196px minmax(0, 1fr);
 }
 
 .sc-v3-desk--no-left.sc-v3-desk--no-right {
@@ -25,15 +119,25 @@
 
 @media (max-width: 1320px) {
   .sc-v3-desk {
-    grid-template-columns: 236px minmax(0, 1fr) 268px;
-    gap: 12px;
+    grid-template-columns: 232px minmax(0, 1fr) 264px;
+    gap: 10px;
+  }
+
+  .sc-v3-desk--monitor {
+    grid-template-columns: 184px minmax(0, 1fr) 260px;
+  }
+
+  .sc-v3-desk--monitor.sc-v3-desk--no-right {
+    grid-template-columns: 184px minmax(0, 1fr);
   }
 }
 
 @media (max-width: 1120px) {
   .sc-v3-desk,
+  .sc-v3-desk--monitor,
   .sc-v3-desk--no-left,
-  .sc-v3-desk--no-right {
+  .sc-v3-desk--no-right,
+  .sc-v3-desk--monitor.sc-v3-desk--no-right {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -83,19 +187,22 @@
   padding: 2px;
   border-radius: var(--radius-pill);
   background: var(--bg-segmented);
+  flex-shrink: 0;
 }
 
 .sc-v3-rail__tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
+  gap: 4px;
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color var(--dur-micro) var(--ease-out),
@@ -963,9 +1070,40 @@
 }
 
 .sc-v3-stage-embed {
-  min-height: 440px;
+  min-height: 400px;
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+/* Compact responsive overrides for DualScreenStage3D embedded inside Dual-Monitor pane */
+.sc-v3-stage-embed .sc-stage3d-shell {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  gap: 10px;
+}
+
+.sc-v3-stage-embed .sc-stage3d-viewports {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.sc-v3-stage-embed .sc-stage3d-pose-grid {
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 5px;
+}
+
+.sc-v3-stage-embed .sc-stage3d-pose-btn {
+  padding: 5px 6px;
+  font-size: 11px;
+}
+
+.sc-v3-stage-embed .sc-stage3d-control-grid,
+.sc-v3-stage-embed .sc-stage3d-inspector {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sc-v3-dailies-toolbar {
@@ -1037,29 +1175,33 @@
 .sc-v3-dailies-frame {
   position: relative;
   width: 100%;
-  max-height: 360px;
+  min-height: 180px;
+  max-height: 340px;
   border-radius: 10px;
   overflow: hidden;
   background: #0b0e14;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .sc-v3-dailies-frame.is-vertical {
-  width: auto;
-  height: 340px;
+  height: 320px;
+  width: min(100%, calc(320px * var(--frame-aspect, 0.5625)));
   max-width: 100%;
 }
 
-.sc-v3-dailies-frame img,
-.sc-v3-dailies-frame video {
+.sc-v3-dailies-frame__media {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
 }
 
-.sc-v3-dailies-frame img {
+.sc-v3-dailies-frame img.sc-v3-dailies-frame__media {
   cursor: zoom-in;
 }
 
@@ -1159,16 +1301,18 @@
 
 .sc-v3-cand-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(72px, 1fr));
   gap: 6px;
   min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
 }
 
 .sc-v3-cand-placeholder {
   grid-column: 1 / -1;
   display: grid;
   place-items: center;
-  min-height: 68px;
+  min-height: 76px;
   padding: 10px;
   border-radius: var(--radius-sm);
   border: 1px dashed var(--border-strong);
@@ -1180,13 +1324,14 @@
 .sc-v3-cand-tile {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px;
+  gap: 5px;
+  padding: 5px;
   border-radius: 10px;
   border: 1.5px solid var(--hairline);
   background: var(--surface-secondary);
   cursor: pointer;
   min-width: 0;
+  min-height: 78px;
   transition:
     border-color var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-apple-press);
@@ -1247,15 +1392,17 @@
 }
 
 .sc-v3-cand-tile__badge {
-  display: inline-block;
-  font-size: 10px;
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.35;
   font-weight: 650;
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: 5px;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sc-v3-cand-tile__badge--recommended {

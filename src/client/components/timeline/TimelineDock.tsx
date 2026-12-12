@@ -969,12 +969,14 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                   </div>
 
                   <div className="sc-tl-track-label">
-                    <span>{lang === 'zh' ? 'A3 · 配乐 BGM' : 'A3 · Score BGM'}</span>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      {lang === 'zh' ? 'A3 配乐' : 'A3 BGM'}
+                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
                       <button
                         type="button"
                         className="sc-btn sc-btn--ghost sc-btn--sm"
-                        style={{ padding: '2px 5px', fontSize: 10.5 }}
+                        style={{ padding: '2px 5px', fontSize: 10.5, whiteSpace: 'nowrap' }}
                         disabled={totalSec < MIN_MUTE_WINDOW_SEC}
                         title={
                           lang === 'zh'
