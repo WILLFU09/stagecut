@@ -91,6 +91,14 @@ export interface LocalComputeSettings {
   voiceCloneEnabled: boolean;
 }
 
+export type DriveSyncMode = 'drivefs' | 'gdrive_cli' | 'offline';
+
+export interface DriveRemoteProjectSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
 export interface GoogleDriveSyncStatus {
   available: boolean;
   driveRootDir: string;
@@ -98,6 +106,29 @@ export interface GoogleDriveSyncStatus {
   colabDrivePath?: string;
   existsOnDrive: boolean;
   lastSyncedAt?: string;
+  /** v3: projects found under the Drive studio root (cross-PC discovery). */
+  remoteProjects?: DriveRemoteProjectSummary[];
+  /** v3: which transport is active for this machine. */
+  syncMode?: DriveSyncMode;
+  /** v3: `updatedAt` of the shared `99_系统工程档案/sync_manifest.json`. */
+  manifestSyncedAt?: string;
+}
+
+/** v3: one file row in the cross-PC three-way sync manifest (keyed by POSIX project-relative path). */
+export interface DriveSyncFileEntry {
+  size: number;
+  mtimeMs: number;
+  sha1?: string;
+  machineId?: string;
+}
+
+/** v3: `99_系统工程档案/sync_manifest.json`, synced with the project so every PC sees the last agreed state. */
+export interface DriveSyncManifest {
+  schemaVersion: number;
+  projectId: string;
+  updatedAt: string;
+  machineId?: string;
+  files: Record<string, DriveSyncFileEntry>;
 }
 
 export interface GoogleDriveSyncResult {
@@ -297,6 +328,40 @@ export type ShotProductionStatus =
   | 'video_ready'
   | 'approved';
 
+export type DailiesReviewer = 'antigravity' | 'heuristic' | 'director';
+
+export type DailiesIssueCategory =
+  | 'identity'
+  | 'axis_180'
+  | 'wardrobe'
+  | 'prop'
+  | 'lighting'
+  | 'framing'
+  | 'motion_artifact';
+
+export interface CandidateDailiesIssue {
+  severity: 'info' | 'warning' | 'error';
+  category: DailiesIssueCategory;
+  message: string;
+  timestampSec?: number;
+}
+
+/** v3: per-candidate AI Dailies verdict rendered as `★ AI 首选` / `⚠ 穿帮提示`. */
+export interface CandidateDailiesReview {
+  score: number;
+  boneMatchScore?: number;
+  compositionScore?: number;
+  recommended: boolean;
+  passed: boolean;
+  warnings: string[];
+  summary: string;
+  issues?: CandidateDailiesIssue[];
+  recommendedTrimInSec?: number;
+  recommendedTrimOutSec?: number;
+  reviewedBy: DailiesReviewer;
+  reviewedAt: string;
+}
+
 export interface MediaCandidate {
   id: string;
   path: string;
@@ -306,6 +371,7 @@ export interface MediaCandidate {
   width?: number;
   height?: number;
   notes?: string;
+  dailiesReview?: CandidateDailiesReview;
 }
 
 export interface VideoCandidate {
@@ -318,6 +384,7 @@ export interface VideoCandidate {
   height?: number;
   hasEmbeddedAudio?: boolean;
   notes?: string;
+  dailiesReview?: CandidateDailiesReview;
 }
 
 export interface BgmCandidate {
@@ -413,7 +480,12 @@ export interface ShotItem {
   audioTracks: ShotAudioTracks;
   continuityAudit?: ContinuityAuditReport;
   status?: ShotProductionStatus;
+  /** v3 Gate 3: director verdict on the current takes. */
+  dailiesStatus?: ShotDailiesStatus;
+  retakeNote?: string;
 }
+
+export type ShotDailiesStatus = 'pending' | 'passed' | 'retake_requested';
 
 export interface Storyboard {
   schemaVersion: number;
@@ -653,12 +725,93 @@ export interface GeminiBridgeStatus {
   colabReady?: boolean;
   colabActiveUrl?: string;
   colabRuntimeState?: 'idle' | 'running' | 'completed' | 'error';
+  /** v3: NotebookLM tab (no public API; read-only citation digest bridge). */
+  notebookLmTabOpen?: boolean;
+  notebookLmReady?: boolean;
   connectors?: Record<ExternalConnectorId, ConnectorServiceStatus>;
   activeJobs?: ExternalConnectorJob[];
+  /** v3: the slot that passive Flow / download captures are routed into right now. */
+  activeSlotLease?: ActiveSlotLease | null;
   extensionDirPath: string;
   busy: boolean;
   lastError?: string;
   updatedAt: string;
+}
+
+// ============================================================================
+// StageCut v3 — Producer Gates, Active Slot Lease, Colab GPU Queue, Workspace Links
+// ============================================================================
+
+export type ProducerGateId = 'gate1_cast_sets' | 'gate2_animatic' | 'gate3_dailies';
+
+/**
+ * v3: the single "currently focused" Bible / shot slot. Passive captures (manual Flow
+ * clicks, Downloads auto-ingest) land only in the slot named by the live lease, so
+ * nothing pollutes another shot.
+ */
+export interface ActiveSlotLease {
+  leaseId: string;
+  projectId: string;
+  episodeId: string;
+  gate: ProducerGateId;
+  targetRole: CoachTargetRole;
+  targetEntityId?: string;
+  variantId?: string;
+  shotId?: string;
+  actionId?: string;
+  label?: string;
+  updatedAt: string;
+}
+
+export type ColabGpuOperator =
+  | 'voice_clone_batch'
+  | 'demucs_stems_batch'
+  | 'video_upscale_interp'
+  | 'color_match_batch';
+
+export type ColabQueueTaskStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface ColabQueueTask {
+  id: string;
+  operator: ColabGpuOperator;
+  status: ColabQueueTaskStatus;
+  projectId: string;
+  episodeId?: string;
+  shotIds: string[];
+  /** POSIX paths relative to `projects/<projectId>/`. */
+  inputRelativePaths: string[];
+  /** POSIX directory relative to `projects/<projectId>/`, e.g. `06_配音与环境音效/colab`. */
+  outputRelativeDir: string;
+  params?: Record<string, string | number | boolean>;
+  receiptRelativePaths?: string[];
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** v3: `99_系统工程档案/colab_queue.json`. */
+export interface ColabQueueFile {
+  schemaVersion: number;
+  projectId: string;
+  updatedAt: string;
+  tasks: ColabQueueTask[];
+}
+
+/** v3: `99_系统工程档案/workspace_links.json` (Google Docs / Sheets / NotebookLM bindings). */
+export interface WorkspaceLinksFile {
+  schemaVersion: number;
+  scriptDocId?: string;
+  scriptDocUrl?: string;
+  scriptTabId?: string;
+  notebookLmUrl?: string;
+  scheduleSheetId?: string;
+  scheduleSheetUrl?: string;
+  lastSyncedAt?: string;
 }
 
 export type CoachActionKind =
@@ -965,6 +1118,195 @@ export function normalizeProject(raw: unknown, fallbackId = 'untitled-project'):
   };
 }
 
+function asOptionalFiniteNumber(val: unknown): number | undefined {
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+function clampScore(val: unknown): number {
+  const n = asNumber(val, 0);
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function asStringList(val: unknown): string[] {
+  return Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function isProducerGateId(val: unknown): val is ProducerGateId {
+  return val === 'gate1_cast_sets' || val === 'gate2_animatic' || val === 'gate3_dailies';
+}
+
+/** v3: returns `undefined` for missing/garbled reviews so legacy candidates stay untouched. */
+export function normalizeCandidateDailiesReview(raw: unknown): CandidateDailiesReview | undefined {
+  if (!isRecord(raw) || typeof raw.score !== 'number') return undefined;
+  const validCategories: readonly DailiesIssueCategory[] = [
+    'identity',
+    'axis_180',
+    'wardrobe',
+    'prop',
+    'lighting',
+    'framing',
+    'motion_artifact',
+  ];
+  const issues: CandidateDailiesIssue[] = Array.isArray(raw.issues)
+    ? raw.issues
+        .filter(isRecord)
+        .map((iss): CandidateDailiesIssue => ({
+          severity:
+            iss.severity === 'error' || iss.severity === 'warning' ? iss.severity : 'info',
+          category:
+            typeof iss.category === 'string' &&
+            (validCategories as readonly string[]).includes(iss.category)
+              ? (iss.category as DailiesIssueCategory)
+              : 'framing',
+          message: asString(iss.message, ''),
+          timestampSec: asOptionalFiniteNumber(iss.timestampSec),
+        }))
+        .filter((iss) => iss.message.trim().length > 0)
+    : [];
+  const reviewedBy: DailiesReviewer =
+    raw.reviewedBy === 'antigravity' || raw.reviewedBy === 'director' ? raw.reviewedBy : 'heuristic';
+  return {
+    score: clampScore(raw.score),
+    boneMatchScore:
+      typeof raw.boneMatchScore === 'number' ? clampScore(raw.boneMatchScore) : undefined,
+    compositionScore:
+      typeof raw.compositionScore === 'number' ? clampScore(raw.compositionScore) : undefined,
+    recommended: asBoolean(raw.recommended, false),
+    passed: asBoolean(raw.passed, false),
+    warnings: asStringList(raw.warnings),
+    summary: asString(raw.summary, ''),
+    issues: issues.length > 0 ? issues : undefined,
+    recommendedTrimInSec: asOptionalFiniteNumber(raw.recommendedTrimInSec),
+    recommendedTrimOutSec: asOptionalFiniteNumber(raw.recommendedTrimOutSec),
+    reviewedBy,
+    reviewedAt: asString(raw.reviewedAt, new Date().toISOString()),
+  };
+}
+
+/** v3: `null` when the lease is absent or unusable (no project/episode/gate/role). */
+export function normalizeActiveSlotLease(raw: unknown): ActiveSlotLease | null {
+  if (!isRecord(raw)) return null;
+  const projectId = asOptionalString(raw.projectId);
+  const episodeId = asOptionalString(raw.episodeId);
+  if (!projectId || !episodeId || !isProducerGateId(raw.gate) || !isCoachTargetRole(raw.targetRole)) {
+    return null;
+  }
+  const updatedAt = asString(raw.updatedAt, new Date().toISOString());
+  return {
+    leaseId: asString(raw.leaseId, `lease_${Date.parse(updatedAt) || Date.now()}`),
+    projectId,
+    episodeId,
+    gate: raw.gate,
+    targetRole: raw.targetRole,
+    targetEntityId: asOptionalString(raw.targetEntityId),
+    variantId: asOptionalString(raw.variantId),
+    shotId: asOptionalString(raw.shotId),
+    actionId: asOptionalString(raw.actionId),
+    label: asOptionalString(raw.label),
+    updatedAt,
+  };
+}
+
+export function normalizeColabQueue(raw: unknown, fallbackProjectId = ''): ColabQueueFile {
+  const rec = isRecord(raw) ? raw : {};
+  const nowIso = new Date().toISOString();
+  const projectId = asString(rec.projectId, fallbackProjectId);
+  const validOperators: readonly ColabGpuOperator[] = [
+    'voice_clone_batch',
+    'demucs_stems_batch',
+    'video_upscale_interp',
+    'color_match_batch',
+  ];
+  const validStatuses: readonly ColabQueueTaskStatus[] = [
+    'pending',
+    'running',
+    'completed',
+    'failed',
+    'cancelled',
+  ];
+  const tasks: ColabQueueTask[] = (Array.isArray(rec.tasks) ? rec.tasks : [])
+    .filter(isRecord)
+    .filter(
+      (t) => typeof t.operator === 'string' && (validOperators as readonly string[]).includes(t.operator),
+    )
+    .map((t, idx) => {
+      const params: Record<string, string | number | boolean> = {};
+      if (isRecord(t.params)) {
+        for (const [k, v] of Object.entries(t.params)) {
+          if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+            params[k] = v;
+          }
+        }
+      }
+      const receipts = asStringList(t.receiptRelativePaths);
+      return {
+        id: asString(t.id, `colab_${idx + 1}`),
+        operator: t.operator as ColabGpuOperator,
+        status:
+          typeof t.status === 'string' && (validStatuses as readonly string[]).includes(t.status)
+            ? (t.status as ColabQueueTaskStatus)
+            : 'pending',
+        projectId: asString(t.projectId, projectId),
+        episodeId: asOptionalString(t.episodeId),
+        shotIds: asStringList(t.shotIds),
+        inputRelativePaths: asStringList(t.inputRelativePaths).map((p) => p.replace(/\\/g, '/')),
+        outputRelativeDir: asString(t.outputRelativeDir, '').replace(/\\/g, '/'),
+        params: Object.keys(params).length > 0 ? params : undefined,
+        receiptRelativePaths: receipts.length > 0 ? receipts : undefined,
+        errorMessage: asOptionalString(t.errorMessage),
+        createdAt: asString(t.createdAt, nowIso),
+        updatedAt: asString(t.updatedAt, nowIso),
+      };
+    });
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId,
+    updatedAt: asString(rec.updatedAt, nowIso),
+    tasks,
+  };
+}
+
+export function normalizeWorkspaceLinks(raw: unknown): WorkspaceLinksFile {
+  const rec = isRecord(raw) ? raw : {};
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    scriptDocId: asOptionalString(rec.scriptDocId),
+    scriptDocUrl: asOptionalString(rec.scriptDocUrl),
+    scriptTabId: asOptionalString(rec.scriptTabId),
+    notebookLmUrl: asOptionalString(rec.notebookLmUrl),
+    scheduleSheetId: asOptionalString(rec.scheduleSheetId),
+    scheduleSheetUrl: asOptionalString(rec.scheduleSheetUrl),
+    lastSyncedAt: asOptionalString(rec.lastSyncedAt),
+  };
+}
+
+export function normalizeDriveSyncManifest(raw: unknown, fallbackProjectId = ''): DriveSyncManifest {
+  const rec = isRecord(raw) ? raw : {};
+  const files: Record<string, DriveSyncFileEntry> = {};
+  if (isRecord(rec.files)) {
+    for (const [relRaw, entryRaw] of Object.entries(rec.files)) {
+      const rel = relRaw.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || rel.split('/').includes('..') || !isRecord(entryRaw)) continue;
+      const size = asOptionalFiniteNumber(entryRaw.size);
+      const mtimeMs = asOptionalFiniteNumber(entryRaw.mtimeMs);
+      if (size === undefined || mtimeMs === undefined || size < 0) continue;
+      files[rel] = {
+        size,
+        mtimeMs,
+        sha1: asOptionalString(entryRaw.sha1),
+        machineId: asOptionalString(entryRaw.machineId),
+      };
+    }
+  }
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: asString(rec.projectId, fallbackProjectId),
+    updatedAt: asString(rec.updatedAt, new Date(0).toISOString()),
+    machineId: asOptionalString(rec.machineId),
+    files,
+  };
+}
+
 export function normalizeMediaCandidateList(arr: unknown, prefix = 'cand'): MediaCandidate[] {
   if (!Array.isArray(arr)) return [];
   const validSources: readonly MediaCandidate['source'][] = [
@@ -997,6 +1339,8 @@ export function normalizeMediaCandidateList(arr: unknown, prefix = 'cand'): Medi
         height: typeof c.height === 'number' ? c.height : undefined,
         notes: asOptionalString(c.notes),
       };
+      const dailiesReview = normalizeCandidateDailiesReview(c.dailiesReview);
+      if (dailiesReview) candidate.dailiesReview = dailiesReview;
       return candidate;
     })
     .filter((item): item is MediaCandidate => item !== null);
@@ -1197,7 +1541,7 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
         typeof srcRaw === 'string' && (validSources as readonly string[]).includes(srcRaw)
           ? (srcRaw as VideoCandidate['source'])
           : 'upload';
-      return {
+      const video: VideoCandidate = {
         id: asString(v.id, `vid_${idx + 1}`),
         path: asString(v.path, ''),
         source,
@@ -1208,6 +1552,9 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
         hasEmbeddedAudio: typeof v.hasEmbeddedAudio === 'boolean' ? v.hasEmbeddedAudio : undefined,
         notes: asOptionalString(v.notes),
       };
+      const dailiesReview = normalizeCandidateDailiesReview(v.dailiesReview);
+      if (dailiesReview) video.dailiesReview = dailiesReview;
+      return video;
     });
   };
 
@@ -1360,6 +1707,13 @@ export function normalizeStoryboard(raw: unknown, fallbackEpisodeId = 'ep01'): S
         typeof sh.status === 'string' && (validStatuses as readonly string[]).includes(sh.status)
           ? (sh.status as ShotProductionStatus)
           : defaultStatus,
+      dailiesStatus:
+        sh.dailiesStatus === 'pending' ||
+        sh.dailiesStatus === 'passed' ||
+        sh.dailiesStatus === 'retake_requested'
+          ? sh.dailiesStatus
+          : undefined,
+      retakeNote: asOptionalString(sh.retakeNote),
     };
   });
 

@@ -74,8 +74,48 @@ export function resolveStudioServerLaunchArgs(repoRoot = REPO_ROOT) {
   );
 }
 
+let lastRegisteredFingerprint = '';
+
+/**
+ * Hands this MCP process's Antigravity session (if present in env) to a studio server that
+ * was started earlier from `start_app.bat` / a standalone terminal, so external Chrome/Edge
+ * windows can dispatch Antigravity tasks too. Silently skipped when the host did not inject
+ * `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` — `ui/message` continues to work as usual.
+ */
+export async function maybeRegisterAntigravityHost(
+  studioOrigin = STUDIO_ORIGIN,
+  env = process.env
+) {
+  const lsAddress = String(env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const csrfToken = String(env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  if (!lsAddress || !csrfToken) return false;
+  const projectId = String(env.ANTIGRAVITY_PROJECT_ID || env.STAGECUT_AGY_PROJECT_ID || '').trim();
+  const fingerprint = `${studioOrigin}|${lsAddress}|${csrfToken}|${projectId}`;
+  if (fingerprint === lastRegisteredFingerprint) return true;
+  try {
+    const res = await fetch(`${studioOrigin}/api/antigravity/register-host`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lsAddress,
+        csrfToken,
+        ...(projectId ? { projectId } : {})
+      }),
+      signal: AbortSignal.timeout(1500)
+    });
+    if (res.ok) {
+      lastRegisteredFingerprint = fingerprint;
+      return true;
+    }
+  } catch {
+    // Non-fatal: keep the active-chat `ui/message` path working without noisy errors.
+  }
+  return false;
+}
+
 async function ensureStudioServerRunning() {
   if (await isStudioHealthy()) {
+    await maybeRegisterAntigravityHost();
     return true;
   }
 
@@ -109,6 +149,7 @@ async function ensureStudioServerRunning() {
       if (spawnFailed) return false;
       await sleep(350);
       if (await isStudioHealthy()) {
+        await maybeRegisterAntigravityHost();
         return true;
       }
     }

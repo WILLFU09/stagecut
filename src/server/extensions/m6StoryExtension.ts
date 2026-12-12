@@ -13,6 +13,7 @@ import type { ServerContext } from '../index';
 import {
   AntigravityDispatchError,
   dispatchToAntigravityConversation,
+  evaluateRegisterHostRequest,
   getAntigravityConversationStatus,
   getAntigravityDispatchAvailability,
 } from '../services/antigravityDispatchService';
@@ -140,6 +141,17 @@ export function registerM6Story(ctx: ServerContext): void {
 
   app.get('/api/antigravity/status', (_req: Request, res: Response): void => {
     res.json(getAntigravityDispatchAvailability());
+  });
+
+  // Loopback-only, no-Origin: the local MCP server hands over the live Antigravity session.
+  // The response never contains the CSRF token.
+  app.post('/api/antigravity/register-host', (req: Request, res: Response): void => {
+    const result = evaluateRegisterHostRequest({
+      remoteAddress: req.socket.remoteAddress,
+      origin: req.headers.origin,
+      body: req.body,
+    });
+    res.status(result.status).json(result.body);
   });
 
   app.post('/api/antigravity/dispatch', async (req: Request, res: Response): Promise<void> => {

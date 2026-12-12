@@ -1,6 +1,8 @@
 export interface AntigravityDispatchAvailability {
   available: boolean;
   hasProjectId: boolean;
+  /** Where the live session credentials came from (never the credentials themselves). */
+  source: 'register_host' | 'env' | 'none';
 }
 
 export interface AntigravityDispatchRequest {
@@ -54,19 +56,106 @@ interface ConnectConversationRecord {
   };
 }
 
+interface RegisteredAntigravityHost {
+  lsAddress: string;
+  csrfToken: string;
+  projectId: string;
+  registeredAt: string;
+}
+
+// In-memory only: the CSRF token is never written to disk, logged, or returned in a response.
+let registeredHost: RegisteredAntigravityHost | null = null;
+
+const LS_ADDRESS_RE = /^(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/i;
+const CSRF_TOKEN_RE = /^[\x21-\x7e]{8,512}$/;
+const PROJECT_ID_RE = /^[\w.:-]{1,200}$/;
+
+/** Accepts only a loopback `host:port` so a registration can never redirect calls off-box. */
+export function isValidLsAddress(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = value.trim().match(LS_ADDRESS_RE);
+  if (!match) return false;
+  const port = Number(match[1]);
+  return port > 0 && port <= 65535;
+}
+
+export interface RegisterHostRequestInput {
+  remoteAddress: string | undefined;
+  origin: string | undefined;
+  body: unknown;
+}
+
+export interface RegisterHostResponse {
+  status: number;
+  body: { ok: boolean; error?: string; code?: string; hasProjectId?: boolean; registeredAt?: string };
+}
+
+function isLoopbackSocketAddress(addr: string | undefined): boolean {
+  const value = (addr ?? '').trim().toLowerCase();
+  return value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
+}
+
+/**
+ * `POST /api/antigravity/register-host`: lets the StageCut MCP server (a local Node process)
+ * hand over the live Antigravity session so standalone Chrome/Edge windows can dispatch too.
+ * Only loopback sockets without a browser `Origin` header are accepted.
+ */
+export function evaluateRegisterHostRequest(input: RegisterHostRequestInput): RegisterHostResponse {
+  if (!isLoopbackSocketAddress(input.remoteAddress)) {
+    return { status: 403, body: { ok: false, code: 'NOT_LOOPBACK', error: '仅接受本机进程注册。' } };
+  }
+  if (input.origin !== undefined) {
+    return { status: 403, body: { ok: false, code: 'BROWSER_ORIGIN', error: '浏览器页面不能注册 Antigravity 会话。' } };
+  }
+  const body =
+    typeof input.body === 'object' && input.body !== null && !Array.isArray(input.body)
+      ? (input.body as Record<string, unknown>)
+      : {};
+  const lsAddress = typeof body.lsAddress === 'string' ? body.lsAddress.trim() : '';
+  const csrfToken = typeof body.csrfToken === 'string' ? body.csrfToken.trim() : '';
+  const projectIdRaw = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+  if (!isValidLsAddress(lsAddress) || !CSRF_TOKEN_RE.test(csrfToken)) {
+    return { status: 400, body: { ok: false, code: 'INVALID_HOST', error: '会话地址或校验串格式不正确。' } };
+  }
+  const projectId = PROJECT_ID_RE.test(projectIdRaw) ? projectIdRaw : '';
+  const registeredAt = new Date().toISOString();
+  registeredHost = { lsAddress, csrfToken, projectId, registeredAt };
+  return { status: 200, body: { ok: true, hasProjectId: Boolean(projectId), registeredAt } };
+}
+
+/** Test/cleanup hook: forget any registered session. */
+export function clearRegisteredAntigravityHost(): void {
+  registeredHost = null;
+}
+
 function getAntigravityRuntimeConfig(): {
   lsAddress: string;
   csrfToken: string;
   projectId: string;
+  source: AntigravityDispatchAvailability['source'];
 } {
+  // A fresh registration beats env captured when this process was spawned (the LS may have restarted).
+  if (registeredHost) {
+    return {
+      lsAddress: registeredHost.lsAddress,
+      csrfToken: registeredHost.csrfToken,
+      projectId:
+        registeredHost.projectId ||
+        (process.env.ANTIGRAVITY_PROJECT_ID ?? process.env.STAGECUT_AGY_PROJECT_ID ?? '').trim(),
+      source: 'register_host',
+    };
+  }
+  const lsAddress = (process.env.ANTIGRAVITY_LS_ADDRESS ?? '').trim();
+  const csrfToken = (process.env.ANTIGRAVITY_CSRF_TOKEN ?? '').trim();
   return {
-    lsAddress: (process.env.ANTIGRAVITY_LS_ADDRESS ?? '').trim(),
-    csrfToken: (process.env.ANTIGRAVITY_CSRF_TOKEN ?? '').trim(),
+    lsAddress,
+    csrfToken,
     projectId: (
       process.env.ANTIGRAVITY_PROJECT_ID ??
       process.env.STAGECUT_AGY_PROJECT_ID ??
       ''
     ).trim(),
+    source: lsAddress && csrfToken ? 'env' : 'none',
   };
 }
 
@@ -75,6 +164,7 @@ export function getAntigravityDispatchAvailability(): AntigravityDispatchAvailab
   return {
     available: Boolean(cfg.lsAddress && cfg.csrfToken),
     hasProjectId: Boolean(cfg.projectId),
+    source: cfg.source,
   };
 }
 
@@ -88,7 +178,7 @@ async function postConversationService<T>(
     throw new AntigravityDispatchError(
       'ANTIGRAVITY_HOST_UNAVAILABLE',
       503,
-      '当前 StageCut 引擎未检测到 Antigravity 会话环境变量（ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN）。',
+      '当前 StageCut 引擎尚未连上 Antigravity 会话：请在 Antigravity 中打开一次 StageCut 导演台，或从 Antigravity 启动本地引擎。',
     );
   }
 

@@ -1,4 +1,3 @@
-import cors from 'cors';
 import { version as appVersion } from '../../package.json';
 import express, { type Express, type Request, type Response } from 'express';
 import fs from 'node:fs/promises';
@@ -19,6 +18,7 @@ import { STUDIO_DIRS } from '../shared/presets';
 import { registerM4Pipeline } from './extensions/m4PipelineExtension';
 import { registerM5Exporters } from './extensions/m5ExportersExtension';
 import { registerM6Story } from './extensions/m6StoryExtension';
+import { createLoopbackGuard, isAllowedUpgradeRequest } from './security/loopbackGuard';
 import {
   attachGeminiBridgeHub,
   isGeminiBridgeSocketRequest,
@@ -122,6 +122,10 @@ export async function createStageCutServer(
     const reqUrl = request.url ?? '/';
     const pathname = reqUrl.split('?')[0];
     if (pathname === '/ws') {
+      if (!isAllowedUpgradeRequest(request.headers)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        return;
+      }
       const expected = new URLSearchParams(reqUrl.split('?')[1]).get('studioRoot');
       if (expected !== null && expected !== projectStore.getRuntimePaths().dataRoot) {
         socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');
@@ -133,7 +137,8 @@ export async function createStageCutServer(
     }
   });
 
-  app.use(cors());
+  // Loopback-only Host + strict Origin policy (replaces the former wide-open `cors()`).
+  app.use(createLoopbackGuard());
   // A bookmarked or embedded workspace can outlive a process and its port.
   app.use((req, res, next) => {
     const dataRoot = projectStore.getRuntimePaths().dataRoot;
