@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  resolveCharacterTarget,
+  resolveLocationTarget,
+  resolvePropTarget,
+  resolveShotTarget,
+} from '../../shared/entityMatcher';
 import { STUDIO_DIRS } from '../../shared/presets';
 import type {
   BgmCandidate,
@@ -289,6 +295,85 @@ export async function saveAndMountImageCandidates(
     );
   }
 
+  // Pre-resolve target entity BEFORE writing any image bytes to disk so an unknown explicit
+  // targetEntityId/shotId never writes orphan PNGs or causes Coach/Bible split-brain.
+  const preResolvedChar =
+    params.role === 'character_master' || params.role === 'character_grid'
+      ? resolveCharacterTarget(
+          bible.characters,
+          {
+            targetEntityId: params.targetEntityId,
+            actionId: params.actionId,
+            targetFileName: params.targetFileNameHint,
+            prompt: params.prompt,
+            allowFallbackWhenUnspecified: !params.targetEntityId,
+          },
+          params.role === 'character_master'
+            ? (list) => list.find((c) => !c.masterImage || c.masterImage.endsWith('.svg')) ?? list[0]
+            : (list) =>
+                list.find(
+                  (c) => !c.variants[0]?.gridImage2x2 || c.variants[0].gridImage2x2.endsWith('.svg'),
+                ) ?? list[0],
+        )
+      : undefined;
+  const preResolvedVariant =
+    params.role === 'character_grid' && preResolvedChar
+      ? (params.variantId
+          ? preResolvedChar.variants.find((v) => v.id === params.variantId)
+          : undefined) ?? preResolvedChar.variants[0]
+      : undefined;
+  const preResolvedLoc =
+    params.role === 'location_master'
+      ? resolveLocationTarget(
+          bible.locations,
+          {
+            targetEntityId: params.targetEntityId,
+            actionId: params.actionId,
+            targetFileName: params.targetFileNameHint,
+            prompt: params.prompt,
+            allowFallbackWhenUnspecified: !params.targetEntityId,
+          },
+          (list) => list.find((l) => !l.conceptImage || l.conceptImage.endsWith('.svg')) ?? list[0],
+        )
+      : undefined;
+  const preResolvedProp =
+    params.role === 'prop_master'
+      ? resolvePropTarget(
+          bible.props,
+          {
+            targetEntityId: params.targetEntityId,
+            actionId: params.actionId,
+            targetFileName: params.targetFileNameHint,
+            prompt: params.prompt,
+            allowFallbackWhenUnspecified: !params.targetEntityId,
+          },
+          (list) => list.find((p) => !p.referenceImage || p.referenceImage.endsWith('.svg')) ?? list[0],
+        )
+      : undefined;
+  const preResolvedShot =
+    params.role === 'shot_keyframe_a' || params.role === 'shot_keyframe_b'
+      ? resolveShotTarget(storyboard.shots, {
+          shotId: params.shotId,
+          targetEntityId: params.targetEntityId,
+          actionId: params.actionId,
+          targetFileName: params.targetFileNameHint,
+          allowFallbackWhenUnspecified: !params.shotId && !params.targetEntityId,
+        })
+      : undefined;
+
+  const missingRequiredTarget =
+    (params.role === 'character_master' && !preResolvedChar) ||
+    (params.role === 'character_grid' && (!preResolvedChar || !preResolvedVariant)) ||
+    (params.role === 'location_master' && !preResolvedLoc) ||
+    (params.role === 'prop_master' && !preResolvedProp) ||
+    ((params.role === 'shot_keyframe_a' || params.role === 'shot_keyframe_b') && !preResolvedShot);
+
+  if (missingRequiredTarget) {
+    throw new Error(
+      `未找到目标归档实体（role=${params.role}, targetEntityId=${params.targetEntityId ?? params.shotId ?? '未指定'}），已取消落盘以防止产生孤儿文件与错误归档。`,
+    );
+  }
+
   const batchTag = Date.now().toString(36);
   const savedPaths: string[] = [];
   const createdCandidates: MediaCandidate[] = [];
@@ -332,103 +417,88 @@ export async function saveAndMountImageCandidates(
 
   const autoActivate = params.autoActivateFirst !== false;
 
-  if (params.role === 'character_master') {
-    const targetChar =
-      bible.characters.find((c) => c.id === params.targetEntityId) ?? bible.characters[0];
-    if (targetChar) {
-      targetChar.masterCandidates = dedupeCandidateList(
-        targetChar.masterCandidates,
+  if (params.role === 'character_master' && preResolvedChar) {
+    preResolvedChar.masterCandidates = dedupeCandidateList(
+      preResolvedChar.masterCandidates,
+      createdCandidates,
+    );
+    if (autoActivate || !preResolvedChar.masterImage || preResolvedChar.masterImage.endsWith('.svg')) {
+      preResolvedChar.masterImage = primaryPath;
+    }
+    activePath = preResolvedChar.masterImage ?? primaryPath;
+    bibleChanged = true;
+  } else if (params.role === 'character_grid' && preResolvedChar && preResolvedVariant) {
+    preResolvedVariant.gridCandidates = dedupeCandidateList(
+      preResolvedVariant.gridCandidates,
+      createdCandidates,
+    );
+    if (
+      autoActivate ||
+      !preResolvedVariant.gridImage2x2 ||
+      preResolvedVariant.gridImage2x2.endsWith('.svg')
+    ) {
+      preResolvedVariant.gridImage2x2 = primaryPath;
+    }
+    preResolvedVariant.status = 'ready';
+    activePath = preResolvedVariant.gridImage2x2 ?? primaryPath;
+    bibleChanged = true;
+  } else if (params.role === 'location_master' && preResolvedLoc) {
+    preResolvedLoc.conceptCandidates = dedupeCandidateList(
+      preResolvedLoc.conceptCandidates,
+      createdCandidates,
+    );
+    if (autoActivate || !preResolvedLoc.conceptImage || preResolvedLoc.conceptImage.endsWith('.svg')) {
+      preResolvedLoc.conceptImage = primaryPath;
+    }
+    preResolvedLoc.status = 'ready';
+    activePath = preResolvedLoc.conceptImage ?? primaryPath;
+    bibleChanged = true;
+  } else if (params.role === 'prop_master' && preResolvedProp) {
+    preResolvedProp.refCandidates = dedupeCandidateList(
+      preResolvedProp.refCandidates,
+      createdCandidates,
+    );
+    if (autoActivate || !preResolvedProp.referenceImage || preResolvedProp.referenceImage.endsWith('.svg')) {
+      preResolvedProp.referenceImage = primaryPath;
+    }
+    preResolvedProp.status = 'ready';
+    activePath = preResolvedProp.referenceImage ?? primaryPath;
+    bibleChanged = true;
+  } else if ((params.role === 'shot_keyframe_a' || params.role === 'shot_keyframe_b') && preResolvedShot) {
+    if (params.role === 'shot_keyframe_a') {
+      preResolvedShot.keyframeACandidates = dedupeCandidateList(
+        preResolvedShot.keyframeACandidates,
         createdCandidates,
       );
-      if (autoActivate || !targetChar.masterImage || targetChar.masterImage.endsWith('.svg')) {
-        targetChar.masterImage = primaryPath;
+      if (autoActivate || !preResolvedShot.activeKeyframeAId) {
+        preResolvedShot.activeKeyframeAId = createdCandidates[0]!.id;
       }
-      activePath = targetChar.masterImage ?? primaryPath;
-      bibleChanged = true;
-    }
-  } else if (params.role === 'character_grid') {
-    const targetChar =
-      bible.characters.find((c) => c.id === params.targetEntityId) ?? bible.characters[0];
-    if (targetChar) {
-      const targetVar =
-        (params.variantId
-          ? targetChar.variants.find((v) => v.id === params.variantId)
-          : undefined) ?? targetChar.variants[0];
-      if (targetVar) {
-        targetVar.gridCandidates = dedupeCandidateList(
-          targetVar.gridCandidates,
-          createdCandidates,
-        );
-        if (autoActivate || !targetVar.gridImage2x2 || targetVar.gridImage2x2.endsWith('.svg')) {
-          targetVar.gridImage2x2 = primaryPath;
-        }
-        targetVar.status = 'ready';
-        activePath = targetVar.gridImage2x2 ?? primaryPath;
-        bibleChanged = true;
-      }
-    }
-  } else if (params.role === 'location_master') {
-    const targetLoc =
-      bible.locations.find((l) => l.id === params.targetEntityId) ?? bible.locations[0];
-    if (targetLoc) {
-      targetLoc.conceptCandidates = dedupeCandidateList(
-        targetLoc.conceptCandidates,
+      const activeCand = preResolvedShot.keyframeACandidates.find(
+        (c) => c.id === preResolvedShot.activeKeyframeAId,
+      );
+      activePath = activeCand?.path ?? primaryPath;
+    } else {
+      preResolvedShot.keyframeBCandidates = dedupeCandidateList(
+        preResolvedShot.keyframeBCandidates,
         createdCandidates,
       );
-      if (autoActivate || !targetLoc.conceptImage || targetLoc.conceptImage.endsWith('.svg')) {
-        targetLoc.conceptImage = primaryPath;
+      if (autoActivate || !preResolvedShot.activeKeyframeBId) {
+        preResolvedShot.activeKeyframeBId = createdCandidates[0]!.id;
       }
-      targetLoc.status = 'ready';
-      activePath = targetLoc.conceptImage ?? primaryPath;
-      bibleChanged = true;
+      preResolvedShot.interpolationMode = 'start_end';
+      const activeCand = preResolvedShot.keyframeBCandidates.find(
+        (c) => c.id === preResolvedShot.activeKeyframeBId,
+      );
+      activePath = activeCand?.path ?? primaryPath;
     }
-  } else if (params.role === 'prop_master') {
-    const targetProp =
-      bible.props.find((p) => p.id === params.targetEntityId) ?? bible.props[0];
-    if (targetProp) {
-      targetProp.refCandidates = dedupeCandidateList(targetProp.refCandidates, createdCandidates);
-      if (autoActivate || !targetProp.referenceImage || targetProp.referenceImage.endsWith('.svg')) {
-        targetProp.referenceImage = primaryPath;
-      }
-      targetProp.status = 'ready';
-      activePath = targetProp.referenceImage ?? primaryPath;
-      bibleChanged = true;
+    if (
+      !preResolvedShot.status ||
+      preResolvedShot.status === 'planned' ||
+      preResolvedShot.status === 'blockout_ready'
+    ) {
+      preResolvedShot.status = 'keyframe_ready';
     }
-  } else if (params.role === 'shot_keyframe_a' || params.role === 'shot_keyframe_b') {
-    const shot =
-      (params.shotId ? storyboard.shots.find((s) => s.id === params.shotId) : undefined) ??
-      (params.targetEntityId
-        ? storyboard.shots.find((s) => s.id === params.targetEntityId)
-        : undefined) ??
-      storyboard.shots[0];
-    if (shot) {
-      if (params.role === 'shot_keyframe_a') {
-        shot.keyframeACandidates = dedupeCandidateList(
-          shot.keyframeACandidates,
-          createdCandidates,
-        );
-        if (autoActivate || !shot.activeKeyframeAId) {
-          shot.activeKeyframeAId = createdCandidates[0]!.id;
-        }
-        const activeCand = shot.keyframeACandidates.find((c) => c.id === shot.activeKeyframeAId);
-        activePath = activeCand?.path ?? primaryPath;
-      } else {
-        shot.keyframeBCandidates = dedupeCandidateList(
-          shot.keyframeBCandidates,
-          createdCandidates,
-        );
-        if (autoActivate || !shot.activeKeyframeBId) {
-          shot.activeKeyframeBId = createdCandidates[0]!.id;
-        }
-        shot.interpolationMode = 'start_end';
-        const activeCand = shot.keyframeBCandidates.find((c) => c.id === shot.activeKeyframeBId);
-        activePath = activeCand?.path ?? primaryPath;
-      }
-      if (!shot.status || shot.status === 'planned' || shot.status === 'blockout_ready') {
-        shot.status = 'keyframe_ready';
-      }
-      storyboardChanged = true;
-    }
+    storyboardChanged = true;
   }
 
   if (bibleChanged) {
@@ -548,7 +618,12 @@ export async function selectAssetCandidate(
   let storyboardChanged = false;
 
   if (opts.role === 'character_master') {
-    const ch = bible.characters.find((c) => c.id === opts.targetEntityId) ?? bible.characters[0];
+    const ch = resolveCharacterTarget(bible.characters, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (ch) {
       const found = ch.masterCandidates?.find(
         (c) => c.id === opts.candidateId || c.path === selectedPath,
@@ -560,7 +635,12 @@ export async function selectAssetCandidate(
       }
     }
   } else if (opts.role === 'character_grid') {
-    const ch = bible.characters.find((c) => c.id === opts.targetEntityId) ?? bible.characters[0];
+    const ch = resolveCharacterTarget(bible.characters, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     const v =
       (opts.variantId ? ch?.variants.find((item) => item.id === opts.variantId) : undefined) ??
       ch?.variants[0];
@@ -576,7 +656,12 @@ export async function selectAssetCandidate(
       }
     }
   } else if (opts.role === 'location_master') {
-    const loc = bible.locations.find((l) => l.id === opts.targetEntityId) ?? bible.locations[0];
+    const loc = resolveLocationTarget(bible.locations, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (loc) {
       const found = loc.conceptCandidates?.find(
         (c) => c.id === opts.candidateId || c.path === selectedPath,
@@ -589,7 +674,12 @@ export async function selectAssetCandidate(
       }
     }
   } else if (opts.role === 'prop_master') {
-    const prop = bible.props.find((p) => p.id === opts.targetEntityId) ?? bible.props[0];
+    const prop = resolvePropTarget(bible.props, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (prop) {
       const found = prop.refCandidates?.find(
         (c) => c.id === opts.candidateId || c.path === selectedPath,
@@ -602,9 +692,13 @@ export async function selectAssetCandidate(
       }
     }
   } else if (opts.role === 'shot_keyframe_a' || opts.role === 'shot_keyframe_b') {
-    const shot =
-      storyboard.shots.find((s) => s.id === (opts.shotId || opts.targetEntityId)) ??
-      storyboard.shots[0];
+    const shot = resolveShotTarget(storyboard.shots, {
+      shotId: opts.shotId,
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.shotId && !opts.targetEntityId,
+    });
     if (shot) {
       const list =
         opts.role === 'shot_keyframe_a' ? shot.keyframeACandidates : shot.keyframeBCandidates;
@@ -633,9 +727,13 @@ export async function selectAssetCandidate(
       }
     }
   } else if (opts.role === 'shot_video') {
-    const shot =
-      storyboard.shots.find((s) => s.id === (opts.shotId || opts.targetEntityId)) ??
-      storyboard.shots[0];
+    const shot = resolveShotTarget(storyboard.shots, {
+      shotId: opts.shotId,
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: selectedPath,
+      allowFallbackWhenUnspecified: !opts.shotId && !opts.targetEntityId,
+    });
     if (shot) {
       const matched = shot.videoCandidates.find(
         (v) => v.id === opts.candidateId || v.path === selectedPath,
@@ -685,6 +783,16 @@ export async function selectAssetCandidate(
         episodeId,
       });
     }
+  }
+
+  if (!bibleChanged && !storyboardChanged) {
+    return {
+      ok: false,
+      selectedPath: undefined,
+      bible,
+      storyboard,
+      coachSession,
+    };
   }
 
   let updatedCoach: GeminiCoachSession | null = coachSession;
@@ -753,7 +861,7 @@ export async function deleteAssetCandidate(
   ]);
 
   const targetPath = opts.candidatePath?.replace(/\\/g, '/');
-  let deletedPath = targetPath;
+  let deletedPath: string | undefined;
   let nextActivePath: string | undefined;
   let bibleChanged = false;
   let storyboardChanged = false;
@@ -762,113 +870,173 @@ export async function deleteAssetCandidate(
     Boolean((opts.candidateId && c.id === opts.candidateId) || (targetPath && c.path === targetPath));
 
   if (opts.role === 'character_master') {
-    const ch = bible.characters.find((c) => c.id === opts.targetEntityId) ?? bible.characters[0];
+    const ch = resolveCharacterTarget(bible.characters, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (ch) {
       const hit = (ch.masterCandidates ?? []).find(matchesCand);
-      deletedPath = hit?.path ?? targetPath;
-      ch.masterCandidates = (ch.masterCandidates ?? []).filter((c) => !matchesCand(c));
-      if (deletedPath && ch.masterImage === deletedPath) {
-        ch.masterImage = ch.masterCandidates[0]?.path;
+      const ownedPath = hit?.path ?? (targetPath && ch.masterImage === targetPath ? targetPath : undefined);
+      if (ownedPath) {
+        deletedPath = ownedPath;
+        ch.masterCandidates = (ch.masterCandidates ?? []).filter((c) => !matchesCand(c));
+        if (ch.masterImage === deletedPath) {
+          ch.masterImage = ch.masterCandidates[0]?.path;
+        }
+        nextActivePath = ch.masterImage;
+        bibleChanged = true;
       }
-      nextActivePath = ch.masterImage;
-      bibleChanged = true;
     }
   } else if (opts.role === 'character_grid') {
-    const ch = bible.characters.find((c) => c.id === opts.targetEntityId) ?? bible.characters[0];
+    const ch = resolveCharacterTarget(bible.characters, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     const v =
       (opts.variantId ? ch?.variants.find((item) => item.id === opts.variantId) : undefined) ??
       ch?.variants[0];
     if (v) {
       const hit = (v.gridCandidates ?? []).find(matchesCand);
-      deletedPath = hit?.path ?? targetPath;
-      v.gridCandidates = (v.gridCandidates ?? []).filter((c) => !matchesCand(c));
-      if (deletedPath && v.gridImage2x2 === deletedPath) {
-        v.gridImage2x2 = v.gridCandidates[0]?.path;
-        if (!v.gridImage2x2) v.status = 'draft';
+      const ownedPath = hit?.path ?? (targetPath && v.gridImage2x2 === targetPath ? targetPath : undefined);
+      if (ownedPath) {
+        deletedPath = ownedPath;
+        v.gridCandidates = (v.gridCandidates ?? []).filter((c) => !matchesCand(c));
+        if (v.gridImage2x2 === deletedPath) {
+          v.gridImage2x2 = v.gridCandidates[0]?.path;
+          if (!v.gridImage2x2) v.status = 'draft';
+        }
+        nextActivePath = v.gridImage2x2;
+        bibleChanged = true;
       }
-      nextActivePath = v.gridImage2x2;
-      bibleChanged = true;
     }
   } else if (opts.role === 'location_master') {
-    const loc = bible.locations.find((l) => l.id === opts.targetEntityId) ?? bible.locations[0];
+    const loc = resolveLocationTarget(bible.locations, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (loc) {
       const hit = (loc.conceptCandidates ?? []).find(matchesCand);
-      deletedPath = hit?.path ?? targetPath;
-      loc.conceptCandidates = (loc.conceptCandidates ?? []).filter((c) => !matchesCand(c));
-      if (deletedPath && loc.conceptImage === deletedPath) {
-        loc.conceptImage = loc.conceptCandidates[0]?.path;
-        if (!loc.conceptImage) loc.status = 'draft';
+      const ownedPath = hit?.path ?? (targetPath && loc.conceptImage === targetPath ? targetPath : undefined);
+      if (ownedPath) {
+        deletedPath = ownedPath;
+        loc.conceptCandidates = (loc.conceptCandidates ?? []).filter((c) => !matchesCand(c));
+        if (loc.conceptImage === deletedPath) {
+          loc.conceptImage = loc.conceptCandidates[0]?.path;
+          if (!loc.conceptImage) loc.status = 'draft';
+        }
+        nextActivePath = loc.conceptImage;
+        bibleChanged = true;
       }
-      nextActivePath = loc.conceptImage;
-      bibleChanged = true;
     }
   } else if (opts.role === 'prop_master') {
-    const prop = bible.props.find((p) => p.id === opts.targetEntityId) ?? bible.props[0];
+    const prop = resolvePropTarget(bible.props, {
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.targetEntityId,
+    });
     if (prop) {
       const hit = (prop.refCandidates ?? []).find(matchesCand);
-      deletedPath = hit?.path ?? targetPath;
-      prop.refCandidates = (prop.refCandidates ?? []).filter((c) => !matchesCand(c));
-      if (deletedPath && prop.referenceImage === deletedPath) {
-        prop.referenceImage = prop.refCandidates[0]?.path;
-        if (!prop.referenceImage) prop.status = 'draft';
+      const ownedPath = hit?.path ?? (targetPath && prop.referenceImage === targetPath ? targetPath : undefined);
+      if (ownedPath) {
+        deletedPath = ownedPath;
+        prop.refCandidates = (prop.refCandidates ?? []).filter((c) => !matchesCand(c));
+        if (prop.referenceImage === deletedPath) {
+          prop.referenceImage = prop.refCandidates[0]?.path;
+          if (!prop.referenceImage) prop.status = 'draft';
+        }
+        nextActivePath = prop.referenceImage;
+        bibleChanged = true;
       }
-      nextActivePath = prop.referenceImage;
-      bibleChanged = true;
     }
   } else if (opts.role === 'shot_keyframe_a' || opts.role === 'shot_keyframe_b') {
-    const shot =
-      (opts.shotId ? storyboard.shots.find((s) => s.id === opts.shotId) : undefined) ??
-      (opts.targetEntityId ? storyboard.shots.find((s) => s.id === opts.targetEntityId) : undefined) ??
-      storyboard.shots[0];
+    const shot = resolveShotTarget(storyboard.shots, {
+      shotId: opts.shotId,
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.shotId && !opts.targetEntityId,
+    });
     if (shot) {
       if (opts.role === 'shot_keyframe_a') {
         const hit = shot.keyframeACandidates.find(matchesCand);
-        deletedPath = hit?.path ?? targetPath;
-        shot.keyframeACandidates = shot.keyframeACandidates.filter((c) => !matchesCand(c));
-        if (hit && shot.activeKeyframeAId === hit.id) {
-          shot.activeKeyframeAId = shot.keyframeACandidates[0]?.id;
+        if (hit) {
+          deletedPath = hit.path;
+          shot.keyframeACandidates = shot.keyframeACandidates.filter((c) => !matchesCand(c));
+          if (shot.activeKeyframeAId === hit.id) {
+            shot.activeKeyframeAId = shot.keyframeACandidates[0]?.id;
+          }
+          nextActivePath = shot.keyframeACandidates.find((c) => c.id === shot.activeKeyframeAId)?.path;
+          storyboardChanged = true;
         }
-        nextActivePath = shot.keyframeACandidates.find((c) => c.id === shot.activeKeyframeAId)?.path;
       } else {
         const hit = shot.keyframeBCandidates.find(matchesCand);
-        deletedPath = hit?.path ?? targetPath;
-        shot.keyframeBCandidates = shot.keyframeBCandidates.filter((c) => !matchesCand(c));
-        if (hit && shot.activeKeyframeBId === hit.id) {
-          shot.activeKeyframeBId = shot.keyframeBCandidates[0]?.id;
+        if (hit) {
+          deletedPath = hit.path;
+          shot.keyframeBCandidates = shot.keyframeBCandidates.filter((c) => !matchesCand(c));
+          if (shot.activeKeyframeBId === hit.id) {
+            shot.activeKeyframeBId = shot.keyframeBCandidates[0]?.id;
+          }
+          nextActivePath = shot.keyframeBCandidates.find((c) => c.id === shot.activeKeyframeBId)?.path;
+          storyboardChanged = true;
         }
-        nextActivePath = shot.keyframeBCandidates.find((c) => c.id === shot.activeKeyframeBId)?.path;
       }
-      storyboardChanged = true;
     }
   } else if (opts.role === 'shot_video') {
-    const shot =
-      (opts.shotId ? storyboard.shots.find((s) => s.id === opts.shotId) : undefined) ??
-      storyboard.shots[0];
+    const shot = resolveShotTarget(storyboard.shots, {
+      shotId: opts.shotId,
+      targetEntityId: opts.targetEntityId,
+      actionId: opts.actionId,
+      targetFileName: targetPath,
+      allowFallbackWhenUnspecified: !opts.shotId && !opts.targetEntityId,
+    });
     if (shot) {
       const hit = shot.videoCandidates.find(matchesCand);
-      deletedPath = hit?.path ?? targetPath;
-      shot.videoCandidates = shot.videoCandidates.filter((v) => !matchesCand(v));
-      if (hit && shot.activeVideoId === hit.id) {
-        shot.activeVideoId = shot.videoCandidates[0]?.id;
+      if (hit) {
+        deletedPath = hit.path;
+        shot.videoCandidates = shot.videoCandidates.filter((v) => !matchesCand(v));
+        if (shot.activeVideoId === hit.id) {
+          shot.activeVideoId = shot.videoCandidates[0]?.id;
+        }
+        nextActivePath = shot.videoCandidates.find((v) => v.id === shot.activeVideoId)?.path;
+        storyboardChanged = true;
       }
-      nextActivePath = shot.videoCandidates.find((v) => v.id === shot.activeVideoId)?.path;
-      storyboardChanged = true;
     }
   } else if (opts.role === 'episode_bgm') {
     const list = storyboard.bgmCandidates ?? [];
     const hit = list.find(matchesCand);
-    deletedPath = hit?.path ?? targetPath;
-    storyboard.bgmCandidates = list.filter((b) => !matchesCand(b));
-    if (hit && storyboard.bgmSettings?.activeBgmId === hit.id) {
-      storyboard.bgmSettings = {
-        ...storyboard.bgmSettings,
-        activeBgmId: storyboard.bgmCandidates[0]?.id,
-      };
+    if (hit) {
+      deletedPath = hit.path;
+      storyboard.bgmCandidates = list.filter((b) => !matchesCand(b));
+      if (storyboard.bgmSettings?.activeBgmId === hit.id) {
+        storyboard.bgmSettings = {
+          ...storyboard.bgmSettings,
+          activeBgmId: storyboard.bgmCandidates[0]?.id,
+        };
+      }
+      nextActivePath = storyboard.bgmCandidates.find(
+        (b) => b.id === storyboard.bgmSettings?.activeBgmId,
+      )?.path;
+      storyboardChanged = true;
     }
-    nextActivePath = storyboard.bgmCandidates.find(
-      (b) => b.id === storyboard.bgmSettings?.activeBgmId,
-    )?.path;
-    storyboardChanged = true;
+  }
+
+  // Never touch Coach state or delete any file on disk if no owned candidate matched!
+  if (!bibleChanged && !storyboardChanged) {
+    return {
+      ok: false,
+      deletedPath: undefined,
+      activePath: undefined,
+      bible,
+      storyboard,
+      coachSession,
+    };
   }
 
   if (bibleChanged) {

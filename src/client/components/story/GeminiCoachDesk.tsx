@@ -7,25 +7,20 @@ import {
   ChevronDown,
   Clapperboard,
   CloudUpload,
-  Code2,
   Download,
   ExternalLink,
   Film,
   FolderOpen,
-  Image as ImageIcon,
   Layers,
   MessageSquare,
   Music,
   PenLine,
   Plug,
-  Plus,
   RefreshCw,
   Send,
   SlidersHorizontal,
   Sparkles,
-  Video,
   Wand2,
-  X,
 } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
@@ -47,13 +42,15 @@ import { useI18n } from '../../i18n';
 import { runViewTransition } from '../../motion';
 import type { WorkspaceTab } from '../HeaderBar';
 import { setIngestFocusApi } from '../pipeline/pipelineApi';
+import { CoachActionCardItem } from './CoachActionCardItem';
+import { CoachBatchRunnerBar } from './CoachBatchRunnerBar';
 import { AccessibleCopyButton } from './GeminiBridgeModal';
 import {
-  CandidatePickerStrip,
   ConnectorStatusDock,
   DramaticSpineEditorStation,
   FlowMusicStudioStation,
 } from './InteractiveStationWidgets';
+import { SafeMarkdownView } from './SafeMarkdownView';
 import {
   adoptCoachPageReplyApi,
   advanceCoachStepApi,
@@ -67,890 +64,17 @@ import {
   hasAgentChatHost,
   importManualStepReplyApi,
   openFlowWithPromptApi,
-  openLocalProjectFolderApi,
   pullConnectorPageApi,
   resetCoachActionApi,
   selectCoachStepApi,
 } from './storyApi';
 import {
-  collectAllProjectMasterReferences,
   collectAvailableStageBlockouts,
   formatCoachActionArchivePath,
   getDisplayFilmStockLabel,
   isDefaultFilmStockFallback,
-  parseInlineMarkdownTokens,
-  parseSafeMarkdownBlocks,
-  resolveAutoReferenceItems,
   resolveShotForCoachAction,
-  stripCoachInternalBlocks,
-  type InlineToken,
-  type MarkdownBlock,
-  type ResolvedReferenceItem,
-  type StageBlockoutOption,
 } from './storyHelpers';
-
-// ============================================================================
-// Pure-React Safe Markdown Renderer (Zero dangerouslySetInnerHTML / innerHTML)
-// ============================================================================
-
-const InlineMarkdownNodes: React.FC<{ text: string }> = ({ text }) => {
-  const tokens: InlineToken[] = useMemo(() => parseInlineMarkdownTokens(text), [text]);
-  return (
-    <>
-      {tokens.map((tok, idx) => {
-        switch (tok.type) {
-          case 'code':
-            return (
-              <code key={idx} className="sc-sop-code">
-                {tok.value}
-              </code>
-            );
-          case 'bold':
-            return <strong key={idx}>{tok.value}</strong>;
-          case 'italic':
-            return <em key={idx}>{tok.value}</em>;
-          case 'link':
-            return (
-              <a
-                key={idx}
-                href={tok.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sc-md-link"
-              >
-                {tok.label}
-              </a>
-            );
-          case 'text':
-            return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
-        }
-      })}
-    </>
-  );
-};
-
-const SafeMarkdownView: React.FC<{
-  markdown: string;
-  isZh: boolean;
-}> = ({ markdown, isZh }) => {
-  const { parsingHiddenTrailingBlock } = useMemo(
-    () => stripCoachInternalBlocks(markdown),
-    [markdown],
-  );
-  const blocks: MarkdownBlock[] = useMemo(() => parseSafeMarkdownBlocks(markdown), [markdown]);
-
-  if (blocks.length === 0 && !parsingHiddenTrailingBlock) {
-    return null;
-  }
-
-  return (
-    <div className="sc-md-root">
-      {blocks.map((block, idx) => {
-        switch (block.type) {
-          case 'heading': {
-            if (block.level === 1) {
-              return (
-                <h1 key={idx} className="sc-md-h1">
-                  <InlineMarkdownNodes text={block.text} />
-                </h1>
-              );
-            }
-            if (block.level === 2) {
-              return (
-                <h2 key={idx} className="sc-md-h2">
-                  <InlineMarkdownNodes text={block.text} />
-                </h2>
-              );
-            }
-            if (block.level === 3) {
-              return (
-                <h3 key={idx} className="sc-md-h3">
-                  <InlineMarkdownNodes text={block.text} />
-                </h3>
-              );
-            }
-            return (
-              <h4 key={idx} className="sc-md-h4">
-                <InlineMarkdownNodes text={block.text} />
-              </h4>
-            );
-          }
-
-          case 'paragraph':
-            return (
-              <p key={idx} className="sc-md-p">
-                <InlineMarkdownNodes text={block.text} />
-              </p>
-            );
-
-          case 'blockquote':
-            return (
-              <blockquote key={idx} className="sc-md-quote">
-                {block.lines.map((line, lIdx) => (
-                  <p key={lIdx} className="sc-md-quote__line">
-                    <InlineMarkdownNodes text={line} />
-                  </p>
-                ))}
-              </blockquote>
-            );
-
-          case 'list': {
-            const ListTag = block.ordered ? 'ol' : 'ul';
-            return (
-              <ListTag key={idx} className="sc-md-list">
-                {block.items.map((item, iIdx) => (
-                  <li key={iIdx} className="sc-md-list__item">
-                    <InlineMarkdownNodes text={item} />
-                  </li>
-                ))}
-              </ListTag>
-            );
-          }
-
-          case 'table':
-            return (
-              <div key={idx} className="sc-sop-table-wrap">
-                <table className="sc-sop-table">
-                  <thead>
-                    <tr>
-                      {block.headers.map((header, hIdx) => (
-                        <th key={hIdx}>
-                          <InlineMarkdownNodes text={header} />
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, rIdx) => (
-                      <tr key={rIdx}>
-                        {row.map((cell, cIdx) => (
-                          <td key={cIdx}>
-                            <InlineMarkdownNodes text={cell} />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-
-          case 'code':
-            return (
-              <div key={idx} className="sc-md-codeblock">
-                <div className="sc-md-codeblock__head">
-                  <span className="sc-md-codeblock__lang">
-                    {(block.lang || 'TEXT').toUpperCase()}
-                  </span>
-                  <AccessibleCopyButton
-                    text={block.code}
-                    label={isZh ? '复制代码' : 'Copy Code'}
-                    copiedLabel={isZh ? '已复制' : 'Copied'}
-                    ariaLabel={isZh ? '复制代码块内容' : 'Copy code block'}
-                    statusPosition="left"
-                  />
-                </div>
-                <pre className="sc-md-codeblock__pre">
-                  <code>{block.code}</code>
-                </pre>
-              </div>
-            );
-
-          case 'hr':
-            return <hr key={idx} className="sc-md-hr" />;
-        }
-      })}
-
-      {parsingHiddenTrailingBlock ? (
-        <div className="sc-coach-sync-hint">
-          <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" className="sc-icon-spin" />
-          <span>
-            {isZh
-              ? '正在生成本步结构化交互动作卡…'
-              : 'Structuring interactive action cards for this step…'}
-          </span>
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-// ============================================================================
-// Step Action Card Sub-Component
-// ============================================================================
-
-interface CoachActionCardItemProps {
-  projectId: string;
-  episodeId: string;
-  stepNumber: number;
-  action: CoachStepActionCard;
-  bridgeStatus: GeminiBridgeStatus | null;
-  bible: SeriesBible;
-  storyboard: Storyboard | null;
-  availableBlockouts: readonly StageBlockoutOption[];
-  isRunning: boolean;
-  onExecuteFlowImage: (
-    action: CoachStepActionCard,
-    promptOverride: string,
-    referencePaths: string[],
-  ) => Promise<void>;
-  onExecuteAntigravityImage: (
-    action: CoachStepActionCard,
-    promptOverride: string,
-    referencePaths: string[],
-  ) => void;
-  onPullFlowImage: (action: CoachStepActionCard) => Promise<void>;
-  onResetAction: (action: CoachStepActionCard) => Promise<void>;
-  onExecuteImage: (
-    action: CoachStepActionCard,
-    promptOverride: string,
-    referencePaths: string[],
-  ) => Promise<void>;
-  onExecuteFlow: (action: CoachStepActionCard) => Promise<void>;
-  onCandidateSelected: (nextSession: GeminiCoachSession | null) => void;
-  onOpenBridgeModal: () => void;
-  onJumpToTab: (tab: WorkspaceTab) => void;
-  onNotify: (msg: string) => void;
-}
-
-const CoachActionCardItem: React.FC<CoachActionCardItemProps> = ({
-  projectId,
-  episodeId,
-  stepNumber,
-  action,
-  bridgeStatus,
-  bible,
-  storyboard,
-  availableBlockouts,
-  isRunning,
-  onExecuteFlowImage,
-  onExecuteAntigravityImage,
-  onPullFlowImage,
-  onResetAction,
-  onExecuteImage,
-  onExecuteFlow,
-  onCandidateSelected,
-  onOpenBridgeModal,
-  onJumpToTab,
-  onNotify,
-}) => {
-  const { lang } = useI18n();
-  const isZh = lang === 'zh';
-  const { openImageZoom } = useImageZoom();
-
-  const [promptDraft, setPromptDraft] = useState<string>(action.promptOrCode);
-  const [promptOpen, setPromptOpen] = useState<boolean>(false);
-  const [customRefPaths, setCustomRefPaths] = useState<string[] | null>(null);
-  const [refPickerOpen, setRefPickerOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    setPromptDraft(action.promptOrCode);
-  }, [action.id, action.promptOrCode]);
-
-  useEffect(() => {
-    setCustomRefPaths(null);
-    setRefPickerOpen(false);
-  }, [action.id]);
-
-  const archivePath = formatCoachActionArchivePath(action);
-  const defaultAutoRefItems = useMemo(
-    () => resolveAutoReferenceItems({ action, bible, storyboard, maxCount: 6 }),
-    [action, bible, storyboard],
-  );
-  const allProjectMasters = useMemo(
-    () => collectAllProjectMasterReferences({ bible, storyboard, action }),
-    [action, bible, storyboard],
-  );
-  const masterLabelByPath = useMemo(() => {
-    const map = new Map<string, ResolvedReferenceItem>();
-    for (const item of allProjectMasters) map.set(item.path, item);
-    for (const item of defaultAutoRefItems) {
-      if (!map.has(item.path)) map.set(item.path, item);
-    }
-    return map;
-  }, [allProjectMasters, defaultAutoRefItems]);
-
-  const activeRefItems = useMemo<ResolvedReferenceItem[]>(() => {
-    if (customRefPaths === null) return defaultAutoRefItems;
-    return customRefPaths.map((p) => {
-      const known = masterLabelByPath.get(p);
-      if (known) return known;
-      const name = p.split('/').pop() ?? p;
-      return { path: p, kind: 'custom', labelZh: name, labelEn: name };
-    });
-  }, [customRefPaths, defaultAutoRefItems, masterLabelByPath]);
-
-  const activeRefPaths = useMemo(
-    () => activeRefItems.map((item) => item.path),
-    [activeRefItems],
-  );
-
-  const availableAddableMasters = useMemo(
-    () => allProjectMasters.filter((m) => !activeRefPaths.includes(m.path)),
-    [allProjectMasters, activeRefPaths],
-  );
-
-  const handleRemoveRefPath = (targetPath: string): void => {
-    setCustomRefPaths((prev) => {
-      const base = prev ?? defaultAutoRefItems.map((i) => i.path);
-      return base.filter((p) => p !== targetPath);
-    });
-  };
-
-  const handleAddRefPath = (targetPath: string): void => {
-    setCustomRefPaths((prev) => {
-      const base = prev ?? defaultAutoRefItems.map((i) => i.path);
-      if (base.includes(targetPath) || base.length >= 6) return base;
-      return [...base, targetPath];
-    });
-  };
-
-  const matchedShot = useMemo(
-    () => resolveShotForCoachAction(action, storyboard),
-    [action, storyboard],
-  );
-
-  const defaultBlockoutPaths = useMemo(() => {
-    if (!matchedShot) {
-      return availableBlockouts[0] ? [availableBlockouts[0].path] : [];
-    }
-    const wantSlotB = action.targetRole === 'shot_keyframe_b';
-    const preferred = wantSlotB
-      ? matchedShot.blockoutBPath ?? matchedShot.blockoutAPath
-      : matchedShot.blockoutAPath ?? matchedShot.blockoutBPath;
-    if (preferred) return [preferred];
-    return availableBlockouts[0] ? [availableBlockouts[0].path] : [];
-  }, [action.targetRole, availableBlockouts, matchedShot]);
-
-  const [attach3dBlockout, setAttach3dBlockout] = useState<boolean>(false);
-  const [selectedBlockouts, setSelectedBlockouts] = useState<string[]>(defaultBlockoutPaths);
-
-  useEffect(() => {
-    setSelectedBlockouts((prev) => (prev.length > 0 ? prev : defaultBlockoutPaths));
-  }, [defaultBlockoutPaths]);
-
-  const isDone = action.status === 'done' && Boolean(action.resultRelativePath);
-  const isBusy = isRunning || action.status === 'running';
-  const connected = Boolean(bridgeStatus?.connected);
-  const loggedIn = Boolean(bridgeStatus?.geminiLoggedIn);
-
-  const isKeyframeRole =
-    action.targetRole === 'shot_keyframe_a' || action.targetRole === 'shot_keyframe_b';
-
-  const handleToggleBlockoutItem = (pathValue: string): void => {
-    setSelectedBlockouts((prev) =>
-      prev.includes(pathValue) ? prev.filter((p) => p !== pathValue) : [...prev, pathValue],
-    );
-  };
-
-  if (action.kind === 'gemini_image' || action.kind === 'flow_image') {
-    const effectiveRefs = attach3dBlockout
-      ? Array.from(new Set([...activeRefPaths, ...selectedBlockouts]))
-      : activeRefPaths;
-    const supportsMasterRefs = isKeyframeRole || action.targetRole === 'character_grid';
-    const refGallery = activeRefItems.map((item) => ({
-      url: toMediaUrl(projectId, item.path),
-      title: isZh ? item.labelZh : item.labelEn,
-      subtitle: item.path.split('/').pop() ?? item.path,
-    }));
-
-    return (
-      <article
-        className={`sc-coach-action-card${isDone ? ' sc-coach-action-card--done' : ''}`}
-      >
-        <div className="sc-coach-action-card__head">
-          <div className="sc-coach-action-card__title-group">
-            <ImageIcon
-              size={15}
-              strokeWidth={1.75}
-              aria-hidden="true"
-              className="sc-coach-action-card__icon"
-            />
-            <div style={{ minWidth: 0 }}>
-              <h4 className="sc-coach-action-card__title">{action.title}</h4>
-              {archivePath ? (
-                <code className="sc-coach-action-card__path">{archivePath}</code>
-              ) : null}
-            </div>
-          </div>
-
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span
-              className={`sc-badge${
-                isDone ? ' sc-badge--ready' : isBusy ? ' sc-badge--queued' : ''
-              }`}
-            >
-              {isDone ? (
-                <>
-                  <Check size={11} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{isZh ? '已归档同步' : 'Archived & Synced'}</span>
-                </>
-              ) : isBusy ? (
-                <>
-                  <RefreshCw
-                    size={11}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className="sc-icon-spin"
-                  />
-                  <span>{isZh ? '外联生图中…' : 'Generating…'}</span>
-                </>
-              ) : (
-                <span>{isZh ? `Step ${stepNumber} 待出图` : 'Ready to Generate'}</span>
-              )}
-            </span>
-            {isBusy ? (
-              <button
-                type="button"
-                className="sc-btn sc-btn--ghost sc-btn--sm"
-                onClick={() => void onResetAction(action)}
-                title={isZh ? '立即重置该卡片的等待状态' : 'Reset busy state'}
-              >
-                <span>{isZh ? '取消重置' : 'Reset'}</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Auto-mounted Reference Assets (Visual Thumbnail Tray with Zoom & Per-Shot Override) */}
-        {activeRefItems.length > 0 || (supportsMasterRefs && allProjectMasters.length > 0) ? (
-          <div className="sc-coach-ref-tray">
-            <div className="sc-coach-ref-row__head">
-              <span className="sc-coach-ref-row__label">
-                {isZh
-                  ? `挂载母版参考（${activeRefItems.length} 张，点缩略图可放大核验）：`
-                  : `Attached Masters (${activeRefItems.length}, click to inspect):`}
-              </span>
-              <div className="sc-coach-ref-row__controls">
-                {customRefPaths !== null ? (
-                  <button
-                    type="button"
-                    className="sc-coach-inline-link"
-                    onClick={() => {
-                      setCustomRefPaths(null);
-                      setRefPickerOpen(false);
-                    }}
-                  >
-                    {isZh ? '恢复本镜默认' : 'Reset Default'}
-                  </button>
-                ) : null}
-                {supportsMasterRefs && availableAddableMasters.length > 0 && activeRefItems.length < 6 ? (
-                  <button
-                    type="button"
-                    className="sc-coach-ref-add-btn"
-                    onClick={() => setRefPickerOpen((v) => !v)}
-                    aria-expanded={refPickerOpen}
-                  >
-                    <Plus size={12} strokeWidth={2} aria-hidden="true" />
-                    <span>{isZh ? '增补母版' : 'Add Master'}</span>
-                  </button>
-                ) : null}
-                {supportsMasterRefs ? (
-                  <button
-                    type="button"
-                    className="sc-coach-ref-add-btn"
-                    onClick={() => {
-                      void openLocalProjectFolderApi(projectId, '02_角色与场景母版').catch((err) => {
-                        onNotify(err instanceof Error ? err.message : String(err));
-                      });
-                    }}
-                    title={
-                      isZh
-                        ? '打开本地 02_角色与场景母版 文件夹，方便随时手动拖图进 Flow'
-                        : 'Open local masters folder for manual drag-and-drop into Flow'
-                    }
-                  >
-                    <FolderOpen size={12} strokeWidth={1.85} aria-hidden="true" />
-                    <span>{isZh ? '打开母版夹' : 'Open Folder'}</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            {activeRefItems.length > 0 ? (
-              <div className="sc-coach-ref-row__chips">
-                {activeRefItems.map((item, refIdx) => {
-                  const label = isZh ? item.labelZh : item.labelEn;
-                  const fileName = item.path.split('/').pop() ?? item.path;
-                  return (
-                    <div key={item.path} className="sc-coach-ref-chip">
-                      <button
-                        type="button"
-                        className="sc-coach-ref-chip__preview"
-                        onClick={() =>
-                          openImageZoom({
-                            items: refGallery,
-                            initialIndex: refIdx,
-                          })
-                        }
-                        title={
-                          isZh
-                            ? `点击放大核验：${label}（${fileName}）`
-                            : `Click to inspect: ${label} (${fileName})`
-                        }
-                      >
-                        <img
-                          src={toMediaUrl(projectId, item.path)}
-                          alt={label}
-                          className="sc-coach-ref-chip__thumb"
-                          loading="lazy"
-                        />
-                        <span className="sc-coach-ref-chip__label">{label}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="sc-coach-ref-chip__remove"
-                        onClick={() => handleRemoveRefPath(item.path)}
-                        aria-label={isZh ? `从本镜移除 ${label}` : `Remove ${label}`}
-                        title={isZh ? `从本镜移除 ${label}` : `Remove ${label}`}
-                      >
-                        <X size={11} strokeWidth={2} aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="sc-coach-ref-empty">
-                {isZh
-                  ? '本镜已清空参考图，将纯文本直出（可点右上角「增补母版」或「恢复本镜默认」）。'
-                  : 'No reference images attached for this shot (click Add Master or Reset Default).'}
-              </div>
-            )}
-
-            {refPickerOpen && availableAddableMasters.length > 0 ? (
-              <div className="sc-coach-ref-picker">
-                <span className="sc-coach-ref-picker__hint">
-                  {isZh ? '点击追加到本镜参考（最多 6 张）：' : 'Click to attach (max 6):'}
-                </span>
-                <div className="sc-coach-ref-row__chips">
-                  {availableAddableMasters.map((item) => {
-                    const label = isZh ? item.labelZh : item.labelEn;
-                    return (
-                      <button
-                        key={item.path}
-                        type="button"
-                        className="sc-coach-ref-chip sc-coach-ref-chip--addable"
-                        onClick={() => handleAddRefPath(item.path)}
-                      >
-                        <img
-                          src={toMediaUrl(projectId, item.path)}
-                          alt={label}
-                          className="sc-coach-ref-chip__thumb"
-                          loading="lazy"
-                        />
-                        <span className="sc-coach-ref-chip__label">+ {label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Optional 3D Stage Blockout Switch (Round 6 alignment point) */}
-        {availableBlockouts.length > 0 ? (
-          <div className="sc-coach-blockout-opt">
-            <label className="sc-coach-checkbox">
-              <input
-                type="checkbox"
-                checked={attach3dBlockout}
-                onChange={(e) => setAttach3dBlockout(e.target.checked)}
-              />
-              <span>
-                {isZh
-                  ? '可选：附带 3D 导演台防跳轴草图一起喂给 Gemini（不勾则直出极速主干）'
-                  : 'Optional: Attach 3D Stage 180°-safe blockout PNG (leave unchecked for fast master path)'}
-              </span>
-            </label>
-
-            {attach3dBlockout ? (
-              <div className="sc-coach-blockout-choices">
-                {availableBlockouts.map((blk) => {
-                  const checked = selectedBlockouts.includes(blk.path);
-                  return (
-                    <label key={blk.path} className="sc-coach-blockout-pill">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => handleToggleBlockoutItem(blk.path)}
-                      />
-                      <span>
-                        {blk.shotLabel} · Frame {blk.slot}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : isKeyframeRole ? (
-          <div className="sc-coach-blockout-quiet">
-            <Box size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              {isZh ? '需要强控刁钻机位？' : 'Need strict perspective control?'}
-            </span>
-            <button
-              type="button"
-              className="sc-coach-inline-link"
-              onClick={() => onJumpToTab('stage3d')}
-            >
-              {isZh ? '去 3D 舞台截透视草图' : 'Capture Blockout in 3D Stage'}
-            </button>
-          </div>
-        ) : null}
-
-        {/* Expandable Editable Prompt */}
-        <details
-          className="sc-disclosure"
-          open={promptOpen}
-          onToggle={(e) => setPromptOpen(e.currentTarget.open)}
-        >
-          <summary>
-            {isZh ? '查看 / 微调英文生图提示词' : 'Inspect / Fine-Tune Image Prompt'}
-          </summary>
-          <div className="sc-coach-prompt-edit">
-            <textarea
-              className="sc-textarea"
-              rows={3}
-              value={promptDraft}
-              onChange={(e) => setPromptDraft(e.target.value)}
-            />
-            <div className="sc-coach-prompt-edit__bar">
-              <AccessibleCopyButton
-                text={promptDraft}
-                label={isZh ? '复制生图 Prompt' : 'Copy Prompt'}
-                copiedLabel={isZh ? '已复制' : 'Copied'}
-                statusPosition="right"
-                onCopied={() =>
-                  onNotify(isZh ? '已复制英文生图提示词' : 'Image prompt copied')
-                }
-              />
-            </div>
-          </div>
-        </details>
-
-        {/* Disconnected helper strip */}
-        {!connected ? (
-          <div className="sc-coach-offline-hint">
-            <AlertCircle size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              {isZh
-                ? '网页 Gemini 扩展尚未联机，可点击右侧 10 秒连接扩展直出，或复制提示词手动生图。'
-                : 'Gemini bridge extension offline — connect in 10s or copy prompt manually.'}
-            </span>
-            <button
-              type="button"
-              className="sc-btn sc-btn--sm"
-              onClick={onOpenBridgeModal}
-            >
-              <Plug size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>{isZh ? '10 秒连接扩展' : 'Connect Extension'}</span>
-            </button>
-          </div>
-        ) : null}
-
-        {/* Action CTA Row: Google Flow Multi-Candidate Primary + Pull + Gemini Secondary */}
-        <div className="sc-coach-action-card__footer">
-          <button
-            type="button"
-            className="sc-btn sc-btn--primary"
-            disabled={isBusy}
-            onClick={() => void onExecuteFlowImage(action, promptDraft, effectiveRefs)}
-          >
-            {isBusy ? (
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" className="sc-icon-spin" />
-            ) : (
-              <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
-            )}
-            <span>
-              {isBusy
-                ? isZh
-                  ? '后台生成候选中…'
-                  : 'Generating Candidates…'
-                : isZh
-                  ? '🎨 让 Google Flow 生图供我选'
-                  : 'Generate Candidates in Flow'}
-            </span>
-          </button>
-
-          {hasAgentChatHost() ? (
-            <button
-              type="button"
-              className="sc-btn"
-              disabled={isBusy}
-              onClick={() => onExecuteAntigravityImage(action, promptDraft, effectiveRefs)}
-              title={(() => {
-                const hostLabel = getAgentHostName() ?? 'AI';
-                return isZh
-                  ? `无需外部浏览器，直接派发给 ${hostLabel} 生图工具生成落盘`
-                  : `Generate directly via ${hostLabel} built-in image tool`;
-              })()}
-            >
-              <Wand2 size={13} strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {(() => {
-                  const hostLabel = getAgentHostName() ?? 'AI';
-                  return isZh ? `⚡ ${hostLabel} 直出` : `${hostLabel} Gen`;
-                })()}
-              </span>
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            className="sc-btn"
-            onClick={() => void onPullFlowImage(action)}
-            title={
-              isZh
-                ? '从已打开的 flow.google.com 标签页一键吸取新生成的多张候选图片'
-                : 'Pull newly rendered candidate images from open Flow tab'
-            }
-          >
-            <Download size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>{isZh ? '⚡ 吸取 Flow 新图' : 'Pull from Flow'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="sc-btn sc-btn--ghost"
-            disabled={isBusy}
-            onClick={() => void onExecuteImage(action, promptDraft, effectiveRefs)}
-          >
-            <span>
-              {connected && !loggedIn
-                ? isZh
-                  ? '登录 Gemini 生图'
-                  : 'Gemini Sign-In'
-                : isZh
-                  ? 'Gemini 生图'
-                  : 'Via Gemini'}
-            </span>
-          </button>
-
-          <AccessibleCopyButton
-            text={promptDraft}
-            label={isZh ? '复制 Prompt' : 'Copy Prompt'}
-            copiedLabel={isZh ? '已复制' : 'Copied'}
-            statusPosition="right"
-            onCopied={() => onNotify(isZh ? '已复制 Prompt' : 'Prompt copied')}
-          />
-        </div>
-
-        {/* Multi-Candidate Contact Sheet Lightbox ("给我生图然后我选") */}
-        <CandidatePickerStrip
-          projectId={projectId}
-          episodeId={episodeId}
-          stepNumber={stepNumber}
-          action={action}
-          bible={bible}
-          storyboard={storyboard}
-          isZh={isZh}
-          onSelected={onCandidateSelected}
-          onNotify={onNotify}
-        />
-      </article>
-    );
-  }
-
-  if (action.kind === 'flow_video') {
-    return (
-      <article className="sc-coach-action-card">
-        <div className="sc-coach-action-card__head">
-          <div className="sc-coach-action-card__title-group">
-            <Video
-              size={15}
-              strokeWidth={1.75}
-              aria-hidden="true"
-              className="sc-coach-action-card__icon"
-            />
-            <div style={{ minWidth: 0 }}>
-              <h4 className="sc-coach-action-card__title">{action.title}</h4>
-              {archivePath ? (
-                <code className="sc-coach-action-card__path">{archivePath}</code>
-              ) : null}
-            </div>
-          </div>
-          {matchedShot ? (
-            <span className="sc-badge sc-badge--optical">
-              #{String(matchedShot.index).padStart(2, '0')} · {matchedShot.shotSize}{' '}
-              {matchedShot.focalLengthMm}mm
-            </span>
-          ) : null}
-        </div>
-
-        <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
-
-        <div className="sc-coach-action-card__footer">
-          <button
-            type="button"
-            className="sc-btn sc-btn--primary"
-            onClick={() => void onExecuteFlow(action)}
-          >
-            <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              {isZh
-                ? '🎬 送 Google Flow (flow.google.com) 挂载首尾帧生视频'
-                : 'Send to Google Flow (flow.google.com) & Auto-Ingest'}
-            </span>
-          </button>
-
-          <AccessibleCopyButton
-            text={action.promptOrCode}
-            label={isZh ? '仅复制运镜词' : 'Copy Veo Prompt'}
-            copiedLabel={isZh ? '已复制' : 'Copied'}
-            statusPosition="right"
-            onCopied={() =>
-              onNotify(isZh ? '已复制 Veo 3.1 五层运镜词' : 'Veo 3.1 prompt copied')
-            }
-          />
-        </div>
-      </article>
-    );
-  }
-
-  // colab_code | copy_prompt
-  return (
-    <article className="sc-coach-action-card">
-      <div className="sc-coach-action-card__head">
-        <div className="sc-coach-action-card__title-group">
-          <Code2
-            size={15}
-            strokeWidth={1.75}
-            aria-hidden="true"
-            className="sc-coach-action-card__icon"
-          />
-          <h4 className="sc-coach-action-card__title">{action.title}</h4>
-        </div>
-        <AccessibleCopyButton
-          text={action.promptOrCode}
-          label={
-            action.kind === 'colab_code'
-              ? isZh
-                ? '复制脚本'
-                : 'Copy Script'
-              : isZh
-                ? '一键复制'
-                : 'Copy'
-          }
-          copiedLabel={isZh ? '已复制' : 'Copied'}
-          statusPosition="left"
-          onCopied={() => onNotify(isZh ? '已复制到剪贴板' : 'Copied to clipboard')}
-        />
-      </div>
-
-      {action.kind === 'colab_code' ? (
-        <details>
-          <summary>{isZh ? '查看 Colab 脚本' : 'View Colab script'}</summary>
-          <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
-        </details>
-      ) : (
-        <pre className="sc-coach-code-snippet">{action.promptOrCode}</pre>
-      )}
-    </article>
-  );
-};
 
 // ============================================================================
 // Main GeminiCoachDesk Component
@@ -1039,6 +163,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
   const [askingBusy, setAskingBusy] = useState(false);
   const [advancingBusy, setAdvancingBusy] = useState(false);
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
+  const [batchActiveActionId, setBatchActiveActionId] = useState<string | null>(null);
   const [askInput, setAskInput] = useState('');
   const [manualPaste, setManualPaste] = useState('');
   const [importingManual, setImportingManual] = useState(false);
@@ -1294,7 +419,11 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
 
     setRunningActionId(action.id);
     try {
-      const matchedShot = resolveShotForCoachAction(action, storyboard);
+      const isShotRole =
+        action.targetRole === 'shot_keyframe_a' ||
+        action.targetRole === 'shot_keyframe_b' ||
+        action.kind === 'flow_video';
+      const matchedShot = isShotRole ? resolveShotForCoachAction(action, storyboard) : null;
       const res = await dispatchFlowImageApi(projectId, {
         episodeId,
         stepNumber: activeStep.stepNumber,
@@ -1383,7 +512,11 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
     }
     setRunningActionId(action.id);
     try {
-      const matchedShot = resolveShotForCoachAction(action, storyboard);
+      const isShotRole =
+        action.targetRole === 'shot_keyframe_a' ||
+        action.targetRole === 'shot_keyframe_b' ||
+        action.kind === 'flow_video';
+      const matchedShot = isShotRole ? resolveShotForCoachAction(action, storyboard) : null;
       const res = await pullConnectorPageApi(projectId, {
         episodeId,
         connector: 'flow',
@@ -2253,6 +1386,23 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
               />
             ) : null}
 
+            {/* Step 7 3D Blockout Readiness & Multi-Card Serial Batch Runner (Steps 3-6, 8, 10) */}
+            <CoachBatchRunnerBar
+              key={`${projectId}:${episodeId}:${activeStep.stepNumber}`}
+              projectId={projectId}
+              episodeId={episodeId}
+              activeStep={activeStep}
+              bridgeStatus={bridgeStatus}
+              bible={bible}
+              storyboard={storyboard}
+              isZh={isZh}
+              onActiveBatchActionChange={setBatchActiveActionId}
+              onSessionChange={onSessionChange}
+              onOpenBridgeModal={onOpenBridgeModal}
+              onJumpToTab={onJumpToTab}
+              onNotify={onNotify}
+            />
+
             {/* Step One-Click Execution Action Cards */}
             {activeStep.actions.length > 0 ? (
               <div className="sc-coach-actions-section">
@@ -2268,7 +1418,7 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                 <div className="sc-coach-actions-grid">
                   {activeStep.actions.map((action) => (
                     <CoachActionCardItem
-                      key={action.id}
+                      key={`${projectId}:${episodeId}:${action.id}`}
                       projectId={projectId}
                       episodeId={episodeId}
                       stepNumber={activeStep.stepNumber}
@@ -2277,7 +1427,8 @@ export const GeminiCoachDesk: React.FC<GeminiCoachDeskProps> = ({
                       bible={bible}
                       storyboard={storyboard}
                       availableBlockouts={availableBlockouts}
-                      isRunning={runningActionId === action.id}
+                      isRunning={runningActionId === action.id || batchActiveActionId === action.id}
+                      isBatchHighlighted={batchActiveActionId === action.id}
                       onExecuteFlowImage={handleExecuteFlowImage}
                       onExecuteAntigravityImage={handleExecuteAntigravityImage}
                       onPullFlowImage={handlePullFlowImage}

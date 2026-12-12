@@ -1010,6 +1010,8 @@ export function normalizeBible(raw: unknown): SeriesBible {
 
   const normalizeStatus = (val: unknown): AssetGenerationStatus =>
     val === 'queued' || val === 'ready' ? val : 'draft';
+  const isRasterAssetImage = (rel?: string): boolean =>
+    Boolean(rel && /\.(png|jpe?g|webp)$/i.test(rel.trim()));
 
   const characters: CharacterAsset[] = charsRaw.map((item, idx) => {
     const c = isRecord(item) ? item : {};
@@ -1027,7 +1029,7 @@ export function normalizeBible(raw: unknown): SeriesBible {
               wardrobePrompt: asString(v.wardrobePrompt, ''),
               gridImage2x2: gridImg,
               gridCandidates: gridCandidates.length > 0 ? gridCandidates : undefined,
-              status: gridImg ? 'ready' : normalizeStatus(v.status),
+              status: isRasterAssetImage(gridImg) ? 'ready' : normalizeStatus(v.status),
             };
           })
         : [
@@ -1075,7 +1077,7 @@ export function normalizeBible(raw: unknown): SeriesBible {
       conceptImage,
       conceptCandidates: conceptCandidates.length > 0 ? conceptCandidates : undefined,
       customFixtures,
-      status: conceptImage ? 'ready' : normalizeStatus(l.status),
+      status: isRasterAssetImage(conceptImage) ? 'ready' : normalizeStatus(l.status),
     };
   });
 
@@ -1106,7 +1108,7 @@ export function normalizeBible(raw: unknown): SeriesBible {
       referenceImage,
       refCandidates: refCandidates.length > 0 ? refCandidates : undefined,
       ownerCharacterId: asOptionalString(p.ownerCharacterId),
-      status: referenceImage ? 'ready' : normalizeStatus(p.status),
+      status: isRasterAssetImage(referenceImage) ? 'ready' : normalizeStatus(p.status),
     };
   });
 

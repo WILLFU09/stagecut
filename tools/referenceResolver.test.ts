@@ -4,8 +4,10 @@ import {
   collectAllProjectMasterReferences,
   inferBeatCharacterIds,
   resolveAutoReferenceItems,
+  resolveShotForAction,
 } from '../src/shared/referenceResolver';
 import {
+  normalizeBible,
   SCHEMA_VERSION,
   type CoachStepActionCard,
   type SeriesBible,
@@ -348,4 +350,100 @@ test('inferBeatCharacterIds narrows solo beats while keeping two-character and O
     }),
     ['char_lead_a', 'char_lead_b'],
   );
+});
+
+test('shared-base-name characters (阿杰 vs 杀手阿杰) keep char_lead_b on dual & closeup_b shots, and normalizeBible ignores .svg placeholders', () => {
+  const bible = normalizeBible({
+    characters: [
+      {
+        id: 'char_lead_a',
+        name: '阿杰（年轻 · 26岁）',
+        variants: [
+          {
+            id: 'v_a',
+            name: '默认',
+            wardrobePrompt: 'bomber jacket',
+            gridImage2x2: '02_角色与场景母版/演员角色/char_lead_a_2x2.svg',
+            status: 'draft',
+          },
+        ],
+      },
+      {
+        id: 'char_lead_b',
+        name: '杀手阿杰（未来 · 36岁）',
+        masterImage: '02_角色与场景母版/演员角色/CHAR_lead_b_Master.webp',
+        variants: [
+          {
+            id: 'v_b',
+            name: '默认',
+            wardrobePrompt: 'black trench coat',
+            gridImage2x2: '02_角色与场景母版/演员角色/CHAR_lead_b_2x2.webp',
+            status: 'ready',
+          },
+        ],
+      },
+    ],
+    locations: [],
+    props: [],
+  });
+
+  // SVG placeholder must NOT revert draft status to ready
+  assert.equal(bible.characters[0]?.variants[0]?.status, 'draft');
+  assert.equal(bible.characters[1]?.variants[0]?.status, 'ready');
+
+  const sb = makeFixtureStoryboard();
+  sb.shots = [
+    {
+      ...sb.shots[0]!,
+      id: 'shot_07',
+      cameraPreset: 'master',
+      characterIds: ['char_lead_a', 'char_lead_b'],
+      actionSummary: '玻璃门居画幅正中将时空一分为二：左侧亭内年轻阿杰坠入青蓝暗影僵立，右侧黑伞逼近。',
+      motionDescription: '双人对峙',
+    },
+    {
+      ...sb.shots[0]!,
+      id: 'shot_08',
+      index: 2,
+      cameraPreset: 'closeup_b',
+      characterIds: ['char_lead_a', 'char_lead_b'],
+      actionSummary: '85mm 极近景急速推近枪口击锤与苍老阿杰泪光闪烁的瞳孔。',
+      motionDescription: '极近景推近',
+    },
+  ];
+
+  for (const sid of ['shot_07', 'shot_08']) {
+    const refs = resolveAutoReferenceItems({
+      action: {
+        id: `act_kf_a_${sid}`,
+        kind: 'flow_image',
+        title: sid,
+        targetRole: 'shot_keyframe_a',
+        targetEntityId: sid,
+        promptOrCode: '',
+        status: 'idle',
+      },
+      bible,
+      storyboard: sb,
+      maxCount: 6,
+    });
+    assert.ok(
+      refs.some((r) => r.entityId === 'char_lead_b'),
+      `${sid} must retain char_lead_b reference instead of returning 0 character refs`,
+    );
+  }
+
+  // Non-shot role must never leak shots[0] via resolveShotForAction
+  const leaked = resolveShotForAction(
+    {
+      id: 'act_custom_char',
+      kind: 'flow_image',
+      title: '生成角色定妆',
+      targetRole: 'character_master',
+      promptOrCode: '',
+      status: 'idle',
+    },
+    sb,
+  );
+  assert.equal(leaked, null);
 });

@@ -18,6 +18,12 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import {
+  resolveCharacterTarget,
+  resolveLocationTarget,
+  resolvePropTarget,
+  resolveShotTarget,
+} from '../../../shared/entityMatcher';
 import type {
   BgmMuteWindow,
   CoachStepActionCard,
@@ -320,8 +326,13 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
     let currentActive = isRealRaster(action.resultRelativePath) ? action.resultRelativePath : '';
 
     if (role === 'character_master') {
-      const ch =
-        bible.characters.find((c) => c.id === action.targetEntityId) ?? bible.characters[0];
+      const ch = resolveCharacterTarget(bible.characters, {
+        targetEntityId: action.targetEntityId,
+        actionId: action.id,
+        targetFileName: action.targetFileName,
+        title: action.title,
+        allowFallbackWhenUnspecified: !action.targetEntityId,
+      });
       if (ch) {
         if (isRealRaster(ch.masterImage)) {
           currentActive = ch.masterImage;
@@ -330,8 +341,13 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
         (ch.masterCandidates ?? []).forEach(pushItem);
       }
     } else if (role === 'character_grid') {
-      const ch =
-        bible.characters.find((c) => c.id === action.targetEntityId) ?? bible.characters[0];
+      const ch = resolveCharacterTarget(bible.characters, {
+        targetEntityId: action.targetEntityId,
+        actionId: action.id,
+        targetFileName: action.targetFileName,
+        title: action.title,
+        allowFallbackWhenUnspecified: !action.targetEntityId,
+      });
       const v = ch?.variants[0];
       if (v) {
         if (isRealRaster(v.gridImage2x2)) {
@@ -341,8 +357,13 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
         (v.gridCandidates ?? []).forEach(pushItem);
       }
     } else if (role === 'location_master') {
-      const loc =
-        bible.locations.find((l) => l.id === action.targetEntityId) ?? bible.locations[0];
+      const loc = resolveLocationTarget(bible.locations, {
+        targetEntityId: action.targetEntityId,
+        actionId: action.id,
+        targetFileName: action.targetFileName,
+        title: action.title,
+        allowFallbackWhenUnspecified: !action.targetEntityId,
+      });
       if (loc) {
         if (isRealRaster(loc.conceptImage)) {
           currentActive = loc.conceptImage;
@@ -351,7 +372,13 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
         (loc.conceptCandidates ?? []).forEach(pushItem);
       }
     } else if (role === 'prop_master') {
-      const prop = bible.props.find((p) => p.id === action.targetEntityId) ?? bible.props[0];
+      const prop = resolvePropTarget(bible.props, {
+        targetEntityId: action.targetEntityId,
+        actionId: action.id,
+        targetFileName: action.targetFileName,
+        title: action.title,
+        allowFallbackWhenUnspecified: !action.targetEntityId,
+      });
       if (prop) {
         if (isRealRaster(prop.referenceImage)) {
           currentActive = prop.referenceImage;
@@ -360,8 +387,13 @@ export const CandidatePickerStrip: React.FC<CandidatePickerStripProps> = ({
         (prop.refCandidates ?? []).forEach(pushItem);
       }
     } else if ((role === 'shot_keyframe_a' || role === 'shot_keyframe_b') && storyboard) {
-      const shot =
-        storyboard.shots.find((s) => s.id === action.targetEntityId) ?? storyboard.shots[0];
+      const shot = resolveShotTarget(storyboard.shots, {
+        targetEntityId: action.targetEntityId,
+        actionId: action.id,
+        targetFileName: action.targetFileName,
+        title: action.title,
+        allowFallbackWhenUnspecified: !action.targetEntityId,
+      });
       if (shot) {
         const list =
           role === 'shot_keyframe_a' ? shot.keyframeACandidates : shot.keyframeBCandidates;

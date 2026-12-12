@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { STUDIO_DIRS } from '../../shared/presets';
 import {
@@ -34,10 +36,36 @@ export interface ResolvedShotTimelineItem {
   visualKind: 'video' | 'image';
   visualAbsPath: string;
   visualHasEmbeddedAudio: boolean;
+  /** Physical media duration in seconds when `visualKind === 'video'` (from ffprobe or candidate metadata). */
+  visualSourceDurationSec?: number;
   dialogueAbsPath?: string;
   ambienceAbsPath?: string;
   dialogueText: string;
   speakerName?: string;
+}
+
+const execFileAsync = promisify(execFile);
+
+export async function probeMediaDurationSec(absPath: string): Promise<number | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        absPath,
+      ],
+      { windowsHide: true, timeout: 5000 },
+    );
+    const parsed = Number.parseFloat(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ResolvedEpisodeBgm {
@@ -321,6 +349,7 @@ export async function resolveEpisodeTimeline(params: {
     let visualKind: 'video' | 'image' = 'image';
     let visualAbsPath: string | undefined;
     let visualHasEmbeddedAudio = false;
+    let visualSourceDurationSec: number | undefined;
 
     const activeVideo =
       shot.videoCandidates.find((v) => v.id === shot.activeVideoId) ?? shot.videoCandidates[0];
@@ -330,6 +359,14 @@ export async function resolveEpisodeTimeline(params: {
         visualKind = 'video';
         visualAbsPath = resolvedVid;
         visualHasEmbeddedAudio = activeVideo.hasEmbeddedAudio !== false;
+        const probedDur = await probeMediaDurationSec(resolvedVid);
+        visualSourceDurationSec =
+          probedDur ??
+          (typeof activeVideo.durationSec === 'number' &&
+          Number.isFinite(activeVideo.durationSec) &&
+          activeVideo.durationSec > 0
+            ? activeVideo.durationSec
+            : undefined);
       }
     }
 
@@ -383,18 +420,28 @@ export async function resolveEpisodeTimeline(params: {
       ? bible.characters.find((c) => c.id === shot.speakerCharacterId)
       : undefined;
 
+    const safeTrimInSec =
+      visualKind === 'video'
+        ? visualSourceDurationSec !== undefined && timing.trimInSec >= visualSourceDurationSec
+          ? Math.max(0, Number((visualSourceDurationSec - 0.1).toFixed(3)))
+          : timing.trimInSec
+        : 0;
+    const safeTrimInFrames =
+      visualKind === 'video' ? Math.max(0, Math.round(safeTrimInSec * EXPORT_FPS)) : 0;
+
     items.push({
       shot,
       shotIndex: i + 1,
       startFrames: cursorFrames,
       durationFrames: timing.durationFrames,
-      trimInFrames: visualKind === 'video' ? timing.trimInFrames : 0,
+      trimInFrames: safeTrimInFrames,
       startSec: cursorFrames / EXPORT_FPS,
       durationSec: timing.durationSec,
-      trimInSec: visualKind === 'video' ? timing.trimInSec : 0,
+      trimInSec: safeTrimInSec,
       visualKind,
       visualAbsPath,
       visualHasEmbeddedAudio,
+      visualSourceDurationSec,
       dialogueAbsPath,
       ambienceAbsPath,
       dialogueText: shot.dialogue.trim(),

@@ -65,6 +65,28 @@ function writeDraft(key: string, draft: CameraDraft | null): void {
   changes.dispatchEvent(new Event(key));
 }
 
+export type ShotCameraDraftSnapshot = CameraDraft;
+
+export function readShotCameraDraft(
+  projectId: string,
+  episodeId: string,
+  shotId: string,
+): ShotCameraDraftSnapshot | null {
+  return readDraft(storageKey(projectId, episodeId, shotId));
+}
+
+export function clearShotCameraDraft(
+  projectId: string,
+  episodeId: string,
+  shotId: string,
+): void {
+  const key = storageKey(projectId, episodeId, shotId);
+  const current = readDraft(key);
+  if (!current) return;
+  const next: CameraDraft = current.slot === 'B' ? { slot: 'B' } : {};
+  writeDraft(key, next);
+}
+
 function useStoredDraft(key: string): CameraDraft | null {
   const subscribe = useCallback((notify: () => void) => {
     changes.addEventListener(key, notify);

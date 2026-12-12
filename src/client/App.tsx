@@ -134,6 +134,8 @@ const StudioShell: React.FC = () => {
 
   const [bible, setBible] = useState<SeriesBible>(EMPTY_BIBLE);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
+  const storyboardRef = useRef<Storyboard | null>(storyboard);
+  storyboardRef.current = storyboard;
   const [fallbackSceneId, setFallbackSceneId] = useState('sc01');
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const activeStageShot = storyboard?.shots.find((shot) => shot.id === selectedShotId)
@@ -788,10 +790,40 @@ const StudioShell: React.FC = () => {
   };
 
   const handleUpdateSingleShot = async (nextShot: ShotItem): Promise<void> => {
-    if (!storyboard || !activeProjectId) return;
+    const latestStoryboard = storyboardRef.current;
+    if (!latestStoryboard || !activeProjectId) return;
     const nextSb: Storyboard = {
-      ...storyboard,
-      shots: storyboard.shots.map((s) => (s.id === nextShot.id ? nextShot : s)),
+      ...latestStoryboard,
+      shots: latestStoryboard.shots.map((s) => (s.id === nextShot.id ? nextShot : s)),
+    };
+    await handleSaveStoryboard(nextSb);
+  };
+
+  const handleBatchUpdateShots = async (updatedShots: readonly ShotItem[]): Promise<void> => {
+    const latestStoryboard = storyboardRef.current;
+    if (!latestStoryboard || !activeProjectId || updatedShots.length === 0) return;
+    const byId = new Map(updatedShots.map((s) => [s.id, s]));
+    const nextSb: Storyboard = {
+      ...latestStoryboard,
+      // Merge ONLY 3D blockout & camera fields onto the freshest shot objects so concurrent
+      // WS-ingested keyframes, videos, and audio tracks on any shot are never overwritten.
+      shots: latestStoryboard.shots.map((current) => {
+        const patch = byId.get(current.id);
+        if (!patch) return current;
+        const nextStatus =
+          !current.status || current.status === 'planned' ? patch.status : current.status;
+        return {
+          ...current,
+          interpolationMode: patch.interpolationMode,
+          focalLengthMm: patch.focalLengthMm,
+          cameraPreset: patch.cameraPreset,
+          cameraRigA: patch.cameraRigA,
+          cameraRigB: patch.cameraRigB ?? current.cameraRigB,
+          blockoutAPath: patch.blockoutAPath ?? current.blockoutAPath,
+          blockoutBPath: patch.blockoutBPath ?? current.blockoutBPath,
+          status: nextStatus,
+        };
+      }),
     };
     await handleSaveStoryboard(nextSb);
   };
@@ -1146,6 +1178,13 @@ const StudioShell: React.FC = () => {
               onSyncToGoogleDrive={() => handleSyncToGoogleDrive()}
               onOpenGoogleDriveFolder={() => handleOpenGoogleDriveFolder()}
               onCoachSessionChange={(next) => {
+                if (
+                  next &&
+                  (next.projectId !== activeRef.current.projectId ||
+                    next.episodeId !== activeRef.current.episodeId)
+                ) {
+                  return;
+                }
                 setCoachSession(next);
                 if (!next || typeof next.streamingStepNumber !== 'number') {
                   setStreamingCoach(null);
@@ -1430,9 +1469,11 @@ const StudioShell: React.FC = () => {
               aspectRatio={activeProject.aspectRatio}
               bible={bible}
               shot={activeStageShot}
+              sceneShots={storyboard?.shots.filter((s) => s.sceneId === activeSceneId)}
               stageLayout={stageLayout}
               onSaveStageLayout={handleSaveStageLayout}
               onUpdateShot={handleUpdateSingleShot}
+              onBatchUpdateShots={handleBatchUpdateShots}
               onNotify={showToast}
             /> : (
               <div className="sc-workspace-notice" role="status">

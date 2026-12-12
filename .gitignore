@@ -11,4 +11,7 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+%SystemDrive%/
+.claude/
+NVIDIA Corporation/
 extensions/stagecut-cindy-plugin/*.cindy

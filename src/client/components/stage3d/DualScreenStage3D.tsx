@@ -91,7 +91,11 @@ import {
 } from './poseRigging';
 import { RoomWhitebox } from './RoomWhitebox';
 import { SafeFrameHud } from './SafeFrameHud';
-import { useShotCameraDraft } from './shotCameraDraft';
+import {
+  clearShotCameraDraft,
+  readShotCameraDraft,
+  useShotCameraDraft,
+} from './shotCameraDraft';
 import { formatPlainCameraPresetLabel, getStage3DText } from './stage3dI18n';
 import './stage3d.css';
 
@@ -101,9 +105,11 @@ export interface DualScreenStage3DProps {
   aspectRatio: AspectRatio;
   bible: SeriesBible;
   shot: ShotItem;
+  sceneShots?: readonly ShotItem[];
   stageLayout: StageLayout;
   onSaveStageLayout: (next: StageLayout) => Promise<void>;
   onUpdateShot: (next: ShotItem) => Promise<void>;
+  onBatchUpdateShots?: (updatedShots: readonly ShotItem[]) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -277,9 +283,11 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   aspectRatio,
   bible,
   shot,
+  sceneShots,
   stageLayout,
   onSaveStageLayout,
   onUpdateShot,
+  onBatchUpdateShots,
   onNotify,
 }) => {
   const { lang } = useI18n();
@@ -336,18 +344,32 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
   const [justGeneratedRigs, setJustGeneratedRigs] = useState<boolean>(false);
   const [justLookedAt, setJustLookedAt] = useState<boolean>(false);
   const [justExported, setJustExported] = useState<boolean>(false);
+  const [batchExportState, setBatchExportState] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    currentLabel: string;
+  } | null>(null);
+  const batchCancelRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+  const [justBatchExportedCount, setJustBatchExportedCount] = useState<number>(0);
 
   const savedTimerRef = useRef<number | null>(null);
   const rigTimerRef = useRef<number | null>(null);
   const lookTimerRef = useRef<number | null>(null);
   const exportTimerRef = useRef<number | null>(null);
+  const batchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      batchCancelRef.current = true;
       if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
       if (rigTimerRef.current !== null) window.clearTimeout(rigTimerRef.current);
       if (lookTimerRef.current !== null) window.clearTimeout(lookTimerRef.current);
       if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+      if (batchTimerRef.current !== null) window.clearTimeout(batchTimerRef.current);
     };
   }, []);
 
@@ -984,6 +1006,167 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
       void handleExportDualFramesAB();
     } else {
       void handleExportFrameA();
+    }
+  };
+
+  const batchCandidateShots = useMemo(() => sceneShots ?? [], [sceneShots]);
+  const missingBlockoutShots = useMemo(
+    () =>
+      batchCandidateShots.filter((item) => {
+        const effMode: InterpolationMode =
+          item.id === shot.id
+            ? localMode
+            : readShotCameraDraft(projectId, episodeId, item.id)?.mode ?? item.interpolationMode;
+        if (!item.blockoutAPath) return true;
+        if (effMode === 'start_end' && !item.blockoutBPath) return true;
+        return false;
+      }),
+    [batchCandidateShots, episodeId, localMode, projectId, shot.id],
+  );
+
+  const handleBatchExportSceneBlockouts = async (mode: 'missing' | 'all'): Promise<void> => {
+    if (isExporting || batchExportState?.running || !onBatchUpdateShots) return;
+    const targets = mode === 'missing' ? missingBlockoutShots : batchCandidateShots;
+    if (targets.length === 0) return;
+
+    batchCancelRef.current = false;
+    setIsExporting(true);
+    setIsPreviewingMotion(false);
+    setScrubProgress(null);
+    setJustBatchExportedCount(0);
+    setBatchExportState({
+      running: true,
+      done: 0,
+      total: targets.length,
+      currentLabel: `#${targets[0]!.index}`,
+    });
+
+    const updatedShots: ShotItem[] = [];
+    const exportedShotIds = new Set<string>();
+    let failedCount = 0;
+
+    try {
+      for (let idx = 0; idx < targets.length; idx += 1) {
+        if (batchCancelRef.current || !mountedRef.current) break;
+        const item = targets[idx]!;
+        const isCurrentEditingShot = item.id === shot.id;
+        const storedDraft = isCurrentEditingShot
+          ? null
+          : readShotCameraDraft(projectId, episodeId, item.id);
+        const rigA = isCurrentEditingShot
+          ? localRigA
+          : storedDraft?.rigA
+            ? storedDraft.rigA
+            : item.blockoutAPath
+              ? item.cameraRigA
+              : upgradeLegacyCafeMaster(item.cameraRigA, localLayout, aspectRatio);
+        const effMode: InterpolationMode = isCurrentEditingShot
+          ? localMode
+          : storedDraft?.mode ?? item.interpolationMode;
+        const rigB =
+          effMode === 'start_end'
+            ? isCurrentEditingShot
+              ? localRigB
+              : storedDraft?.rigB ?? item.cameraRigB ?? createDefaultRigBFromRigA(rigA)
+            : undefined;
+
+        setBatchExportState({
+          running: true,
+          done: idx,
+          total: targets.length,
+          currentLabel: `#${item.index} ${item.title ?? item.id}`,
+        });
+
+        try {
+          const dataUrlA = captureCleanDataUrlForRig(rigA);
+          const dataUrlB = rigB ? captureCleanDataUrlForRig(rigB) : undefined;
+
+          const savedA = await saveBlockoutApi(projectId, {
+            episodeId,
+            shotId: item.id,
+            slot: 'A',
+            dataUrl: dataUrlA,
+            updateStoryboard: false,
+          });
+          if (!mountedRef.current) break;
+
+          let savedBPath = item.blockoutBPath;
+          if (dataUrlB) {
+            const savedB = await saveBlockoutApi(projectId, {
+              episodeId,
+              shotId: item.id,
+              slot: 'B',
+              dataUrl: dataUrlB,
+              updateStoryboard: false,
+            });
+            if (!mountedRef.current) break;
+            savedBPath = savedB.relativePath;
+          }
+
+          const nextStatus =
+            !item.status || item.status === 'planned' ? 'blockout_ready' : item.status;
+
+          updatedShots.push({
+            ...item,
+            interpolationMode: effMode,
+            focalLengthMm: rigA.focalLengthMm,
+            cameraPreset: rigA.preset,
+            cameraRigA: rigA,
+            cameraRigB: rigB ?? item.cameraRigB,
+            blockoutAPath: savedA.relativePath,
+            blockoutBPath: effMode === 'start_end' ? savedBPath : item.blockoutBPath,
+            status: nextStatus,
+          });
+          exportedShotIds.add(item.id);
+        } catch (shotErr) {
+          failedCount += 1;
+          console.error(`[StageCut Stage3D] Batch export failed for ${item.id}:`, shotErr);
+        }
+
+        if (!mountedRef.current) break;
+        setBatchExportState({
+          running: true,
+          done: idx + 1,
+          total: targets.length,
+          currentLabel: `#${item.index} ${item.title ?? item.id}`,
+        });
+      }
+
+      if (updatedShots.length > 0 && mountedRef.current) {
+        await onBatchUpdateShots(updatedShots);
+        if (exportedShotIds.has(shot.id)) {
+          captureSucceeded();
+        }
+        for (const exportedId of exportedShotIds) {
+          if (exportedId !== shot.id) {
+            clearShotCameraDraft(projectId, episodeId, exportedId);
+          }
+        }
+        if (mountedRef.current) {
+          setJustBatchExportedCount(updatedShots.length);
+          if (batchTimerRef.current !== null) window.clearTimeout(batchTimerRef.current);
+          batchTimerRef.current = window.setTimeout(() => setJustBatchExportedCount(0), 2800);
+        }
+      }
+
+      if (!mountedRef.current) return;
+      const wasStopped = batchCancelRef.current;
+      onNotify?.(
+        lang === 'zh'
+          ? wasStopped
+            ? `已停止批量导出，已保存 ${updatedShots.length} 镜 3D 构图草图`
+            : failedCount > 0
+              ? `批量导出完成：成功 ${updatedShots.length} 镜，失败 ${failedCount} 镜`
+              : `✓ 已一键落盘本场 ${updatedShots.length} 镜 3D 构图草图，Step 8 生图将自动挂载`
+          : wasStopped
+            ? `Batch stopped — saved ${updatedShots.length} shot blockouts`
+            : failedCount > 0
+              ? `Batch complete: ${updatedShots.length} saved, ${failedCount} failed`
+              : `✓ Exported ${updatedShots.length} scene blockouts — ready for Step 8 keyframes`,
+      );
+    } finally {
+      setBatchExportState(null);
+      setIsExporting(false);
     }
   };
 
@@ -1981,7 +2164,7 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                   <Check size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.exportedDoneInline}</span>
                 </>
-              ) : isExporting ? (
+              ) : isExporting && !batchExportState?.running ? (
                 <>
                   <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{txt.exportingBusy}</span>
@@ -1999,6 +2182,99 @@ export const DualScreenStage3D: React.FC<DualScreenStage3DProps> = ({
                 </>
               )}
             </button>
+
+            {/* Scene-Wide Batch Blockout Export (Solves 8-16 shot per-shot friction) */}
+            {batchCandidateShots.length > 1 && onBatchUpdateShots ? (
+              <div className="sc-stage3d-batch-box">
+                {batchExportState?.running ? (
+                  <div className="sc-stage3d-batch-progress" role="status" aria-live="polite">
+                    <div className="sc-stage3d-batch-progress__head">
+                      <span className="sc-tabular-nums">
+                        {lang === 'zh'
+                          ? `正在批量渲染 3D 草图 (${batchExportState.done}/${batchExportState.total}) · ${batchExportState.currentLabel}`
+                          : `Batch rendering blockouts (${batchExportState.done}/${batchExportState.total}) · ${batchExportState.currentLabel}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--sm sc-btn--ghost"
+                        onClick={() => {
+                          batchCancelRef.current = true;
+                        }}
+                      >
+                        <Square size={11} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{lang === 'zh' ? '停止' : 'Stop'}</span>
+                      </button>
+                    </div>
+                    <div className="sc-stage3d-batch-bar" aria-hidden="true">
+                      <div
+                        className="sc-stage3d-batch-bar__fill"
+                        style={{
+                          transform: `scaleX(${Math.max(
+                            0.04,
+                            batchExportState.done / Math.max(1, batchExportState.total),
+                          )})`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="sc-stage3d-batch-row">
+                    <button
+                      type="button"
+                      className={`sc-btn sc-btn--sm sc-stage3d-tactile sc-stage3d-batch-btn${
+                        justBatchExportedCount > 0 ? ' is-done' : ''
+                      }`}
+                      disabled={isExporting}
+                      onClick={() =>
+                        void handleBatchExportSceneBlockouts(
+                          missingBlockoutShots.length > 0 ? 'missing' : 'all',
+                        )
+                      }
+                    >
+                      {justBatchExportedCount > 0 ? (
+                        <>
+                          <Check size={13} strokeWidth={1.9} aria-hidden="true" />
+                          <span className="sc-tabular-nums">
+                            {lang === 'zh'
+                              ? `已落盘 ${justBatchExportedCount} 镜 3D 草图`
+                              : `Saved ${justBatchExportedCount} blockouts`}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
+                          <span className="sc-tabular-nums">
+                            {missingBlockoutShots.length === batchCandidateShots.length
+                              ? lang === 'zh'
+                                ? `一键导出本场全部 ${batchCandidateShots.length} 镜 A/B 草图`
+                                : `Batch Export All ${batchCandidateShots.length} Scene Blockouts`
+                              : missingBlockoutShots.length > 0
+                                ? lang === 'zh'
+                                  ? `一键补齐剩余 ${missingBlockoutShots.length}/${batchCandidateShots.length} 镜草图`
+                                  : `Export Remaining ${missingBlockoutShots.length}/${batchCandidateShots.length} Blockouts`
+                                : lang === 'zh'
+                                  ? `全部 ${batchCandidateShots.length} 镜草图已就绪 · 点击全部重导`
+                                  : `All ${batchCandidateShots.length} Ready · Re-export All`}
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    {missingBlockoutShots.length > 0 &&
+                    missingBlockoutShots.length < batchCandidateShots.length ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--sm sc-btn--ghost sc-stage3d-tactile"
+                        disabled={isExporting}
+                        onClick={() => void handleBatchExportSceneBlockouts('all')}
+                      >
+                        {lang === 'zh' ? '全部重导' : 'Re-export All'}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             {hasDraft && (
               <button

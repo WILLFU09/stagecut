@@ -1241,6 +1241,70 @@
   font-size: 12px;
 }
 
+.sc-stage3d-batch-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-stage3d-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sc-stage3d-batch-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  transition:
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sc-stage3d-batch-btn.is-done {
+  border-color: color-mix(in srgb, var(--success) 52%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, var(--bg-elevated));
+  color: var(--success);
+}
+
+.sc-stage3d-batch-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.sc-stage3d-batch-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.sc-stage3d-batch-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  overflow: hidden;
+}
+
+.sc-stage3d-batch-bar__fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* ============================================================================
    Accessibility: Respect System Reduced Motion
    ============================================================================ */
@@ -1252,7 +1316,9 @@
   .sc-stage3d-segmented__btn,
   .sc-stage3d-disclosure__trigger,
   .sc-stage3d-disclosure__chevron,
-  .sc-stage3d-collapse {
+  .sc-stage3d-collapse,
+  .sc-stage3d-batch-btn,
+  .sc-stage3d-batch-bar__fill {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }

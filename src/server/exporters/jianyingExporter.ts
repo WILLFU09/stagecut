@@ -337,6 +337,30 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
     const vidSpeedId = makeUuid();
     const vidCanvasId = makeUuid();
 
+    const physicalVideoUs =
+      item.visualKind === 'video' && item.visualSourceDurationSec !== undefined
+        ? Math.max(100_000, toUs(item.visualSourceDurationSec))
+        : undefined;
+    const clampedTrimInUs =
+      item.visualKind === 'video'
+        ? physicalVideoUs !== undefined
+          ? Math.min(trimInUs, Math.max(0, physicalVideoUs - 100_000))
+          : trimInUs
+        : 0;
+    const clampedSourceDurUs =
+      item.visualKind === 'video' && physicalVideoUs !== undefined
+        ? Math.max(100_000, Math.min(durUs, physicalVideoUs - clampedTrimInUs))
+        : durUs;
+    if (
+      item.visualKind === 'video' &&
+      physicalVideoUs !== undefined &&
+      clampedSourceDurUs < durUs
+    ) {
+      warnings.push(
+        `Shot #${item.shot.index} (${item.shot.id}) trimmed span exceeded physical video length (${item.visualSourceDurationSec!.toFixed(2)}s); clamped JianYing source_timerange to available media.`,
+      );
+    }
+
     videoMaterials.push({
       id: vidMatId,
       type: item.visualKind === 'video' ? 'video' : 'photo',
@@ -344,7 +368,10 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
       material_name: visualFileName,
       width: aspectSpec.width,
       height: aspectSpec.height,
-      duration: item.visualKind === 'video' ? trimInUs + durUs : 10_800_000_000,
+      duration:
+        item.visualKind === 'video'
+          ? physicalVideoUs ?? clampedTrimInUs + clampedSourceDurUs
+          : 10_800_000_000,
       has_audio: item.visualKind === 'video' && item.visualHasEmbeddedAudio,
       crop_ratio: 'free',
       category_name: 'local',
@@ -357,10 +384,10 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
     videoSegments.push({
       id: makeUuid(),
       material_id: vidMatId,
-      target_timerange: { start: startUs, duration: durUs },
+      target_timerange: { start: startUs, duration: clampedSourceDurUs },
       source_timerange: {
-        start: item.visualKind === 'video' ? trimInUs : 0,
-        duration: durUs,
+        start: clampedTrimInUs,
+        duration: clampedSourceDurUs,
       },
       speed: 1.0,
       volume: hasSeparateStems ? 0.0 : 1.0,
@@ -540,10 +567,15 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
     speedMaterials.push({ id: bgmSpeedId, type: 'speed', speed: 1.0, mode: 0 });
 
     const bgmIntervals = computeUnmutedBgmIntervals(totalDurationSec, activeBgm.muteWindows);
-    const bgmSegments: JianyingSegment[] = bgmIntervals.map((seg) => {
-      const segStartUs = toUs(seg.startSec);
-      const segDurUs = Math.max(100_000, toUs(seg.durationSec));
-      return {
+    const bgmSegments: JianyingSegment[] = [];
+    let prevBgmEndUs = 0;
+    for (const seg of bgmIntervals) {
+      const segStartUs = Math.max(prevBgmEndUs, toUs(seg.startSec));
+      const segEndUs = Math.min(totalDurationUs, toUs(seg.startSec + seg.durationSec));
+      const segDurUs = segEndUs - segStartUs;
+      if (segDurUs < 40_000) continue;
+      prevBgmEndUs = segEndUs;
+      bgmSegments.push({
         id: makeUuid(),
         material_id: bgmMatId,
         target_timerange: { start: segStartUs, duration: segDurUs },
@@ -553,8 +585,8 @@ export async function exportEpisodeJianying(params: ExportJianyingParams): Promi
         visible: true,
         extra_material_refs: [bgmSpeedId],
         render_index: 0,
-      };
-    });
+      });
+    }
 
     if (bgmSegments.length > 0) {
       tracks.push({

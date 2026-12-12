@@ -1,3 +1,4 @@
+import { resolveCharacterTarget, resolveShotTarget } from './entityMatcher';
 import { STUDIO_DIRS } from './presets';
 import type {
   CharacterAsset,
@@ -39,7 +40,7 @@ const ROLE_STOPWORDS = new Set([
 ]);
 
 const MULTI_ACTOR_CUES_RE =
-  /两人|二人|双方|同框|隔桌|对面|对视|相对而坐|互相|彼此|\bboth\b|\btwo leads\b|\beach other\b|\bface to face\b/i;
+  /双人|两人|二人|双方|同框|隔桌|对面|对视|相对而坐|互相|彼此|一分为二|分屏|左右两侧|\bboth\b|\btwo leads\b|\beach other\b|\bface to face\b/i;
 
 export function isRasterImageRelPath(rel?: string): boolean {
   return Boolean(rel && /\.(png|jpe?g|webp)$/i.test(rel.trim()));
@@ -174,19 +175,23 @@ export function resolveShotForAction(
   storyboard: Storyboard | null | undefined,
 ): ShotItem | null {
   if (!storyboard || storyboard.shots.length === 0) return null;
-  if (action.targetEntityId) {
-    const byId = storyboard.shots.find((s) => s.id === action.targetEntityId);
-    if (byId) return byId;
+  if (
+    action.targetRole &&
+    action.targetRole !== 'shot_keyframe_a' &&
+    action.targetRole !== 'shot_keyframe_b' &&
+    action.kind !== 'flow_video'
+  ) {
+    return null;
   }
-  const numMatch = `${action.targetEntityId ?? ''} ${action.targetFileName ?? ''} ${action.title}`.match(
-    /(?:shot|kf|raw)[_\s-]*0?(\d+)/i,
+  return (
+    resolveShotTarget(storyboard.shots, {
+      targetEntityId: action.targetEntityId,
+      actionId: action.id,
+      targetFileName: action.targetFileName,
+      title: action.title,
+      allowFallbackWhenUnspecified: !action.targetEntityId,
+    }) ?? null
   );
-  if (numMatch?.[1]) {
-    const idx = Number.parseInt(numMatch[1], 10);
-    const byIdx = storyboard.shots.find((s) => s.index === idx);
-    if (byIdx) return byIdx;
-  }
-  return storyboard.shots[0] ?? null;
 }
 
 export function resolveActiveShotCharacters(
@@ -213,12 +218,30 @@ export function resolveActiveShotCharacters(
     return baseList;
   }
 
+  // Only narrow down using distinctive tokens that are NOT contained inside another candidate's name
+  // (e.g. `"阿杰"` is shared by both `"阿杰（年轻 · 26岁）"` and `"杀手阿杰（未来 · 36岁）"`, so it
+  // must NEVER cause `"苍老阿杰"` to drop `char_lead_b`!).
+  const loweredNames = baseList.map((ch) => ({
+    id: ch.id,
+    nameLower: ch.name.trim().toLowerCase(),
+  }));
   const explicitlyNamed = baseList.filter((ch) => {
-    const tokens = extractCharacterNameTokens(ch.name);
+    const tokens = extractCharacterNameTokens(ch.name).filter(
+      (tok) => !loweredNames.some((other) => other.id !== ch.id && other.nameLower.includes(tok)),
+    );
     return tokens.some((tok) => textMentionsToken(visualText, tok));
   });
 
   if (explicitlyNamed.length > 0 && explicitlyNamed.length < baseList.length) {
+    // Protect closeup_b: if camera explicitly frames actor B, never silently drop actor B
+    // unless actor B itself was resolved.
+    if (
+      shot.cameraPreset === 'closeup_b' &&
+      baseList[1] &&
+      !explicitlyNamed.some((ch) => ch.id === baseList[1]!.id)
+    ) {
+      return baseList;
+    }
     return explicitlyNamed;
   }
 
@@ -324,8 +347,13 @@ export function resolveAutoReferenceItems(params: {
   }
 
   // Step 4: character 2x2 turnaround ONLY mounts that specific character's master portrait
-  if (role === 'character_grid' && action.targetEntityId) {
-    const ch = bible.characters.find((c) => c.id === action.targetEntityId);
+  if (role === 'character_grid') {
+    const ch = resolveCharacterTarget(bible.characters, {
+      targetEntityId: action.targetEntityId,
+      actionId: action.id,
+      targetFileName: action.targetFileName,
+      title: action.title,
+    });
     if (ch && isRasterImageRelPath(ch.masterImage)) {
       const shortName = shortenAssetDisplayName(ch.name) || ch.id;
       pushUnique({

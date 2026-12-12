@@ -1,4 +1,6 @@
 import {
+  ArrowLeft,
+  ArrowRight,
   ChevronDown,
   Clapperboard,
   Eye,
@@ -12,12 +14,14 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../../../shared/presets';
 import {
   SCHEMA_VERSION,
   type AspectRatio,
+  type BgmMuteWindow,
   type SeriesBible,
   type ShotItem,
   type Storyboard,
@@ -26,12 +30,17 @@ import { saveStoryboardApi, toMediaUrl } from '../../api';
 import { isImeComposing } from '../../motion';
 import { formatShotSizeLabel, useM2I18n } from '../storyboard/m2I18n';
 import {
+  applyShotDurationPreservingTrimIn,
+  clampMuteWindowBounds,
   clampShotDuration,
+  computeMovedMuteWindow,
   computeTimelineSlices,
   findSliceAtTime,
   formatSmpteTimecode,
   getEffectiveShotDuration,
   getTotalTimelineDuration,
+  MIN_MUTE_WINDOW_SEC,
+  reorderShotInList,
 } from './timelineMath';
 import './timeline.css';
 
@@ -83,6 +92,8 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   const [trimPreview, setTrimPreview] = useState<{ shotId: string; durationSec: number } | null>(
     null,
   );
+  // Live drag override for A3 BGM silence-cut window move / left-edge / right-edge resize
+  const [muteWindowPreview, setMuteWindowPreview] = useState<BgmMuteWindow | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioA1Ref = useRef<HTMLAudioElement | null>(null);
@@ -100,21 +111,18 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     return storyboard.bgmCandidates.find((c) => c.id === activeId);
   }, [storyboard?.bgmCandidates, storyboard?.bgmSettings?.activeBgmId]);
 
-  const bgmMuteWindows = useMemo(
-    () => storyboard?.bgmSettings?.muteWindows ?? [],
-    [storyboard?.bgmSettings?.muteWindows],
-  );
+  const bgmMuteWindows = useMemo(() => {
+    const base = storyboard?.bgmSettings?.muteWindows ?? [];
+    if (!muteWindowPreview) return base;
+    return base.map((w) => (w.id === muteWindowPreview.id ? muteWindowPreview : w));
+  }, [storyboard?.bgmSettings?.muteWindows, muteWindowPreview]);
 
   const effectiveShots = useMemo(() => {
     const raw = storyboard?.shots ?? [];
     if (!trimPreview) return raw;
     return raw.map((sh) =>
       sh.id === trimPreview.shotId
-        ? {
-            ...sh,
-            durationSec: trimPreview.durationSec,
-            trimOutSec: undefined,
-          }
+        ? applyShotDurationPreservingTrimIn(sh, trimPreview.durationSec)
         : sh,
     );
   }, [storyboard?.shots, trimPreview]);
@@ -172,33 +180,165 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     };
   }, [slices.length, togglePlayPause]);
 
-  const persistShotDuration = useCallback(
-    async (shotId: string, nextDurationRaw: number): Promise<void> => {
-      if (!storyboard) return;
-      const nextDuration = clampShotDuration(nextDurationRaw);
-      const updated: Storyboard = {
-        ...storyboard,
-        schemaVersion: SCHEMA_VERSION,
-        shots: storyboard.shots.map((sh) =>
-          sh.id === shotId
-            ? {
-                ...sh,
-                durationSec: nextDuration,
-                trimInSec: undefined,
-                trimOutSec: undefined,
-              }
-            : sh,
-        ),
-      };
+  const persistStoryboardChanges = useCallback(
+    async (updated: Storyboard, toastMsg?: string): Promise<void> => {
       if (onSaveStoryboard) {
         await onSaveStoryboard(updated);
       } else {
         await saveStoryboardApi(projectId, episodeId, updated);
       }
-      onNotify?.(m2t('toastStoryboardSaved'));
+      if (toastMsg) {
+        onNotify?.(toastMsg);
+      }
     },
-    [storyboard, onSaveStoryboard, projectId, episodeId, onNotify, m2t],
+    [onSaveStoryboard, projectId, episodeId, onNotify],
   );
+
+  const persistShotDuration = useCallback(
+    async (shotId: string, nextDurationRaw: number): Promise<void> => {
+      if (!storyboard) return;
+      const updated: Storyboard = {
+        ...storyboard,
+        schemaVersion: SCHEMA_VERSION,
+        shots: storyboard.shots.map((sh) =>
+          sh.id === shotId ? applyShotDurationPreservingTrimIn(sh, nextDurationRaw) : sh,
+        ),
+      };
+      await persistStoryboardChanges(updated, m2t('toastStoryboardSaved'));
+    },
+    [storyboard, persistStoryboardChanges, m2t],
+  );
+
+  const handleReorderSelectedShot = useCallback(
+    async (shotId: string, direction: -1 | 1): Promise<void> => {
+      if (!storyboard) return;
+      const reordered = reorderShotInList(storyboard.shots, shotId, direction);
+      if (!reordered) return;
+      const updated: Storyboard = {
+        ...storyboard,
+        schemaVersion: SCHEMA_VERSION,
+        shots: reordered,
+      };
+      await persistStoryboardChanges(
+        updated,
+        lang === 'zh'
+          ? direction < 0
+            ? '✓ 镜头已前移并重新顺号'
+            : '✓ 镜头已后移并重新顺号'
+          : direction < 0
+            ? '✓ Moved shot earlier'
+            : '✓ Moved shot later',
+      );
+      onSelectShot?.(shotId);
+    },
+    [storyboard, persistStoryboardChanges, lang, onSelectShot],
+  );
+
+  const persistMuteWindows = useCallback(
+    async (nextWindows: BgmMuteWindow[], toastMsg?: string): Promise<void> => {
+      if (!storyboard) return;
+      const updated: Storyboard = {
+        ...storyboard,
+        schemaVersion: SCHEMA_VERSION,
+        bgmSettings: {
+          volumeDb: storyboard.bgmSettings?.volumeDb ?? -10,
+          duckUnderDialogue: storyboard.bgmSettings?.duckUnderDialogue ?? true,
+          ...storyboard.bgmSettings,
+          muteWindows: nextWindows,
+        },
+      };
+      await persistStoryboardChanges(updated, toastMsg);
+    },
+    [storyboard, persistStoryboardChanges],
+  );
+
+  const handleAddMuteWindowAtPlayhead = useCallback(async (): Promise<void> => {
+    if (!storyboard || totalSec < MIN_MUTE_WINDOW_SEC) return;
+    const base = storyboard.bgmSettings?.muteWindows ?? [];
+    const span = Math.min(1.2, Math.max(MIN_MUTE_WINDOW_SEC, totalSec * 0.15));
+    const rawStart = Math.min(Math.max(0, playheadSec), Math.max(0, totalSec - MIN_MUTE_WINDOW_SEC));
+    const draft = clampMuteWindowBounds(
+      {
+        id: `mute_${Date.now().toString(36)}`,
+        label: lang === 'zh' ? '静音断崖' : 'Silence Cut',
+        startSec: rawStart,
+        endSec: rawStart + span,
+      },
+      rawStart,
+      rawStart + span,
+      totalSec,
+    );
+    await persistMuteWindows(
+      [...base, draft],
+      lang === 'zh'
+        ? `✓ 已在 ${draft.startSec}s–${draft.endSec}s 添加 BGM 静音窗`
+        : `✓ Added BGM silence window (${draft.startSec}s–${draft.endSec}s)`,
+    );
+  }, [storyboard, totalSec, playheadSec, lang, persistMuteWindows]);
+
+  const handleDeleteMuteWindow = useCallback(
+    async (windowId: string): Promise<void> => {
+      if (!storyboard) return;
+      const base = storyboard.bgmSettings?.muteWindows ?? [];
+      await persistMuteWindows(
+        base.filter((w) => w.id !== windowId),
+        lang === 'zh' ? '已删除该 BGM 静音窗' : 'Removed BGM silence window',
+      );
+    },
+    [storyboard, persistMuteWindows, lang],
+  );
+
+  const handleStartMuteWindowDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    mw: BgmMuteWindow,
+    mode: 'move' | 'start' | 'end',
+  ): void => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsPlaying(false);
+    const originX = e.clientX;
+    const origStart = mw.startSec;
+    const origEnd = mw.endSec;
+    const origWidth = Math.max(MIN_MUTE_WINDOW_SEC, origEnd - origStart);
+    let latest: BgmMuteWindow = mw;
+
+    const onMove = (ev: PointerEvent): void => {
+      const deltaSec = (ev.clientX - originX) / pxPerSec;
+      if (mode === 'move') {
+        latest = computeMovedMuteWindow(mw, deltaSec, totalSec);
+      } else if (mode === 'start') {
+        const nextStart = Math.min(origEnd - MIN_MUTE_WINDOW_SEC, origStart + deltaSec);
+        latest = clampMuteWindowBounds(mw, nextStart, origEnd, totalSec);
+      } else {
+        const nextEnd = Math.max(origStart + MIN_MUTE_WINDOW_SEC, origEnd + deltaSec);
+        latest = clampMuteWindowBounds(mw, origStart, nextEnd, totalSec);
+      }
+      setMuteWindowPreview(latest);
+    };
+
+    const onEnd = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      setMuteWindowPreview(null);
+      if (
+        Math.abs(latest.startSec - origStart) >= 0.05 ||
+        Math.abs(latest.endSec - origEnd) >= 0.05
+      ) {
+        const base = storyboard?.bgmSettings?.muteWindows ?? [];
+        void persistMuteWindows(
+          base.map((w) => (w.id === mw.id ? latest : w)),
+          lang === 'zh'
+            ? `✓ 静音窗已调整至 ${latest.startSec}s–${latest.endSec}s`
+            : `✓ Silence window updated (${latest.startSec}s–${latest.endSec}s)`,
+        );
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
 
   // Clamp playhead when total duration shrinks
   useEffect(() => {
@@ -524,7 +664,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     ? toMediaUrl(projectId, currentSlice.stillImagePath)
     : '';
   const hasCurrentVideo = Boolean(currentSlice?.activeVideo);
-  const isDraggingTimeline = isScrubbing || trimPreview !== null;
+  const isDraggingTimeline = isScrubbing || trimPreview !== null || muteWindowPreview !== null;
+  const activeShotOrderIndex = activeShotForTrim
+    ? slices.findIndex((sl) => sl.shot.id === activeShotForTrim.id)
+    : -1;
 
   const canvasWidthPx = Math.max(520, Math.ceil((totalSec + 1.5) * pxPerSec));
   const tickStepSec = pxPerSec >= 80 ? 1 : pxPerSec >= 42 ? 2 : 5;
@@ -603,12 +746,38 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
           </span>
         </div>
 
-        {/* Selected Shot +/- Duration & Trim Controls */}
+        {/* Selected Shot Reorder + Duration & Trim Controls (Preserves trimInSec) */}
         {activeShotForTrim ? (
           <div className="sc-tl-header__center">
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              #{String(activeShotForTrim.index).padStart(2, '0')} {m2t('labelShotDurationAdjust')}
+              #{String(activeShotForTrim.index).padStart(2, '0')}
             </span>
+
+            {slices.length > 1 ? (
+              <div className="sc-tl-reorder-group">
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--sm sc-btn--ghost"
+                  disabled={activeShotOrderIndex <= 0}
+                  title={lang === 'zh' ? '将当前镜头前移一位' : 'Move shot earlier'}
+                  aria-label={lang === 'zh' ? '镜头前移' : 'Move shot earlier'}
+                  onClick={() => void handleReorderSelectedShot(activeShotForTrim.id, -1)}
+                >
+                  <ArrowLeft size={12} strokeWidth={1.85} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="sc-btn sc-btn--sm sc-btn--ghost"
+                  disabled={activeShotOrderIndex < 0 || activeShotOrderIndex >= slices.length - 1}
+                  title={lang === 'zh' ? '将当前镜头后移一位' : 'Move shot later'}
+                  aria-label={lang === 'zh' ? '镜头后移' : 'Move shot later'}
+                  onClick={() => void handleReorderSelectedShot(activeShotForTrim.id, 1)}
+                >
+                  <ArrowRight size={12} strokeWidth={1.85} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+
             <button
               type="button"
               className="sc-btn sc-btn--sm sc-tabular-nums"
@@ -622,7 +791,19 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
               <Minus size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>0.5s</span>
             </button>
-            <span className="sc-badge sc-tabular-nums">
+            <span
+              className="sc-badge sc-tabular-nums"
+              title={
+                typeof activeShotForTrim.trimInSec === 'number' && activeShotForTrim.trimInSec > 0
+                  ? lang === 'zh'
+                    ? `保留原片入点 In ${activeShotForTrim.trimInSec.toFixed(1)}s`
+                    : `Preserving trim-in ${activeShotForTrim.trimInSec.toFixed(1)}s`
+                  : undefined
+              }
+            >
+              {typeof activeShotForTrim.trimInSec === 'number' && activeShotForTrim.trimInSec > 0
+                ? `In ${activeShotForTrim.trimInSec.toFixed(1)}s · `
+                : ''}
               {getEffectiveShotDuration(activeShotForTrim).toFixed(1)}s
             </span>
             <button
@@ -789,21 +970,38 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
                   <div className="sc-tl-track-label">
                     <span>{lang === 'zh' ? 'A3 · 配乐 BGM' : 'A3 · Score BGM'}</span>
-                    <button
-                      type="button"
-                      className="sc-btn sc-btn--ghost sc-btn--sm"
-                      style={{ padding: '2px 5px' }}
-                      aria-label={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
-                      aria-pressed={muteA3}
-                      title={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
-                      onClick={() => setMuteA3((m) => !m)}
-                    >
-                      {muteA3 ? (
-                        <VolumeX size={13} strokeWidth={1.75} color="var(--danger)" aria-hidden="true" />
-                      ) : (
-                        <Volume2 size={13} strokeWidth={1.75} aria-hidden="true" />
-                      )}
-                    </button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--ghost sc-btn--sm"
+                        style={{ padding: '2px 5px', fontSize: 10.5 }}
+                        disabled={totalSec < MIN_MUTE_WINDOW_SEC}
+                        title={
+                          lang === 'zh'
+                            ? '在当前播放头位置添加一段 -∞ dB 静音窗（可拖动调卡点）'
+                            : 'Insert -∞ dB silence cut window at playhead'
+                        }
+                        onClick={() => void handleAddMuteWindowAtPlayhead()}
+                      >
+                        <Plus size={11} strokeWidth={2} aria-hidden="true" />
+                        <span>{lang === 'zh' ? '静音' : 'Cut'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn--ghost sc-btn--sm"
+                        style={{ padding: '2px 5px' }}
+                        aria-label={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                        aria-pressed={muteA3}
+                        title={muteA3 ? m2t('unmuteTrack') : m2t('muteTrack')}
+                        onClick={() => setMuteA3((m) => !m)}
+                      >
+                        {muteA3 ? (
+                          <VolumeX size={13} strokeWidth={1.75} color="var(--danger)" aria-hidden="true" />
+                        ) : (
+                          <Volume2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="sc-tl-track-label">
@@ -964,17 +1162,48 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                         const clampedStart = Math.max(0, Math.min(totalSec, mw.startSec));
                         const clampedEnd = Math.max(clampedStart, Math.min(totalSec, mw.endSec));
                         const mwLeft = clampedStart * pxPerSec;
-                        const mwWidth = Math.max(28, (clampedEnd - clampedStart) * pxPerSec);
+                        const mwWidth = Math.max(36, (clampedEnd - clampedStart) * pxPerSec);
+                        const isDraggingThis = muteWindowPreview?.id === mw.id;
                         return (
                           <div
                             key={mw.id}
-                            className="sc-tl-mute-window sc-tabular-nums"
+                            className={`sc-tl-mute-window sc-tabular-nums${
+                              isDraggingThis ? ' is-dragging' : ''
+                            }`}
                             style={{ left: mwLeft, width: mwWidth }}
-                            title={`${mw.label ?? '静音断崖'} (${mw.startSec}s–${mw.endSec}s -∞ dB)`}
+                            title={
+                              lang === 'zh'
+                                ? `${mw.label ?? '静音断崖'} (${mw.startSec.toFixed(1)}s–${mw.endSec.toFixed(1)}s -∞ dB) · 拖动可平移或拉动两侧调卡点`
+                                : `${mw.label ?? 'Silence Cut'} (${mw.startSec.toFixed(1)}s–${mw.endSec.toFixed(1)}s) · Drag to move or resize`
+                            }
+                            onPointerDown={(e) => handleStartMuteWindowDrag(e, mw, 'move')}
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <span>
-                              -∞ dB {mw.label ? `· ${mw.label}` : `${mw.startSec}s–${mw.endSec}s`}
+                            <div
+                              className="sc-tl-mute-handle sc-tl-mute-handle--left"
+                              onPointerDown={(e) => handleStartMuteWindowDrag(e, mw, 'start')}
+                            />
+                            <span className="sc-tl-mute-window__label">
+                              -∞ dB · {mw.startSec.toFixed(1)}–{mw.endSec.toFixed(1)}s
+                              {mw.label ? ` ${mw.label}` : ''}
                             </span>
+                            <button
+                              type="button"
+                              className="sc-tl-mute-window__del"
+                              aria-label={lang === 'zh' ? '删除静音窗' : 'Remove silence window'}
+                              title={lang === 'zh' ? '删除静音窗' : 'Remove silence window'}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteMuteWindow(mw.id);
+                              }}
+                            >
+                              <X size={10} strokeWidth={2.2} aria-hidden="true" />
+                            </button>
+                            <div
+                              className="sc-tl-mute-handle sc-tl-mute-handle--right"
+                              onPointerDown={(e) => handleStartMuteWindowDrag(e, mw, 'end')}
+                            />
                           </div>
                         );
                       })}

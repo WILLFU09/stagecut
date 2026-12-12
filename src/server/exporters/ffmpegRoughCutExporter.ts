@@ -148,13 +148,19 @@ async function renderNormalizedSegment(params: {
   const durStr = item.durationSec.toFixed(3);
   const trimInStr = item.trimInSec.toFixed(3);
 
-  const vFilter = [
+  const vFilterParts = [
     `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x080c14`,
     'setsar=1',
     'fps=24',
-    'format=yuv420p',
-  ].join(',');
+  ];
+  if (item.visualKind === 'video') {
+    // Freeze the final frame when requested duration exceeds available source tail
+    // (matches TimelineDock browser preview and never loops trimmed-out 0..trimInSec footage!).
+    vFilterParts.push(`tpad=stop_mode=clone:stop_duration=${durStr}`, `trim=duration=${durStr}`, 'setpts=PTS-STARTPTS');
+  }
+  vFilterParts.push('format=yuv420p');
+  const vFilter = vFilterParts.join(',');
 
   const visualInputArg = toSafeExporterInputArg(exportDir, item.visualAbsPath);
   const inputArgs: string[] = [];
@@ -163,7 +169,7 @@ async function renderNormalizedSegment(params: {
     if (item.trimInSec > 0) {
       inputArgs.push('-ss', trimInStr);
     }
-    inputArgs.push('-stream_loop', '-1', '-t', durStr, '-i', visualInputArg);
+    inputArgs.push('-t', durStr, '-i', visualInputArg);
   } else {
     inputArgs.push('-loop', '1', '-framerate', '24', '-t', durStr, '-i', visualInputArg);
   }

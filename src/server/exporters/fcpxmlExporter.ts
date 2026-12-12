@@ -56,7 +56,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     warnings,
   });
 
-  const { aspectSpec, items, totalFrames, totalDurationSec, activeBgm } = timeline;
+  const { aspectSpec, items, activeBgm } = timeline;
 
   // Deduplicate asset declarations across shots while keeping sufficient duration bounds
   const assetByKey = new Map<string, FcpxmlAssetEntry>();
@@ -90,9 +90,48 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     return created;
   };
 
-  for (const item of items) {
-    const sourceSpanFrames = item.trimInFrames + item.durationFrames;
-    registerAsset(item.visualAbsPath, item.visualKind, sourceSpanFrames, item.visualHasEmbeddedAudio);
+  // Pre-compute clamped per-item FCPXML clip durations so video assets & clips never claim
+  // more frames than the physical source video file actually contains.
+  const effectiveItems = items.map((item) => {
+    if (item.visualKind === 'video' && item.visualSourceDurationSec !== undefined) {
+      const physicalFrames = Math.max(1, Math.round(item.visualSourceDurationSec * EXPORT_FPS));
+      const clampedTrimInFrames = Math.min(item.trimInFrames, Math.max(0, physicalFrames - 1));
+      const maxPlayableFrames = Math.max(1, physicalFrames - clampedTrimInFrames);
+      const clampedDurFrames = Math.min(item.durationFrames, maxPlayableFrames);
+      if (clampedDurFrames < item.durationFrames) {
+        warnings.push(
+          `Shot #${item.shot.index} (${item.shot.id}) requested ${(item.durationFrames / EXPORT_FPS).toFixed(2)}s from trimIn=${(clampedTrimInFrames / EXPORT_FPS).toFixed(2)}s, exceeding physical video length ${item.visualSourceDurationSec.toFixed(2)}s; clamped FCPXML clip to ${(clampedDurFrames / EXPORT_FPS).toFixed(2)}s.`,
+        );
+      }
+      return {
+        ...item,
+        trimInFrames: clampedTrimInFrames,
+        durationFrames: clampedDurFrames,
+        assetDurationFrames: physicalFrames,
+      };
+    }
+    return {
+      ...item,
+      assetDurationFrames: item.trimInFrames + item.durationFrames,
+    };
+  });
+
+  let actualSpineFrames = 0;
+  const spineItems = effectiveItems.map((item) => {
+    const startFrames = actualSpineFrames;
+    actualSpineFrames += item.durationFrames;
+    return { ...item, startFrames };
+  });
+  const effectiveTotalFrames = Math.max(24, actualSpineFrames);
+  const effectiveTotalDurationSec = Number((actualSpineFrames / EXPORT_FPS).toFixed(3));
+
+  for (const item of spineItems) {
+    registerAsset(
+      item.visualAbsPath,
+      item.visualKind,
+      item.assetDurationFrames,
+      item.visualHasEmbeddedAudio,
+    );
     if (item.dialogueAbsPath) {
       registerAsset(item.dialogueAbsPath, 'audio', item.durationFrames, true);
     }
@@ -102,7 +141,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
   }
 
   if (activeBgm) {
-    registerAsset(activeBgm.absPath, 'audio', Math.max(24, totalFrames), true);
+    registerAsset(activeBgm.absPath, 'audio', effectiveTotalFrames, true);
   }
 
   const formatName = `FFVideoFormat${aspectSpec.width}x${aspectSpec.height}p24`;
@@ -133,7 +172,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
 
   const spineClipLines: string[] = [];
 
-  for (const item of items) {
+  for (const item of spineItems) {
     const visualAsset = assetByKey.get(`${item.visualKind}::${path.normalize(item.visualAbsPath)}`)!;
     const offsetRat = formatFcpxmlRational(item.startFrames);
     const durRat = formatFcpxmlRational(item.durationFrames);
@@ -189,20 +228,33 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     if (item.shotIndex === 1 && activeBgm) {
       const bgmAsset = assetByKey.get(`audio::${path.normalize(activeBgm.absPath)}`);
       if (bgmAsset) {
-        const bgmIntervals = computeUnmutedBgmIntervals(totalDurationSec, activeBgm.muteWindows);
+        const bgmIntervals = computeUnmutedBgmIntervals(
+          effectiveTotalDurationSec,
+          activeBgm.muteWindows,
+        );
         const bgmDbStr = `${Math.round(activeBgm.volumeDb)}dB`;
-        bgmIntervals.forEach((seg, segIdx) => {
-          const segStartFrames = Math.max(0, Math.round(seg.startSec * EXPORT_FPS));
-          const segDurFrames = Math.max(12, Math.round(seg.durationSec * EXPORT_FPS));
+        const maxTimelineFrames = Math.min(actualSpineFrames, bgmAsset.durationFrames);
+        let prevClipEndFrame = 0;
+        let emittedSegCount = 0;
+        for (const seg of bgmIntervals) {
+          const segStartFrames = Math.max(prevClipEndFrame, Math.round(seg.startSec * EXPORT_FPS));
+          const segEndFrames = Math.min(
+            maxTimelineFrames,
+            Math.round((seg.startSec + seg.durationSec) * EXPORT_FPS),
+          );
+          const segDurFrames = segEndFrames - segStartFrames;
+          if (segDurFrames < 1) continue;
+          prevClipEndFrame = segEndFrames;
+          emittedSegCount += 1;
           const anchorOffsetRat = formatFcpxmlRational(item.trimInFrames + segStartFrames);
           const segDurRat = formatFcpxmlRational(segDurFrames);
           const srcStartRat = formatFcpxmlRational(segStartFrames);
           attachedLines.push(
-            `              <asset-clip name="${escapeXml(`bgm_${segIdx + 1}_${activeBgm.title}`)}" lane="-3" offset="${anchorOffsetRat}" ref="${bgmAsset.id}" duration="${segDurRat}" start="${srcStartRat}" role="music">`,
+            `              <asset-clip name="${escapeXml(`bgm_${emittedSegCount}_${activeBgm.title}`)}" lane="-3" offset="${anchorOffsetRat}" ref="${bgmAsset.id}" duration="${segDurRat}" start="${srcStartRat}" role="music">`,
             `                <adjust-volume amount="${bgmDbStr}"/>`,
             `              </asset-clip>`,
           );
-        });
+        }
       }
     }
 
@@ -231,7 +283,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     }
   }
 
-  const sequenceDurationRat = formatFcpxmlRational(Math.max(24, totalFrames));
+  const sequenceDurationRat = formatFcpxmlRational(effectiveTotalFrames);
   const eventName = `${project.title} (${safeEpisodeId})`;
   const projectName = `${project.title} - ${storyboard.title}`;
 
@@ -277,7 +329,7 @@ export async function exportEpisodeFcpxml(params: ExportFcpxmlParams): Promise<E
     outputPath: fcpxmlAbsPath,
     relativeUrl: encodeMediaUrl(safeProjectId, path.posix.join(STUDIO_DIRS.exports, fcpxmlFileName)),
     subtitlePath: srtAbsPath,
-    durationSec: totalDurationSec,
+    durationSec: effectiveTotalDurationSec,
     shotCount: items.length,
     createdAt: new Date().toISOString(),
     warnings,

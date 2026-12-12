@@ -41,6 +41,7 @@ import { useI18n } from '../../i18n';
 import { useImageZoom } from '../ImageZoomLightbox';
 import { ModalDialog } from '../ModalDialog';
 import { PorcelainSelect } from '../PorcelainSelect';
+import { applyShotDurationPreservingTrimIn } from '../timeline/timelineMath';
 import { CandidateSlotStrip, type CandidateSlotKind } from './CandidateSlotStrip';
 import {
   splitShotStemsApi,
@@ -671,10 +672,13 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                   style={{ width: 78 }}
                   value={draft.durationSec}
                   onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      durationSec: Math.max(0.5, Math.min(30, Number(e.target.value) || 4)),
-                    })
+                    setDraft(
+                      applyShotDurationPreservingTrimIn(
+                        draft,
+                        Number(e.target.value) || 4,
+                        activeVideo?.durationSec,
+                      ),
+                    )
                   }
                 />
               </label>
@@ -978,13 +982,13 @@ export const ShotRefinementCabin: React.FC<ShotRefinementCabinProps> = ({
                           className="sc-input sc-tabular-nums"
                           value={draft.durationSec}
                           onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              durationSec: Math.max(
-                                0.5,
-                                Math.min(30, Number(e.target.value) || 4),
+                            setDraft(
+                              applyShotDurationPreservingTrimIn(
+                                draft,
+                                Number(e.target.value) || 4,
+                                activeVideo?.durationSec,
                               ),
-                            })
+                            )
                           }
                         />
                         {activeVideo ? (
