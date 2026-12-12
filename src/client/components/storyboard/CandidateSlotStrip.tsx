@@ -17,6 +17,7 @@ import { useImageZoom, type ZoomGalleryItem } from '../ImageZoomLightbox';
 import { PorcelainSelect } from '../PorcelainSelect';
 import { formatCandidateSourceLabel, useM2I18n } from './m2I18n';
 import { validateDroppedMediaFile } from './promptBuilder';
+import { formatDailiesReviewBadge } from '../v3/v3Helpers';
 
 export type CandidateSlotKind = 'keyframe_a' | 'keyframe_b' | 'video';
 
@@ -333,6 +334,7 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
             const isActive = item.id === activeId;
             const mismatch = hasAspectMismatch(item);
             const isConfirming = confirmRemoveId === item.id;
+            const dailiesBadge = formatDailiesReviewBadge(item);
             return (
               <div
                 key={item.id}
@@ -349,6 +351,15 @@ export const CandidateSlotStrip: React.FC<CandidateSlotStripProps> = ({
                     </span>
                   ) : null}
                 </div>
+
+                {dailiesBadge ? (
+                  <div
+                    className={`sc-dailies-pill sc-dailies-pill--${dailiesBadge.tone}`}
+                    title={dailiesBadge.detail}
+                  >
+                    <span>{lang === 'zh' ? dailiesBadge.textZh : dailiesBadge.textEn}</span>
+                  </div>
+                ) : null}
 
                 <div
                   className={`sc-aspect-viewport${

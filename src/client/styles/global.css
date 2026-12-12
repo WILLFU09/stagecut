@@ -2466,6 +2466,193 @@ dialog.sc-zoom-dialog {
   }
 }
 
+/* ============================================================================
+   StageCut v3 — Top Bar 3-Gate Stepper, Secondary Views & Shared Dailies Pill
+   ============================================================================ */
+
+.sc-header__nav--v3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sc-gate-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-segmented);
+  border: 1px solid var(--hairline);
+}
+
+.sc-gate-stepper__sep {
+  color: var(--text-tertiary);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.sc-gate-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    box-shadow var(--dur-micro) var(--ease-out);
+}
+
+.sc-gate-step:hover {
+  color: var(--text-primary);
+}
+
+.sc-gate-step__num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-tertiary);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.sc-gate-step.is-done .sc-gate-step__num {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.sc-gate-step.is-done {
+  color: var(--success);
+}
+
+.sc-gate-step__tick {
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+.sc-gate-step.is-active {
+  background: var(--bg-segmented-active);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-ring), var(--shadow-pill);
+  font-weight: 650;
+}
+
+.sc-gate-step.is-active .sc-gate-step__num {
+  background: var(--accent-primary);
+  color: var(--on-accent);
+}
+
+.sc-views-menu {
+  position: relative;
+}
+
+.sc-views-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.sc-views-menu__trigger:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.sc-views-menu__trigger.is-secondary-active {
+  border-color: var(--accent-primary);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.sc-views-menu__panel {
+  min-width: 210px;
+  right: 0;
+}
+
+.sc-views-menu__panel button.is-current-view {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+
+.sc-header-round.is-pressed {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sc-dailies-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 650;
+  width: fit-content;
+}
+
+.sc-dailies-pill--recommended {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.sc-dailies-pill--warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
+}
+
+.sc-dailies-pill--neutral {
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--hairline);
+}
+
+@media (max-width: 1180px) {
+  .sc-gate-step {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .sc-gate-step__tick {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .sc-header__nav--v3 {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

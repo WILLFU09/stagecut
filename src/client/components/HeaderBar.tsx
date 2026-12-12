@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronRight,
   Clapperboard,
   Box,
   CloudUpload,
@@ -12,6 +13,7 @@ import {
   ListChecks,
   MoreHorizontal,
   Moon,
+  PanelRight,
   PanelsTopLeft,
   Plug,
   Plus,
@@ -29,16 +31,18 @@ import type {
   GeminiBridgeStatus,
   GoogleDriveSyncStatus,
   HardwareProfile,
+  ProducerGateId,
   ProjectMeta,
 } from '../../shared/types';
 import { useI18n } from '../i18n';
 import { IconSwap, isImeComposing, usePresence } from '../motion';
 import { ACCENT_PRESETS, useTheme } from '../theme';
 import { PorcelainSelect, type PorcelainSelectOption } from './PorcelainSelect';
+import type { ProducerGatesSummary } from './v3/v3Helpers';
 
-export type WorkspaceTab = 'story' | 'bible' | 'storyboard' | 'stage3d' | 'queue';
+export type WorkspaceTab = 'desk' | 'story' | 'bible' | 'storyboard' | 'stage3d' | 'queue';
 
-const WORKSPACES = [
+const SECONDARY_WORKSPACES = [
   { id: 'story', label: 'tabStory', Icon: Clapperboard },
   { id: 'bible', label: 'tabBible', Icon: Users },
   { id: 'storyboard', label: 'tabStoryboard', Icon: PanelsTopLeft },
@@ -52,6 +56,9 @@ export interface HeaderBarProps {
   activeProject: ProjectMeta | null;
   activeEpisodeId: string;
   activeTab: WorkspaceTab;
+  activeGate?: ProducerGateId;
+  gatesSummary?: ProducerGatesSummary | null;
+  rightPanelOpen?: boolean;
   showLibraryWall?: boolean;
   pendingQueueCount: number;
   focusedShotId?: string | null;
@@ -65,6 +72,8 @@ export interface HeaderBarProps {
   onSelectEpisode: (episodeId: string) => void;
   onChangeAspectRatio?: (aspectRatio: AspectRatio) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onSelectGate?: (gate: ProducerGateId) => void;
+  onToggleRightPanel?: () => void;
   onClearFocusShot?: () => void;
   onOpenNewProject: () => void;
   onOpenWorkshop: () => void;
@@ -88,6 +97,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   activeProject,
   activeEpisodeId,
   activeTab,
+  activeGate = 'gate2_animatic',
+  gatesSummary = null,
+  rightPanelOpen = true,
   showLibraryWall = false,
   pendingQueueCount,
   focusedShotId = null,
@@ -101,6 +113,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onSelectEpisode,
   onChangeAspectRatio,
   onSelectTab,
+  onSelectGate,
+  onToggleRightPanel,
   onClearFocusShot,
   onOpenNewProject,
   onOpenWorkshop,
@@ -115,12 +129,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const { resolvedTheme, toggleTheme, accent, setAccent } = useTheme();
   const isZh = lang === 'zh';
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [viewsOpen, setViewsOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const toolsRef = useRef<HTMLDivElement>(null);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
+  const viewsRef = useRef<HTMLDivElement>(null);
+  const viewsButtonRef = useRef<HTMLButtonElement>(null);
   const toolsId = useId();
+  const viewsId = useId();
   const toolsPresence = usePresence(toolsOpen, 160);
-  const activeIndex = WORKSPACES.findIndex((tab) => tab.id === activeTab);
+  const viewsPresence = usePresence(viewsOpen, 160);
   const themeLabel = resolvedTheme === 'dark'
     ? (isZh ? '切换到瓷白浅色' : 'Switch to Porcelain Light')
     : (isZh ? '切换到深邃暗色' : 'Switch to Obsidian Dark');
@@ -151,6 +169,24 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       document.removeEventListener('keydown', dismissOnEscape);
     };
   }, [toolsOpen]);
+
+  useEffect(() => {
+    if (!viewsOpen) return;
+    const dismissOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !viewsRef.current?.contains(event.target)) setViewsOpen(false);
+    };
+    const dismissOnEscape = (event: KeyboardEvent): void => {
+      if (isImeComposing(event) || event.key !== 'Escape') return;
+      setViewsOpen(false);
+      viewsButtonRef.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [viewsOpen]);
 
   const projectOptions = useMemo<PorcelainSelectOption[]>(
     () => projects.map((p) => ({ value: p.id, label: p.title })),
@@ -333,48 +369,120 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* Center: Story-Driven Segmented Workflow Bar (Hidden in Library Wall or Zero-Project Launchpad) */}
+      {/* Center: StageCut v3 3-Gate Producer Stepper + Secondary Views Switcher */}
       {activeProject && !showLibraryWall ? (
-        <nav className="sc-header__nav" aria-label={isZh ? '创作流程导航' : 'Studio Workflow'}>
+        <nav className="sc-header__nav sc-header__nav--v3" aria-label={isZh ? '三门禁制片导航' : '3-Gate Producer Stepper'}>
+          <div className="sc-gate-stepper" role="tablist" aria-label={isZh ? '制片三门禁' : 'Producer Gates'}>
+            {(gatesSummary?.gates ?? [
+              { id: 'gate1_cast_sets' as const, index: 1 as const, done: false, readyCount: 0, totalCount: 0, labelZh: '定妆布景', labelEn: 'Cast & Sets', hintZh: '', hintEn: '' },
+              { id: 'gate2_animatic' as const, index: 2 as const, done: false, readyCount: 0, totalCount: 0, labelZh: '有声故事板 Animatic', labelEn: 'Audio Animatic', hintZh: '', hintEn: '' },
+              { id: 'gate3_dailies' as const, index: 3 as const, done: false, readyCount: 0, totalCount: 0, labelZh: 'Veo 3.1 样片终审', labelEn: 'Veo 3.1 Dailies', hintZh: '', hintEn: '' },
+            ]).map((gate, idx) => {
+              const isSelected = activeTab === 'desk' && activeGate === gate.id;
+              return (
+                <React.Fragment key={gate.id}>
+                  {idx > 0 ? (
+                    <ChevronRight size={13} strokeWidth={1.8} className="sc-gate-stepper__sep" aria-hidden="true" />
+                  ) : null}
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`sc-gate-${gate.id}`}
+                    aria-selected={isSelected}
+                    className={`sc-gate-step${isSelected ? ' is-active' : ''}${gate.done ? ' is-done' : ''}`}
+                    title={isZh ? gate.hintZh : gate.hintEn}
+                    onClick={() => {
+                      if (onSelectGate) onSelectGate(gate.id);
+                      else onSelectTab('desk');
+                    }}
+                  >
+                    <span className="sc-gate-step__num" aria-hidden="true">
+                      {gate.done ? <Check size={11} strokeWidth={2.5} /> : gate.index}
+                    </span>
+                    <span className="sc-gate-step__label">
+                      {isZh ? gate.labelZh : gate.labelEn}
+                    </span>
+                    {gate.done ? (
+                      <Check size={12} strokeWidth={2.4} className="sc-gate-step__tick" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
+
           <div
-            className="sc-workspaces"
-            role="tablist"
-            aria-label={isZh ? '工作区' : 'Workspaces'}
-            style={{ '--active-workspace': activeIndex } as React.CSSProperties}
-            onKeyDown={(event) => {
-              if (isImeComposing(event)) return;
-              let index = activeIndex;
-              switch (event.key) {
-                case 'ArrowRight': index = (index + 1) % WORKSPACES.length; break;
-                case 'ArrowLeft': index = (index + WORKSPACES.length - 1) % WORKSPACES.length; break;
-                case 'Home': index = 0; break;
-                case 'End': index = WORKSPACES.length - 1; break;
-                default: return;
-              }
-              event.preventDefault();
-              const tab = WORKSPACES[index];
-              if (tab) {
-                onSelectTab(tab.id);
-                event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
+            className="sc-views-menu"
+            ref={viewsRef}
+            onBlur={(event) => {
+              if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) {
+                setViewsOpen(false);
               }
             }}
           >
-            {WORKSPACES.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                id={`sc-workspace-${id}`}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === id}
-                aria-controls="sc-workspace-panel"
-                tabIndex={activeTab === id ? 0 : -1}
-                onClick={() => onSelectTab(id)}
+            <button
+              ref={viewsButtonRef}
+              type="button"
+              className={`sc-views-menu__trigger${activeTab !== 'desk' ? ' is-secondary-active' : ''}`}
+              aria-expanded={viewsOpen}
+              aria-controls={viewsId}
+              onClick={() => setViewsOpen((open) => !open)}
+              title={isZh ? '切换完整分模块视图（剧情导引、3D 机位全屏、任务箱等）' : 'Switch secondary views'}
+            >
+              <PanelsTopLeft size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                {activeTab === 'desk'
+                  ? isZh
+                    ? '专业视图'
+                    : 'Views'
+                  : t(
+                      SECONDARY_WORKSPACES.find((w) => w.id === activeTab)?.label ?? 'tabStory',
+                    )}
+              </span>
+              {pendingQueueCount > 0 ? (
+                <span className="sc-segmented__count">{pendingQueueCount}</span>
+              ) : null}
+            </button>
+
+            {viewsPresence.mounted ? (
+              <div
+                id={viewsId}
+                className="sc-tools__panel sc-views-menu__panel pop-surface"
+                data-leaving={viewsPresence.leaving ? 'true' : undefined}
+                onClickCapture={(event) => {
+                  if (event.target instanceof Element && event.target.closest('button')) {
+                    viewsButtonRef.current?.focus();
+                    setViewsOpen(false);
+                  }
+                }}
               >
-                <Icon size={15} strokeWidth={1.7} aria-hidden="true" />
-                <span>{t(label)}</span>
-                {id === 'queue' && pendingQueueCount > 0 ? <span className="sc-segmented__count">{pendingQueueCount}</span> : null}
-              </button>
-            ))}
+                <button
+                  type="button"
+                  className={activeTab === 'desk' ? 'is-current-view' : undefined}
+                  onClick={() => onSelectTab('desk')}
+                >
+                  <LayoutGrid aria-hidden="true" />
+                  <span>{isZh ? '单屏三门禁工作台 (v3)' : 'Single-Screen Desk (v3)'}</span>
+                </button>
+                <hr />
+                {SECONDARY_WORKSPACES.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={activeTab === id ? 'is-current-view' : undefined}
+                    onClick={() => onSelectTab(id)}
+                  >
+                    <Icon aria-hidden="true" />
+                    <span>{t(label)}</span>
+                    {id === 'queue' && pendingQueueCount > 0 ? (
+                      <span className="sc-segmented__count" style={{ marginLeft: 'auto' }}>
+                        {pendingQueueCount}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         </nav>
       ) : null}
@@ -413,6 +521,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         ) : workspaceReady ? (
           <button type="button" className="sc-btn sc-header-command" onClick={onOpenNewProject}>
             <Plus size={16} aria-hidden="true" /><span>{isZh ? '新建空白剧集' : 'New blank project'}</span>
+          </button>
+        ) : null}
+        {activeProject && !showLibraryWall && activeTab === 'desk' && onToggleRightPanel ? (
+          <button
+            type="button"
+            className={`sc-header-round${rightPanelOpen ? ' is-pressed' : ''}`}
+            aria-pressed={rightPanelOpen}
+            title={rightPanelOpen ? (isZh ? '收起右侧 AI 副导演栏' : 'Hide AI Co-Director panel') : (isZh ? '展开右侧 AI 副导演栏' : 'Show AI Co-Director panel')}
+            aria-label={isZh ? '切换右侧 AI 副导演栏' : 'Toggle AI Co-Director panel'}
+            onClick={onToggleRightPanel}
+          >
+            <PanelRight size={17} strokeWidth={1.75} aria-hidden="true" />
           </button>
         ) : null}
         <button

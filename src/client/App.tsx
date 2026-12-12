@@ -1,8 +1,9 @@
 import { ArrowLeft, Check, Film, RefreshCw } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASPECT_SPECS } from '../shared/presets';
 import {
   SCHEMA_VERSION,
+  type ActiveSlotLease,
   type AgentQueueFile,
   type AspectRatio,
   type GeminiBridgeStatus,
@@ -10,6 +11,7 @@ import {
   type GoogleDriveSyncStatus,
   type HardwareProfile,
   type LocalComputeSettings,
+  type ProducerGateId,
   type ProjectDiagnosticTargetTab,
   type ProjectMeta,
   type SeriesBible,
@@ -82,6 +84,16 @@ import {
   syncProjectToDriveApi,
 } from './components/story';
 import { TimelineDock } from './components/timeline/TimelineDock';
+import {
+  DirectorDeskV3,
+  areLeasePayloadsEqual,
+  buildActiveSlotLeasePayload,
+  clearActiveSlotLeaseApi,
+  deriveProducerGates,
+  putActiveSlotLeaseApi,
+  type ActiveSlotFocusTarget,
+  type ActiveSlotLeaseDraft,
+} from './components/v3';
 import { I18nProvider, useI18n } from './i18n';
 import { hasAgentChatHost, openExternalUrl } from './runtimeEnv';
 import { ThemeProvider, useTheme } from './theme';
@@ -107,7 +119,14 @@ const StudioShell: React.FC = () => {
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeEpisodeId, setActiveEpisodeId] = useState<string>('ep01');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('story');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('desk');
+  const [activeGate, setActiveGate] = useState<ProducerGateId>('gate2_animatic');
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
+  const [activeSlotLease, setActiveSlotLease] = useState<ActiveSlotLease | null>(null);
+  const [pendingLeaseDraft, setPendingLeaseDraft] = useState<ActiveSlotLeaseDraft | null>(null);
+  const [catchPoolRevision, setCatchPoolRevision] = useState<number>(0);
+  const leaseTimerRef = useRef<number | null>(null);
+  const lastSentLeaseRef = useRef<ActiveSlotLeaseDraft | null>(null);
   const [showLibraryWall, setShowLibraryWall] = useState<boolean>(() => {
     try {
       return new URLSearchParams(window.location.search).get('view') === 'library';
@@ -121,8 +140,8 @@ const StudioShell: React.FC = () => {
   const overviewRequest = useRef(0);
 
   const [storyBlueprint, setStoryBlueprint] = useState<StoryBlueprint | null>(null);
-  const [storyViewingPhase, setStoryViewingPhase] = useState<StoryPhaseId>('outline');
-  const [storyStudioMode, setStoryStudioMode] = useState<'coach' | 'classic'>('coach');
+  const [, setStoryViewingPhase] = useState<StoryPhaseId>('outline');
+  const [, setStoryStudioMode] = useState<'coach' | 'classic'>('coach');
   const [bridgeStatus, setBridgeStatus] = useState<GeminiBridgeStatus | null>(null);
   const [coachSession, setCoachSession] = useState<GeminiCoachSession | null>(null);
   const [streamingCoach, setStreamingCoach] = useState<{
@@ -174,6 +193,9 @@ const StudioShell: React.FC = () => {
       if (driveFlashTimerRef.current !== null) {
         window.clearTimeout(driveFlashTimerRef.current);
       }
+      if (leaseTimerRef.current !== null) {
+        window.clearTimeout(leaseTimerRef.current);
+      }
     };
   }, []);
 
@@ -205,10 +227,67 @@ const StudioShell: React.FC = () => {
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
+  const gatesSummary = useMemo(
+    () => deriveProducerGates(bible, storyboard),
+    [bible, storyboard],
+  );
+
+  // Sync activeSlotLease whenever bridgeStatus updates from WebSocket or initial fetch
+  useEffect(() => {
+    if (bridgeStatus && 'activeSlotLease' in bridgeStatus) {
+      setActiveSlotLease(bridgeStatus.activeSlotLease ?? null);
+    }
+  }, [bridgeStatus]);
+
+  const clearSlotLease = useCallback(async (): Promise<void> => {
+    if (leaseTimerRef.current !== null) {
+      window.clearTimeout(leaseTimerRef.current);
+      leaseTimerRef.current = null;
+    }
+    lastSentLeaseRef.current = null;
+    setPendingLeaseDraft(null);
+    setActiveSlotLease(null);
+    await clearActiveSlotLeaseApi(isZh).catch(() => undefined);
+  }, [isZh]);
+
+  const handleFocusSlot = useCallback(
+    (target: ActiveSlotFocusTarget): void => {
+      const pid = activeRef.current.projectId;
+      const epId = activeRef.current.episodeId;
+      const draft = buildActiveSlotLeasePayload(pid, epId, target);
+      if (!draft) return;
+      if (areLeasePayloadsEqual(lastSentLeaseRef.current, draft)) {
+        return;
+      }
+      setPendingLeaseDraft(draft);
+      if (leaseTimerRef.current !== null) {
+        window.clearTimeout(leaseTimerRef.current);
+      }
+      leaseTimerRef.current = window.setTimeout(() => {
+        leaseTimerRef.current = null;
+        if (activeRef.current.projectId !== draft.projectId) return;
+        lastSentLeaseRef.current = draft;
+        void putActiveSlotLeaseApi(draft, isZh)
+          .then((res) => {
+            if (activeRef.current.projectId !== draft.projectId) return;
+            if (res.lease) {
+              setActiveSlotLease(res.lease);
+            }
+          })
+          .catch(() => {
+            // Gracefully tolerate 404/501 when flow-bridge server track hasn't landed yet
+          });
+      }, 240);
+    },
+    [isZh],
+  );
+
   const resetToZeroState = useCallback(() => {
+    void clearSlotLease();
     setActiveProjectId('');
     setActiveEpisodeId('ep01');
-    setActiveTab('story');
+    setActiveTab('desk');
+    setActiveGate('gate1_cast_sets');
     setStoryBlueprint(null);
     setStoryViewingPhase('outline');
     setCoachSession(null);
@@ -225,7 +304,7 @@ const StudioShell: React.FC = () => {
     setDriveSyncStatus(null);
     setDriveSyncBusy(false);
     setDriveSyncedFlash(false);
-  }, []);
+  }, [clearSlotLease]);
 
   const refreshFocusStatus = useCallback(async (currentProjectId?: string) => {
     try {
@@ -280,6 +359,7 @@ const StudioShell: React.FC = () => {
 
       const sceneId = firstShot?.sceneId ?? sbData.scenes[0]?.id ?? 'sc01';
       setFallbackSceneId(sceneId);
+      setActiveGate(deriveProducerGates(bibleData, sbData).recommendedGate);
       await refreshFocusStatus(projectId);
     },
     [refreshFocusStatus],
@@ -438,8 +518,15 @@ const StudioShell: React.FC = () => {
               if ((msg.type === 'media:ingested' || msg.type === 'bgm:updated') && msg.message) {
                 showToast(msg.message);
               }
+              if (msg.type === 'media:ingested') {
+                setCatchPoolRevision((n) => n + 1);
+              }
             }
-          } else if (msg.type === 'connector:job_updated') {
+          } else if (
+            msg.type === 'connector:job_updated' ||
+            (msg as { type: string }).type === 'catch_pool:updated'
+          ) {
+            setCatchPoolRevision((n) => n + 1);
             void fetchBridgeStatusApi().then(setBridgeStatus).catch(() => undefined);
           } else if (
             msg.type === 'stage_layout:updated' &&
@@ -596,6 +683,9 @@ const StudioShell: React.FC = () => {
   const handleSelectProject = async (nextProjectId: string): Promise<void> => {
     const found = projects.find((p) => p.id === nextProjectId);
     const epId = found?.defaultEpisodeId ?? 'ep01';
+    if (nextProjectId !== activeProjectId) {
+      await clearSlotLease();
+    }
     setShowLibraryWall(false);
     setActiveProjectId(nextProjectId);
     setActiveEpisodeId(epId);
@@ -605,20 +695,26 @@ const StudioShell: React.FC = () => {
 
   const handleToggleLibraryWall = useCallback(() => {
     runViewTransition('section', () => {
-      setShowLibraryWall((prev) => !prev);
+      setShowLibraryWall((prev) => {
+        if (!prev) void clearSlotLease();
+        return !prev;
+      });
     });
-  }, []);
+  }, [clearSlotLease]);
 
   const handleOpenProjectFromLibrary = useCallback(
     async (projectId: string, targetTab?: ProjectDiagnosticTargetTab, episodeId?: string): Promise<void> => {
       const found = projects.find((p) => p.id === projectId);
       const epId = episodeId ?? (projectId === activeProjectId ? activeEpisodeId : found?.defaultEpisodeId) ?? 'ep01';
+      if (projectId !== activeProjectId) {
+        await clearSlotLease();
+      }
       runViewTransition('section', () => {
         setShowLibraryWall(false);
         if (targetTab && targetTab !== 'export') {
           setActiveTab(targetTab);
         } else if (!targetTab) {
-          setActiveTab('story');
+          setActiveTab('desk');
         }
       });
       if (projectId !== activeProjectId || epId !== activeEpisodeId || !storyboard) {
@@ -631,7 +727,7 @@ const StudioShell: React.FC = () => {
         setExportModalOpen(true);
       }
     },
-    [activeProjectId, activeEpisodeId, loadProjectBundle, projects, storyboard],
+    [activeProjectId, activeEpisodeId, clearSlotLease, loadProjectBundle, projects, storyboard],
   );
 
   // Bidirectional postMessage sync for embedded Cindy / Antigravity hosts
@@ -754,6 +850,7 @@ const StudioShell: React.FC = () => {
     if (nextList.length === 0) {
       resetToZeroState();
     } else if (targetProjectId === activeProjectId) {
+      await clearSlotLease();
       const nextProj = nextList[0]!;
       setActiveProjectId(nextProj.id);
       setActiveEpisodeId(nextProj.defaultEpisodeId);
@@ -1016,16 +1113,6 @@ const StudioShell: React.FC = () => {
     queue?.tasks.filter((task) => task.status === 'pending' || task.status === 'processing')
       .length ?? 0;
 
-  const shouldShowStoryTimeline =
-    Boolean(activeProject && storyboard && storyboard.shots.length > 0) &&
-    (storyStudioMode === 'classic'
-      ? storyViewingPhase === 'shoot_deliver'
-      : Boolean(
-          coachSession &&
-            coachSession.steps.length > 0 &&
-            coachSession.activeStepNumber >= Math.max(10, coachSession.steps.length - 2),
-        ));
-
   const cabinShot: ShotItem | null =
     cabinShotId && storyboard ? (storyboard.shots.find((s) => s.id === cabinShotId) ?? null) : null;
 
@@ -1039,6 +1126,17 @@ const StudioShell: React.FC = () => {
     [activeTab],
   );
 
+  const handleSelectGate = useCallback(
+    (nextGate: ProducerGateId) => {
+      runViewTransition('section', () => {
+        setShowLibraryWall(false);
+        setActiveTab('desk');
+        setActiveGate(nextGate);
+      });
+    },
+    [],
+  );
+
   return (
     <div className="sc-app">
       <HeaderBar
@@ -1047,6 +1145,9 @@ const StudioShell: React.FC = () => {
         workspaceReady={bootstrap.status === 'ready'}
         activeEpisodeId={activeEpisodeId}
         activeTab={activeTab}
+        activeGate={activeGate}
+        gatesSummary={gatesSummary}
+        rightPanelOpen={rightPanelOpen}
         showLibraryWall={showLibraryWall}
         pendingQueueCount={pendingQueueCount}
         focusedShotId={focusedShotId}
@@ -1060,6 +1161,8 @@ const StudioShell: React.FC = () => {
         onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
         onChangeAspectRatio={(ratio) => void handleChangeAspectRatio(ratio)}
         onSelectTab={handleSelectWorkspaceTab}
+        onSelectGate={handleSelectGate}
+        onToggleRightPanel={() => setRightPanelOpen((open) => !open)}
         onClearFocusShot={() => void handleClearFocusShot()}
         onOpenNewProject={() => setNewProjOpen(true)}
         onOpenWorkshop={() => setWorkshopModalOpen(true)}
@@ -1072,7 +1175,7 @@ const StudioShell: React.FC = () => {
       />
 
       <main
-        key={showLibraryWall ? 'library' : activeTab}
+        key={showLibraryWall ? 'library' : 'workspace'}
         className={`sc-main${activeProject && !showLibraryWall ? ' sc-main--workspace' : ''}`}
       >
         {bootstrap.status !== 'ready' ? (
@@ -1125,19 +1228,19 @@ const StudioShell: React.FC = () => {
           aria-labelledby={activeProject ? `sc-workspace-${activeTab}` : undefined}
         >
         {/* Contextual Return Breadcrumb on Secondary Tabs (UX Rule 2 & 8: never get lost) */}
-        {activeProject && activeTab !== 'story' ? (
+        {activeProject && activeTab !== 'desk' ? (
           <section
             className="sc-context-crumb"
-            aria-label={isZh ? '剧情主线导航提示' : 'Story Context Breadcrumb'}
+            aria-label={isZh ? '主工作台导航提示' : 'Workspace Breadcrumb'}
           >
             <button
               type="button"
               className="sc-context-crumb__back"
-              onClick={() => setActiveTab('story')}
+              onClick={() => handleSelectWorkspaceTab('desk')}
             >
               <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>
-                {isZh ? '返回剧情导引' : 'Back to story'}
+                {isZh ? '返回三门禁主工作台' : 'Back to 3-Gate Desk'}
               </span>
             </button>
 
@@ -1153,7 +1256,72 @@ const StudioShell: React.FC = () => {
           </section>
         ) : null}
 
-        {/* #1 Default Centerpiece View: Zero-Project Apple Story Launchpad OR 4-Stage Story Studio */}
+        {/* StageCut v3 Default Centerpiece: A+C Single-Screen 3-Gate Director Desk */}
+        {activeProject && activeTab === 'desk' ? (
+          <DirectorDeskV3
+            projectId={activeProject.id}
+            episodeId={activeEpisodeId}
+            aspectRatio={activeProject.aspectRatio}
+            stylePrompt={effectiveStylePrompt}
+            activeGate={activeGate}
+            gatesSummary={gatesSummary}
+            bible={bible}
+            storyboard={storyboard}
+            stageLayout={stageLayout}
+            stageError={stageError}
+            selectedShotId={selectedShotId}
+            bridgeStatus={bridgeStatus}
+            activeLease={activeSlotLease}
+            pendingLeaseDraft={pendingLeaseDraft}
+            catchPoolRevision={catchPoolRevision}
+            driveSyncStatus={driveSyncStatus}
+            driveSyncBusy={driveSyncBusy}
+            rightPanelOpen={rightPanelOpen}
+            onSelectGate={handleSelectGate}
+            onSelectShot={setSelectedShotId}
+            onFocusSlot={handleFocusSlot}
+            onClearLease={clearSlotLease}
+            onSaveBible={handleSaveBible}
+            onEnqueueTask={handleEnqueueTask}
+            onSaveStageLayout={handleSaveStageLayout}
+            onRetryStage={refreshStage}
+            onUpdateShot={handleUpdateSingleShot}
+            onBatchUpdateShots={handleBatchUpdateShots}
+            onStoryboardReplaced={setStoryboard}
+            onOpenShotCabin={(shot, initialTab) => {
+              setSelectedShotId(shot.id);
+              setCabinInitialTab(initialTab);
+              setCabinShotId(shot.id);
+            }}
+            onOpenStoryStudio={() => handleSelectWorkspaceTab('story')}
+            onOpenStoryboardFull={() => handleSelectWorkspaceTab('storyboard')}
+            onOpenStage3DFullscreen={() => handleSelectWorkspaceTab('stage3d')}
+            onOpenWorkshop={() => setWorkshopModalOpen(true)}
+            onOpenBridgeModal={() => setBridgeModalOpen(true)}
+            onSyncDrive={() => handleSyncToGoogleDrive()}
+            onClonedRemoteProject={async (clonedId) => {
+              const list = await fetchProjects();
+              setProjects(list);
+              const found = list.find((p) => p.id === clonedId);
+              const epId = found?.defaultEpisodeId ?? 'ep01';
+              await clearSlotLease();
+              setActiveProjectId(clonedId);
+              setActiveEpisodeId(epId);
+              await loadProjectBundle(clonedId, epId);
+            }}
+            onRefreshAssets={async () => {
+              const [nextBible, nextSb] = await Promise.all([
+                fetchBible(activeProject.id).catch(() => null),
+                fetchStoryboard(activeProject.id, activeEpisodeId).catch(() => null),
+              ]);
+              if (nextBible) setBible(nextBible);
+              if (nextSb) setStoryboard(nextSb);
+            }}
+            onNotify={showToast}
+          />
+        ) : null}
+
+        {/* Zero-Project Apple Story Launchpad OR Full Story Studio Secondary View */}
         {activeTab === 'story' || !activeProject ? (
           <>
             <StoryStudioView
@@ -1338,82 +1506,42 @@ const StudioShell: React.FC = () => {
               onViewingPhaseChange={setStoryViewingPhase}
               onNotify={showToast}
             />
-
-            {shouldShowStoryTimeline && activeProject && storyboard ? (
-              <TimelineDock
-                projectId={activeProject.id}
-                episodeId={activeEpisodeId}
-                aspectRatio={activeProject.aspectRatio}
-                fps={activeProject.fps}
-                bible={bible}
-                storyboard={storyboard}
-                selectedShotId={selectedShotId}
-                onSelectShot={setSelectedShotId}
-                onOpenShotCabin={(shot) => {
-                  setSelectedShotId(shot.id);
-                  setCabinInitialTab('candidates');
-                  setCabinShotId(shot.id);
-                }}
-                onSaveStoryboard={handleSaveStoryboard}
-                onNotify={showToast}
-              />
-            ) : null}
           </>
         ) : null}
 
-        {/* M2 Default Flagship View: Storyboard Kanban + Bottom Multi-Track Timeline Dock */}
+        {/* Secondary View: Full Storyboard Kanban */}
         {activeTab === 'storyboard' && activeProject ? (
-          <>
-            <StoryboardView
-              projectId={activeProject.id}
-              episodeId={activeEpisodeId}
-              aspectRatio={activeProject.aspectRatio}
-              stylePrompt={effectiveStylePrompt}
-              episodes={activeProject.episodes}
-              bible={bible}
-              storyboard={storyboard}
-              queue={queue}
-              stageLayout={stageLayout}
-              selectedShotId={selectedShotId}
-              focusedShotId={focusedShotId}
-              onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
-              onSelectShot={setSelectedShotId}
-              onSaveStoryboard={handleSaveStoryboard}
-              onSaveStageLayout={handleSaveStageLayout}
-              onQueueUpdated={setQueue}
-              onFocusShotChange={setFocusedShotId}
-              onOpenShotCabin={(shot, initialTab) => {
-                setSelectedShotId(shot.id);
-                setCabinInitialTab(initialTab);
-                setCabinShotId(shot.id);
-              }}
-              onOpenStage3D={(sceneId, shotId) => {
-                setFallbackSceneId(sceneId);
-                setSelectedShotId(shotId ?? null);
-                setActiveTab('stage3d');
-              }}
-              renderStage3D={(ctx) => <StageViewport {...ctx} />}
-              onNotify={showToast}
-            />
-
-            <TimelineDock
-              projectId={activeProject.id}
-              episodeId={activeEpisodeId}
-              aspectRatio={activeProject.aspectRatio}
-              fps={activeProject.fps}
-              bible={bible}
-              storyboard={storyboard}
-              selectedShotId={selectedShotId}
-              onSelectShot={setSelectedShotId}
-              onOpenShotCabin={(shot) => {
-                setSelectedShotId(shot.id);
-                setCabinInitialTab('candidates');
-                setCabinShotId(shot.id);
-              }}
-              onSaveStoryboard={handleSaveStoryboard}
-              onNotify={showToast}
-            />
-          </>
+          <StoryboardView
+            projectId={activeProject.id}
+            episodeId={activeEpisodeId}
+            aspectRatio={activeProject.aspectRatio}
+            stylePrompt={effectiveStylePrompt}
+            episodes={activeProject.episodes}
+            bible={bible}
+            storyboard={storyboard}
+            queue={queue}
+            stageLayout={stageLayout}
+            selectedShotId={selectedShotId}
+            focusedShotId={focusedShotId}
+            onSelectEpisode={(ep) => void handleSelectEpisode(ep)}
+            onSelectShot={setSelectedShotId}
+            onSaveStoryboard={handleSaveStoryboard}
+            onSaveStageLayout={handleSaveStageLayout}
+            onQueueUpdated={setQueue}
+            onFocusShotChange={setFocusedShotId}
+            onOpenShotCabin={(shot, initialTab) => {
+              setSelectedShotId(shot.id);
+              setCabinInitialTab(initialTab);
+              setCabinShotId(shot.id);
+            }}
+            onOpenStage3D={(sceneId, shotId) => {
+              setFallbackSceneId(sceneId);
+              setSelectedShotId(shotId ?? null);
+              setActiveTab('stage3d');
+            }}
+            renderStage3D={(ctx) => <StageViewport {...ctx} />}
+            onNotify={showToast}
+          />
         ) : null}
 
         {/* M1 Core View: Anti-Continuity Series Bible */}
@@ -1504,6 +1632,37 @@ const StudioShell: React.FC = () => {
               fetchStoryboard(activeProject.id, activeEpisodeId).then(setStoryboard)
             }
             onOpenSettings={() => setSettingsModalOpen(true)}
+            onNotify={showToast}
+          />
+        ) : null}
+
+        {/* Persistent V1/A1/A2/A3 Multi-Track Timeline Dock (always mounted when a project is open) */}
+        {activeProject ? (
+          <TimelineDock
+            projectId={activeProject.id}
+            episodeId={activeEpisodeId}
+            aspectRatio={activeProject.aspectRatio}
+            fps={activeProject.fps}
+            bible={bible}
+            storyboard={storyboard}
+            selectedShotId={selectedShotId}
+            onSelectShot={(shotId) => {
+              setSelectedShotId(shotId);
+              const target = storyboard?.shots.find((s) => s.id === shotId);
+              if (target) {
+                handleFocusSlot(
+                  activeGate === 'gate3_dailies'
+                    ? { kind: 'shot_video', shot: target }
+                    : { kind: 'shot_keyframe_a', shot: target, gate: 'gate2_animatic' },
+                );
+              }
+            }}
+            onOpenShotCabin={(shot) => {
+              setSelectedShotId(shot.id);
+              setCabinInitialTab('candidates');
+              setCabinShotId(shot.id);
+            }}
+            onSaveStoryboard={handleSaveStoryboard}
             onNotify={showToast}
           />
         ) : null}
