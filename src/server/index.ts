@@ -19,6 +19,7 @@ import { registerM4Pipeline } from './extensions/m4PipelineExtension';
 import { registerM5Exporters } from './extensions/m5ExportersExtension';
 import { registerM6Story } from './extensions/m6StoryExtension';
 import { registerV3Cloud } from './extensions/v3CloudExtension';
+import { registerV3Flow } from './extensions/v3FlowExtension';
 import { createLoopbackGuard, isAllowedUpgradeRequest } from './security/loopbackGuard';
 import {
   attachGeminiBridgeHub,
@@ -265,6 +266,7 @@ export async function createStageCutServer(
   registerM5Exporters(ctx);
   registerM6Story(ctx);
   registerV3Cloud(ctx);
+  registerV3Flow(ctx);
   for (const registrar of extensionRegistrars) {
     await registrar(ctx);
   }

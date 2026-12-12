@@ -21,6 +21,118 @@ import {
   type ResolvedShotTimelineItem,
 } from './exportHelpers';
 
+export interface DuckingTimelineItem {
+  startSec: number;
+  durationSec: number;
+  dialogueAbsPath?: string;
+  dialogueDurationSec?: number;
+  dialogueText?: string;
+}
+
+export interface BgmDuckingFilterParams {
+  items: ReadonlyArray<DuckingTimelineItem>;
+  totalDurationSec: number;
+  baseLinearGain: number;
+  duckUnderDialogue: boolean;
+  muteWindows: ReadonlyArray<{ startSec: number; endSec: number }>;
+  duckFactor?: number;
+  attackSec?: number;
+  releaseSec?: number;
+}
+
+/**
+ * Pure builder for Track A3 BGM FFmpeg audio filters:
+ * - Anchors ducking intervals to each shot's real spoken dialogue duration (`dialogueDurationSec`)
+ *   clamped within the shot's timeline slice (falling back to shot duration when unknown).
+ * - Merges intervals whose attack/release ramps would overlap to avoid double-ducking pumps.
+ * - Emits smooth piecewise-linear `volume='...':eval=frame` attack/release envelopes.
+ * - Preserves `BgmMuteWindow` `-∞ dB` silence windows (`volume=0:enable='between(t,s,e)'`).
+ */
+export function buildBgmDuckingFilterExpressions(params: BgmDuckingFilterParams): string[] {
+  const {
+    items,
+    totalDurationSec,
+    baseLinearGain,
+    duckUnderDialogue,
+    muteWindows,
+    duckFactor = 0.3,
+    attackSec = 0.15,
+    releaseSec = 0.35,
+  } = params;
+
+  const totDurStr = Math.max(0.05, totalDurationSec).toFixed(3);
+  const filters: string[] = [
+    'aresample=48000',
+    'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo',
+    `atrim=0:${totDurStr}`,
+    'asetpts=PTS-STARTPTS',
+    `volume=${(baseLinearGain * 2.0).toFixed(3)}`,
+  ];
+
+  if (duckUnderDialogue) {
+    const rawIntervals: Array<{ startSec: number; endSec: number }> = [];
+    for (const it of items) {
+      if (!it.dialogueAbsPath && !it.dialogueText?.trim()) continue;
+      const start = Math.max(0, Math.min(totalDurationSec, it.startSec));
+      const spokenDur =
+        typeof it.dialogueDurationSec === 'number' &&
+        Number.isFinite(it.dialogueDurationSec) &&
+        it.dialogueDurationSec > 0
+          ? Math.min(it.durationSec, it.dialogueDurationSec)
+          : it.durationSec;
+      const end = Math.max(start, Math.min(totalDurationSec, start + spokenDur));
+      if (end - start >= 0.05) {
+        rawIntervals.push({ startSec: start, endSec: end });
+      }
+    }
+
+    rawIntervals.sort((a, b) => a.startSec - b.startSec);
+    const merged: Array<{ startSec: number; endSec: number }> = [];
+    const mergeGap = attackSec + releaseSec;
+    for (const iv of rawIntervals) {
+      const prev = merged[merged.length - 1];
+      if (prev && iv.startSec <= prev.endSec + mergeGap) {
+        prev.endSec = Math.max(prev.endSec, iv.endSec);
+      } else {
+        merged.push({ ...iv });
+      }
+    }
+
+    const duckStr = duckFactor.toFixed(2);
+    const dropStr = (1 - duckFactor).toFixed(2);
+    for (const iv of merged) {
+      const s0 = Math.max(0, iv.startSec - attackSec);
+      const e1 = Math.min(totalDurationSec, iv.endSec + releaseSec);
+      const sStr = iv.startSec.toFixed(3);
+      const eStr = iv.endSec.toFixed(3);
+      const s0Str = s0.toFixed(3);
+      const e1Str = e1.toFixed(3);
+      const attackSpan = iv.startSec - s0;
+      const releaseSpan = e1 - iv.endSec;
+
+      let expr = '1';
+      if (releaseSpan >= 0.01) {
+        expr = `if(between(t,${eStr},${e1Str}),${duckStr}+${dropStr}*(t-${eStr})/${releaseSpan.toFixed(3)},${expr})`;
+      }
+      if (attackSpan >= 0.01) {
+        expr = `if(between(t,${s0Str},${sStr}),1-${dropStr}*(t-${s0Str})/${attackSpan.toFixed(3)},${expr})`;
+      }
+      expr = `if(between(t,${sStr},${eStr}),${duckStr},${expr})`;
+      filters.push(`volume='${expr}':eval=frame`);
+    }
+  }
+
+  for (const mw of muteWindows) {
+    const s = Math.max(0, mw.startSec).toFixed(2);
+    const e = Math.min(totalDurationSec, mw.endSec).toFixed(2);
+    if (Number(e) > Number(s)) {
+      filters.push(`volume=0:enable='between(t,${s},${e})'`);
+    }
+  }
+
+  return filters;
+}
+
 export interface ExportRoughCutParams {
   project: ProjectMeta;
   storyboard: Storyboard;
@@ -433,31 +545,13 @@ export async function exportEpisodeRoughCutMp4(
         await fs.rename(outputAbsPath, preBgmAbsPath);
         const bgmArg = toSafeExporterInputArg(exportDir, activeBgm.absPath);
         const totDurStr = totalDurationSec.toFixed(3);
-        const bgmFilters: string[] = [
-          'aresample=48000',
-          'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo',
-          `atrim=0:${totDurStr}`,
-          'asetpts=PTS-STARTPTS',
-          `volume=${(activeBgm.linearGain * 2.0).toFixed(3)}`,
-        ];
-
-        if (activeBgm.duckUnderDialogue) {
-          for (const it of items) {
-            if (it.dialogueAbsPath || it.dialogueText) {
-              const s = it.startSec.toFixed(2);
-              const e = (it.startSec + it.durationSec).toFixed(2);
-              bgmFilters.push(`volume=0.30:enable='between(t,${s},${e})'`);
-            }
-          }
-        }
-
-        for (const mw of activeBgm.muteWindows) {
-          const s = Math.max(0, mw.startSec).toFixed(2);
-          const e = Math.min(totalDurationSec, mw.endSec).toFixed(2);
-          if (Number(e) > Number(s)) {
-            bgmFilters.push(`volume=0:enable='between(t,${s},${e})'`);
-          }
-        }
+        const bgmFilters = buildBgmDuckingFilterExpressions({
+          items,
+          totalDurationSec,
+          baseLinearGain: activeBgm.linearGain,
+          duckUnderDialogue: activeBgm.duckUnderDialogue,
+          muteWindows: activeBgm.muteWindows,
+        });
 
         const mixFilterComplex = [
           `[0:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=2.0[basea]`,

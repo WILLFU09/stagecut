@@ -39,6 +39,8 @@ export interface ResolvedShotTimelineItem {
   /** Physical media duration in seconds when `visualKind === 'video'` (from ffprobe or candidate metadata). */
   visualSourceDurationSec?: number;
   dialogueAbsPath?: string;
+  /** Resolved dialogue speech duration in seconds (from `shot.audioTracks.dialogueDurationSec` or ffprobe). */
+  dialogueDurationSec?: number;
   ambienceAbsPath?: string;
   dialogueText: string;
   speakerName?: string;
@@ -406,10 +408,19 @@ export async function resolveEpisodeTimeline(params: {
       );
     }
 
-    // 2. Resolve dialogue audio (prefer dialogueTtsPath > vocalsStemPath)
+    // 2. Resolve dialogue audio (prefer dialogueTtsPath > vocalsStemPath) + actual spoken duration
     const dialogueAbsPath =
       (await resolveProjectRelativeFile(project.id, shot.audioTracks.dialogueTtsPath)) ??
       (await resolveProjectRelativeFile(project.id, shot.audioTracks.vocalsStemPath));
+    const recordedDialogueDur =
+      typeof shot.audioTracks.dialogueDurationSec === 'number' &&
+      Number.isFinite(shot.audioTracks.dialogueDurationSec) &&
+      shot.audioTracks.dialogueDurationSec > 0
+        ? shot.audioTracks.dialogueDurationSec
+        : undefined;
+    const dialogueDurationSec =
+      recordedDialogueDur ??
+      (dialogueAbsPath ? await probeMediaDurationSec(dialogueAbsPath) : undefined);
 
     // 3. Resolve ambience / effects audio
     const ambienceAbsPath =
@@ -443,6 +454,7 @@ export async function resolveEpisodeTimeline(params: {
       visualHasEmbeddedAudio,
       visualSourceDurationSec,
       dialogueAbsPath,
+      dialogueDurationSec,
       ambienceAbsPath,
       dialogueText: shot.dialogue.trim(),
       speakerName: speaker?.name,

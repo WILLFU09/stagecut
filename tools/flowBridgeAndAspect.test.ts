@@ -104,7 +104,7 @@ test('flow-content.js v2.3.2 handles Trash blur recovery, DOM fill fallback, and
     path.join(REPO_ROOT, 'extensions', 'stagecut-gemini-bridge', 'content', 'flow-content.js'),
     'utf8',
   );
-  assert.match(flowScript, /FLOW_SCRIPT_VERSION\s*=\s*['"]2\.4\.3['"]/);
+  assert.match(flowScript, /FLOW_SCRIPT_VERSION\s*=\s*['"]2\.5\.0['"]/);
 
   const createNode = (
     tagName: string,
