@@ -1,4 +1,5 @@
 import {
+  normalizeActiveSlotLease,
   normalizeGeminiCoachSession,
   normalizeStoryBlueprint,
   normalizeStoryboard,
@@ -68,12 +69,15 @@ export function normalizeBridgeStatus(raw: unknown): GeminiBridgeStatus {
         ? rec.colabActiveUrl.trim()
         : undefined,
     colabRuntimeState,
+    notebookLmTabOpen: rec.notebookLmTabOpen === true,
+    notebookLmReady: rec.notebookLmReady === true,
     connectors: isObjectRecord(rec.connectors)
       ? (rec.connectors as unknown as Record<ExternalConnectorId, ConnectorServiceStatus>)
       : undefined,
     activeJobs: Array.isArray(rec.activeJobs)
       ? (rec.activeJobs as ExternalConnectorJob[])
       : undefined,
+    activeSlotLease: normalizeActiveSlotLease(rec.activeSlotLease),
     extensionDirPath:
       typeof rec.extensionDirPath === 'string' && rec.extensionDirPath.trim()
         ? rec.extensionDirPath
