@@ -943,6 +943,7 @@ export type WsEventType =
   | 'gemini:turn_done'
   | 'gemini:turn_error'
   | 'connector:job_updated'
+  | 'catch_pool:updated'
   | 'bgm:updated'
   | 'coach:updated';
 

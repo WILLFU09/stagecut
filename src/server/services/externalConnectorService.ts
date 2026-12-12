@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -8,19 +8,36 @@ import {
   resolveShotTarget,
 } from '../../shared/entityMatcher';
 import { STUDIO_DIRS } from '../../shared/presets';
-import type {
-  BgmCandidate,
-  CoachTargetRole,
-  EpisodeBgmSettings,
-  ExternalConnectorId,
-  ExternalConnectorJob,
-  GeminiCoachSession,
-  MediaCandidate,
-  SeriesBible,
-  Storyboard,
-  VideoCandidate,
+import {
+  normalizeActiveSlotLease,
+  type ActiveSlotLease,
+  type BgmCandidate,
+  type CoachTargetRole,
+  type EpisodeBgmSettings,
+  type ExternalConnectorId,
+  type ExternalConnectorJob,
+  type GeminiCoachSession,
+  type MediaCandidate,
+  type SeriesBible,
+  type Storyboard,
+  type VideoCandidate,
 } from '../../shared/types';
 import { probeMediaInfo } from './audioService';
+import {
+  addToCatchPool,
+  getCatchPoolItem,
+  inferGateForRole,
+  isShotImageRole,
+  removeCatchPoolItem,
+  resolveCaptureRoute,
+  resolveLeaseForCapture,
+  setActiveSlotLease,
+  subscribeCatchPool,
+  type ActiveSlotInput,
+  type CaptureMediaKind,
+  type CaptureSource,
+  type CatchPoolItem,
+} from './activeSlotService';
 import * as geminiBridgeHub from './geminiBridgeHub';
 import type { GeminiGeneratedImagePayload, GeneratedBinaryPayload } from './geminiBridgeHub';
 import { filterDuplicateOrReferenceImages } from './imageFingerprint';
@@ -108,6 +125,8 @@ export interface SaveImageCandidatesParams {
   excludeReferencePaths?: string[];
   /** When true, return `savedPaths: []` gracefully instead of throwing if all incoming images were filtered out. */
   allowEmptyAfterFilter?: boolean;
+  /** When true (e.g. explicit manual assignment from the Catch Pool), bypass cross-project perceptual filtering. */
+  skipPerceptualDedupe?: boolean;
 }
 
 export interface SaveImageCandidatesResult {
@@ -253,7 +272,8 @@ export async function saveAndMountImageCandidates(
   let filteredImages = validImages;
   let skippedDuplicateCount = 0;
   const shouldDedupeExternal =
-    params.source === 'flow' || params.source === 'gemini' || params.source === 'colab';
+    !params.skipPerceptualDedupe &&
+    (params.source === 'flow' || params.source === 'gemini' || params.source === 'colab');
   if (shouldDedupeExternal) {
     const excludeAbsPaths = collectProjectExistingRasterAbsPaths({
       projectDir,
@@ -1117,22 +1137,40 @@ export async function deleteAssetCandidate(
   };
 }
 
-interface PendingManualFlowTarget {
+/**
+ * v3: a Flow job that could not auto-submit (light dispatch) arms the Active Slot Lease with
+ * its own target, so the director's manual → click in Flow lands in exactly that slot.
+ * Replaces the old single-shot, 5-minute `lastPendingManualFlowTarget`.
+ */
+function armLeaseForFlowJob(params: {
   projectId: string;
   episodeId: string;
-  stepNumber?: number;
-  actionId?: string;
   targetRole: CoachTargetRole;
   targetEntityId?: string;
   variantId?: string;
   shotId?: string;
-  targetFileNameHint?: string;
-  prompt: string;
-  excludeReferencePaths: string[];
-  createdAt: number;
+  actionId?: string;
+  title?: string;
+}): void {
+  const shotId =
+    params.shotId ?? (isShotImageRole(params.targetRole) ? params.targetEntityId : undefined);
+  try {
+    setActiveSlotLease({
+      projectId: params.projectId,
+      episodeId: params.episodeId,
+      gate: inferGateForRole(params.targetRole),
+      targetRole: params.targetRole,
+      targetEntityId: params.targetEntityId ?? shotId,
+      variantId: params.variantId,
+      shotId,
+      actionId: params.actionId,
+      label: params.title,
+    });
+  } catch {
+    // An unusable target simply leaves the current lease untouched.
+  }
 }
 
-let lastPendingManualFlowTarget: PendingManualFlowTarget | null = null;
 let flowSerialChain: Promise<void> = Promise.resolve();
 
 function enqueueFlowSerial<T>(work: () => Promise<T>): Promise<T> {
@@ -1360,9 +1398,6 @@ export async function dispatchFlowImageGeneration(params: {
             allowEmptyAfterFilter: true,
           });
           if (saved.savedPaths.length > 0) {
-            if (lastPendingManualFlowTarget?.actionId === params.actionId) {
-              lastPendingManualFlowTarget = null;
-            }
             const filterNote =
               saved.skippedDuplicateCount && saved.skippedDuplicateCount > 0
                 ? `（已自动过滤 ${saved.skippedDuplicateCount} 张参考母版/重复图）`
@@ -1380,20 +1415,16 @@ export async function dispatchFlowImageGeneration(params: {
           }
 
           await releaseCoachActionRunningState(project.id, episodeId, params.actionId);
-          lastPendingManualFlowTarget = {
+          armLeaseForFlowJob({
             projectId: project.id,
             episodeId,
-            stepNumber: params.stepNumber,
-            actionId: params.actionId,
             targetRole: params.targetRole,
             targetEntityId: params.targetEntityId,
             variantId: params.variantId,
             shotId: params.shotId,
-            targetFileNameHint: params.targetFileNameHint ?? matchedAction?.targetFileName,
-            prompt,
-            excludeReferencePaths: resolvedRefs,
-            createdAt: Date.now(),
-          };
+            actionId: params.actionId,
+            title: params.title,
+          });
           const filteredMsg =
             'Flow 当前返回的均为已上传的参考母版或已归档旧图（已自动拦截防止污染选片灯箱）。请待 Flow 新图渲染完毕后点击「⚡ 吸取 Flow 新图」。';
           geminiBridgeHub.updateConnectorJob(job.id, {
@@ -1407,20 +1438,16 @@ export async function dispatchFlowImageGeneration(params: {
         }
 
         await releaseCoachActionRunningState(project.id, episodeId, params.actionId);
-        lastPendingManualFlowTarget = {
+        armLeaseForFlowJob({
           projectId: project.id,
           episodeId,
-          stepNumber: params.stepNumber,
-          actionId: params.actionId,
           targetRole: params.targetRole,
           targetEntityId: params.targetEntityId,
           variantId: params.variantId,
           shotId: params.shotId,
-          targetFileNameHint: params.targetFileNameHint ?? matchedAction?.targetFileName,
-          prompt,
-          excludeReferencePaths: resolvedRefs,
-          createdAt: Date.now(),
-        };
+          actionId: params.actionId,
+          title: params.title,
+        });
         const fallbackMsg =
           res.message ||
           '已切至浏览器 flow.google.com 填入生图词；页面出图后可点「⚡ 吸取 Flow 新图」一键纯净拉回。';
@@ -1644,8 +1671,15 @@ export async function dispatchFlowVideoGeneration(params: {
         return { savedPaths: saved.savedPaths, message: msg };
       }
 
+      armLeaseForFlowJob({
+        projectId: project.id,
+        episodeId,
+        targetRole: 'general',
+        shotId: shot.id,
+        title: `镜 #${String(shot.index).padStart(2, '0')} · 视频 Take`,
+      });
       const msg =
-        res.message || '请在原镜头使用「吸取当前页视频」接收剩余素材。';
+        res.message || '请在 Flow 页面点 → 完成生成，出片后将自动归入原镜头或可在原镜头吸取。';
       geminiBridgeHub.updateConnectorJob(job.id, {
         status: 'completed',
         progressText: msg,
@@ -2022,93 +2056,470 @@ export async function pullFromConnectorPageAndIngest(params: {
   };
 }
 
-export function attachPassiveConnectorAutoIngest(): void {
-  geminiBridgeHub.setPassiveMediaIngestHandler(async (event) => {
-    const recentJobs = geminiBridgeHub.listConnectorJobs();
-    const recentMatchingJob = recentJobs.find((j) => j.connector === event.connector) ?? recentJobs[0];
-    const projects = await projectStore.listProjects();
-    const targetProject =
-      (recentMatchingJob
-        ? projects.find((p) => p.id === recentMatchingJob.projectId)
-        : undefined) ?? projects[0];
-    if (!targetProject) return;
-    const episodeId = recentMatchingJob?.episodeId || targetProject.defaultEpisodeId || 'ep01';
 
-    if (event.tracksBase64.length > 0) {
-      await saveAndMountBgmCandidates({
-        projectId: targetProject.id,
-        episodeId,
-        tracks: event.tracksBase64,
-        source: event.connector === 'colab' ? 'colab' : 'flow_music',
+// ============================================================================
+// StageCut v3 — Lease-Driven Passive Auto-Catch, Binary Ingest & Catch Pool
+// ============================================================================
+
+export interface RouteCapturedMediaParams {
+  connector: ExternalConnectorId | 'downloads';
+  leaseId?: string;
+  /** Optional explicit lease (e.g. catch-pool assignment); `undefined` falls back to live/submitted lease. */
+  explicitLease?: ActiveSlotLease | null;
+  tabUrl?: string;
+  images?: GeminiGeneratedImagePayload[];
+  videos?: GeneratedBinaryPayload[];
+  tracks?: GeneratedBinaryPayload[];
+  autoActivateFirst?: boolean;
+  excludeReferencePaths?: string[];
+  skipPerceptualDedupe?: boolean;
+}
+
+export interface RouteCapturedMediaResult {
+  routed: 'slot' | 'pool' | 'skipped';
+  leaseId?: string;
+  savedPaths: string[];
+  pooledItems: CatchPoolItem[];
+  skippedDuplicateCount: number;
+  message: string;
+}
+
+const recentPassiveVideoHashes = new Map<string, number>();
+
+function isDuplicatePassiveVideo(scopeKey: string, data: Buffer): boolean {
+  const hash = createHash('sha256').update(data).digest('hex');
+  const fullKey = `${scopeKey}::${hash}`;
+  const now = Date.now();
+  for (const [k, ts] of recentPassiveVideoHashes) {
+    if (now - ts > 15 * 60_000 || recentPassiveVideoHashes.size >= 128) {
+      recentPassiveVideoHashes.delete(k);
+    } else {
+      break;
+    }
+  }
+  if (recentPassiveVideoHashes.has(fullKey)) return true;
+  recentPassiveVideoHashes.set(fullKey, now);
+  return false;
+}
+
+/** Test helper: clears the recent passive video SHA-256 cache. */
+export function resetPassiveVideoDedupeCacheForTests(): void {
+  recentPassiveVideoHashes.clear();
+}
+
+function toCatchSource(connector: ExternalConnectorId | 'downloads'): CaptureSource {
+  if (connector === 'flow_music') return 'flow_music';
+  if (connector === 'colab') return 'colab';
+  if (connector === 'downloads') return 'downloads';
+  return 'flow';
+}
+
+function toImageCandidateSource(
+  connector: ExternalConnectorId | 'downloads',
+): MediaCandidate['source'] {
+  if (connector === 'flow') return 'flow';
+  if (connector === 'gemini') return 'gemini';
+  if (connector === 'colab') return 'colab';
+  return 'upload';
+}
+
+function toVideoCandidateSource(
+  connector: ExternalConnectorId | 'downloads',
+): VideoCandidate['source'] {
+  if (connector === 'colab') return 'colab';
+  if (connector === 'downloads') return 'flow_auto_ingest';
+  return 'flow';
+}
+
+function toBgmCandidateSource(
+  connector: ExternalConnectorId | 'downloads',
+): BgmCandidate['source'] {
+  if (connector === 'colab') return 'colab';
+  if (connector === 'downloads') return 'upload';
+  return 'flow_music';
+}
+
+function decodeBase64Payload(raw: string): Buffer {
+  const cleaned = raw.replace(/^data:[^;]+;base64,/, '').trim();
+  return Buffer.from(cleaned, 'base64');
+}
+
+async function poolBase64Items(params: {
+  kind: CaptureMediaKind;
+  connector: ExternalConnectorId | 'downloads';
+  tabUrl?: string;
+  items: Array<{ mimeType: string; dataBase64: string; fileName?: string; title?: string }>;
+}): Promise<CatchPoolItem[]> {
+  const pooled: CatchPoolItem[] = [];
+  const source = toCatchSource(params.connector);
+  for (const entry of params.items) {
+    if (!entry.dataBase64 || entry.dataBase64.length < 16) continue;
+    const buf = decodeBase64Payload(entry.dataBase64);
+    if (buf.length === 0) continue;
+    const saved = await addToCatchPool({
+      buffer: buf,
+      kind: params.kind,
+      mimeType: entry.mimeType,
+      source,
+      fileName: entry.fileName ?? entry.title,
+      tabUrl: params.tabUrl,
+    });
+    pooled.push(saved);
+  }
+  return pooled;
+}
+
+/**
+ * Routes passively captured or streamed media strictly into the submitted/active `ActiveSlotLease`,
+ * or parks it into the unassigned Flow Catch Pool ("Flow 捕手池") if no compatible lease is active.
+ * NEVER guesses `projects[0]` or another shot.
+ */
+export async function routeCapturedMedia(
+  params: RouteCapturedMediaParams,
+): Promise<RouteCapturedMediaResult> {
+  const lease =
+    params.explicitLease !== undefined
+      ? params.explicitLease
+      : resolveLeaseForCapture(params.leaseId);
+
+  const savedPaths: string[] = [];
+  const pooledItems: CatchPoolItem[] = [];
+  let skippedDuplicateCount = 0;
+
+  const images = params.images ?? [];
+  const videos = params.videos ?? [];
+  const tracks = params.tracks ?? [];
+
+  if (tracks.length > 0) {
+    const route = resolveCaptureRoute(lease, 'audio');
+    if (route.kind === 'episode_bgm') {
+      try {
+        const res = await saveAndMountBgmCandidates({
+          projectId: route.lease.projectId,
+          episodeId: route.lease.episodeId,
+          tracks,
+          source: toBgmCandidateSource(params.connector),
+        });
+        savedPaths.push(...res.savedCandidates.map((c) => c.path));
+      } catch {
+        pooledItems.push(
+          ...(await poolBase64Items({
+            kind: 'audio',
+            connector: params.connector,
+            tabUrl: params.tabUrl,
+            items: tracks,
+          })),
+        );
+      }
+    } else {
+      pooledItems.push(
+        ...(await poolBase64Items({
+          kind: 'audio',
+          connector: params.connector,
+          tabUrl: params.tabUrl,
+          items: tracks,
+        })),
+      );
+    }
+  }
+
+  if (videos.length > 0) {
+    const route = resolveCaptureRoute(lease, 'video');
+    if (route.kind === 'shot_video') {
+      const scopeKey = `${route.lease.projectId}::${route.lease.episodeId}::${route.shotId}`;
+      const uniqueVideos = videos.filter((vid) => {
+        const buf = decodeBase64Payload(vid.dataBase64);
+        if (buf.length === 0) return false;
+        if (isDuplicatePassiveVideo(scopeKey, buf)) {
+          skippedDuplicateCount += 1;
+          return false;
+        }
+        return true;
       });
-    }
-    // Flow's shared gallery can contain other productions. Explicit video jobs
-    // and manual pulls carry the original shot; an unsolicited gallery event does not.
-    if (event.videosBase64.length > 0 && event.connector !== 'flow') {
-      const sb = await projectStore.getStoryboard(targetProject.id, episodeId);
-      const targetShot =
-        (recentMatchingJob?.shotId
-          ? sb.shots.find((s) => s.id === recentMatchingJob.shotId)
-          : undefined) ??
-        sb.shots.find((s) => !s.activeVideoId) ??
-        sb.shots[0];
-      if (targetShot) {
-        await saveAndMountVideoCandidates({
-          projectId: targetProject.id,
-          episodeId,
-          shotId: targetShot.id,
-          videos: event.videosBase64,
-          source: event.connector === 'colab' ? 'colab' : 'flow',
-        });
-      }
-    }
-    if (event.imagesBase64.length > 0) {
-      // NEVER blindly dump unsolicited Google Flow gallery images into arbitrary future shots!
-      // Only route passive Flow images when a recent manual-submit Flow image target (< 5 min) explicitly requested them.
-      if (event.connector === 'flow') {
-        const pending = lastPendingManualFlowTarget;
-        if (!pending || Date.now() - pending.createdAt > 5 * 60_000) {
-          return;
+      if (uniqueVideos.length > 0) {
+        try {
+          const res = await saveAndMountVideoCandidates({
+            projectId: route.lease.projectId,
+            episodeId: route.lease.episodeId,
+            shotId: route.shotId,
+            videos: uniqueVideos,
+            source: toVideoCandidateSource(params.connector),
+          });
+          savedPaths.push(...res.savedPaths);
+        } catch {
+          pooledItems.push(
+            ...(await poolBase64Items({
+              kind: 'video',
+              connector: params.connector,
+              tabUrl: params.tabUrl,
+              items: uniqueVideos,
+            })),
+          );
         }
-        const saved = await saveAndMountImageCandidates({
-          projectId: pending.projectId,
-          episodeId: pending.episodeId,
-          role: pending.targetRole,
-          targetEntityId: pending.targetEntityId,
-          variantId: pending.variantId,
-          shotId: pending.shotId,
-          stepNumber: pending.stepNumber,
-          actionId: pending.actionId,
-          targetFileNameHint: pending.targetFileNameHint,
-          prompt: pending.prompt,
-          source: 'flow',
-          images: event.imagesBase64,
-          autoActivateFirst: false,
-          excludeReferencePaths: pending.excludeReferencePaths,
-          allowEmptyAfterFilter: true,
-        });
-        if (saved.savedPaths.length > 0) {
-          lastPendingManualFlowTarget = null;
-        }
-        return;
       }
+    } else {
+      pooledItems.push(
+        ...(await poolBase64Items({
+          kind: 'video',
+          connector: params.connector,
+          tabUrl: params.tabUrl,
+          items: videos,
+        })),
+      );
+    }
+  }
 
-      const sb = await projectStore.getStoryboard(targetProject.id, episodeId);
-      const targetShot =
-        sb.shots.find((s) => s.keyframeACandidates.length === 0) ?? sb.shots[0];
-      if (targetShot) {
-        await saveAndMountImageCandidates({
-          projectId: targetProject.id,
-          episodeId,
-          role: 'shot_keyframe_a',
-          targetEntityId: targetShot.id,
-          shotId: targetShot.id,
-          source: event.connector === 'colab' ? 'colab' : 'flow',
-          images: event.imagesBase64,
-          autoActivateFirst: false,
+  if (images.length > 0) {
+    const route = resolveCaptureRoute(lease, 'image');
+    if (route.kind === 'image_slot') {
+      try {
+        const res = await saveAndMountImageCandidates({
+          projectId: route.lease.projectId,
+          episodeId: route.lease.episodeId,
+          role: route.role,
+          targetEntityId: route.lease.targetEntityId,
+          variantId: route.lease.variantId,
+          shotId: route.lease.shotId,
+          actionId: route.lease.actionId,
+          source: toImageCandidateSource(params.connector),
+          images,
+          autoActivateFirst: params.autoActivateFirst ?? false,
+          excludeReferencePaths: params.excludeReferencePaths,
           allowEmptyAfterFilter: true,
+          skipPerceptualDedupe: params.skipPerceptualDedupe,
         });
+        savedPaths.push(...res.savedPaths);
+        skippedDuplicateCount += res.skippedDuplicateCount ?? 0;
+      } catch {
+        pooledItems.push(
+          ...(await poolBase64Items({
+            kind: 'image',
+            connector: params.connector,
+            tabUrl: params.tabUrl,
+            items: images,
+          })),
+        );
       }
+    } else {
+      pooledItems.push(
+        ...(await poolBase64Items({
+          kind: 'image',
+          connector: params.connector,
+          tabUrl: params.tabUrl,
+          items: images,
+        })),
+      );
     }
+  }
+
+  if (savedPaths.length > 0) {
+    return {
+      routed: 'slot',
+      leaseId: lease?.leaseId,
+      savedPaths,
+      pooledItems,
+      skippedDuplicateCount,
+      message: `已自动归入当前槽位（${savedPaths.length} 个素材）`,
+    };
+  }
+  if (pooledItems.length > 0) {
+    return {
+      routed: 'pool',
+      leaseId: lease?.leaseId,
+      savedPaths,
+      pooledItems,
+      skippedDuplicateCount,
+      message: `已暂存至 Flow 捕手池（${pooledItems.length} 个未分配素材）`,
+    };
+  }
+  return {
+    routed: 'skipped',
+    leaseId: lease?.leaseId,
+    savedPaths,
+    pooledItems,
+    skippedDuplicateCount,
+    message:
+      skippedDuplicateCount > 0
+        ? `已拦截 ${skippedDuplicateCount} 个重复素材或参考母版`
+        : '未检测到可入库的新媒体',
+  };
+}
+
+export async function ingestBinaryFromConnector(params: {
+  buffer: Buffer;
+  kind: CaptureMediaKind;
+  mimeType: string;
+  connector: ExternalConnectorId | 'downloads';
+  leaseId?: string;
+  fileName?: string;
+  tabUrl?: string;
+  durationSec?: number;
+}): Promise<RouteCapturedMediaResult> {
+  if (!params.buffer || params.buffer.length === 0) {
+    throw new Error('空的二进制媒体体，已忽略。');
+  }
+  const lease = resolveLeaseForCapture(params.leaseId);
+  const route = resolveCaptureRoute(lease, params.kind);
+
+  // Fast path: when unassigned or incompatible, write raw binary directly to the catch pool (no base64 round-trip).
+  if (route.kind === 'pool') {
+    const pooled = await addToCatchPool({
+      buffer: params.buffer,
+      kind: params.kind,
+      mimeType: params.mimeType,
+      source: toCatchSource(params.connector),
+      fileName: params.fileName,
+      tabUrl: params.tabUrl,
+    });
+    return {
+      routed: 'pool',
+      leaseId: lease?.leaseId,
+      savedPaths: [],
+      pooledItems: [pooled],
+      skippedDuplicateCount: 0,
+      message: route.reason,
+    };
+  }
+
+  const dataBase64 = params.buffer.toString('base64');
+  if (params.kind === 'video') {
+    return routeCapturedMedia({
+      connector: params.connector,
+      explicitLease: route.lease,
+      tabUrl: params.tabUrl,
+      videos: [
+        {
+          mimeType: params.mimeType || 'video/mp4',
+          dataBase64,
+          fileName: params.fileName,
+          durationSec: params.durationSec,
+        },
+      ],
+    });
+  }
+  if (params.kind === 'audio') {
+    return routeCapturedMedia({
+      connector: params.connector,
+      explicitLease: route.lease,
+      tabUrl: params.tabUrl,
+      tracks: [
+        {
+          mimeType: params.mimeType || 'audio/mpeg',
+          dataBase64,
+          fileName: params.fileName,
+          title: params.fileName,
+          durationSec: params.durationSec,
+        },
+      ],
+    });
+  }
+  return routeCapturedMedia({
+    connector: params.connector,
+    explicitLease: route.lease,
+    tabUrl: params.tabUrl,
+    images: [
+      {
+        mimeType: params.mimeType || 'image/png',
+        dataBase64,
+        fileName: params.fileName,
+      },
+    ],
+  });
+}
+
+export async function assignCatchPoolItemToSlot(
+  id: string,
+  slotInput: ActiveSlotInput,
+): Promise<{ ok: true; savedPaths: string[]; message: string }> {
+  const found = await getCatchPoolItem(id);
+  if (!found) {
+    throw new Error(`Catch pool item not found: ${id}`);
+  }
+  const lease = normalizeActiveSlotLease({
+    ...slotInput,
+    leaseId: `assign_${id}`,
+    updatedAt: new Date().toISOString(),
+  });
+  if (!lease) {
+    throw new Error('目标槽位参数无效，需要 projectId、episodeId、gate 与 targetRole。');
+  }
+  const route = resolveCaptureRoute(lease, found.item.kind);
+  if (route.kind === 'pool') {
+    throw new Error(route.reason);
+  }
+
+  const buf = await fs.readFile(found.absPath);
+  const dataBase64 = buf.toString('base64');
+  const connector: ExternalConnectorId | 'downloads' =
+    found.item.source === 'flow_music'
+      ? 'flow_music'
+      : found.item.source === 'colab'
+        ? 'colab'
+        : found.item.source === 'downloads'
+          ? 'downloads'
+          : 'flow';
+
+  const result = await routeCapturedMedia({
+    connector,
+    explicitLease: lease,
+    tabUrl: found.item.tabUrl,
+    autoActivateFirst: true,
+    skipPerceptualDedupe: true,
+    images:
+      found.item.kind === 'image'
+        ? [{ mimeType: found.item.mimeType, dataBase64, fileName: found.item.fileName }]
+        : undefined,
+    videos:
+      found.item.kind === 'video'
+        ? [{ mimeType: found.item.mimeType, dataBase64, fileName: found.item.fileName }]
+        : undefined,
+    tracks:
+      found.item.kind === 'audio'
+        ? [
+            {
+              mimeType: found.item.mimeType,
+              dataBase64,
+              fileName: found.item.fileName,
+              title: found.item.fileName,
+            },
+          ]
+        : undefined,
+  });
+
+  if (result.savedPaths.length === 0) {
+    throw new Error(result.message || '目标槽位未能接收该素材，请核对目标镜头或母版实体是否存在。');
+  }
+
+  await removeCatchPoolItem(id);
+  return {
+    ok: true,
+    savedPaths: result.savedPaths,
+    message: `已分配 ${found.item.fileName} 至 ${lease.label || lease.shotId || lease.targetEntityId || lease.targetRole}`,
+  };
+}
+
+let catchPoolWsSubscribed = false;
+
+export function attachPassiveConnectorAutoIngest(): void {
+  if (!catchPoolWsSubscribed) {
+    catchPoolWsSubscribed = true;
+    subscribeCatchPool((count) => {
+      geminiBridgeHub.broadcastServerWs({
+        type: 'catch_pool:updated',
+        payload: { count },
+      });
+    });
+  }
+
+  geminiBridgeHub.setPassiveMediaIngestHandler(async (event) => {
+    await routeCapturedMedia({
+      connector: event.connector,
+      leaseId: event.leaseId,
+      tabUrl: event.tabUrl,
+      images: event.imagesBase64,
+      videos: event.videosBase64,
+      tracks: event.tracksBase64,
+      autoActivateFirst: false,
+    });
   });
 }

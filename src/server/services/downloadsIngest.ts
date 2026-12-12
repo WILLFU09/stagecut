@@ -2,9 +2,24 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { STUDIO_DIRS } from '../../shared/presets';
-import type { VideoCandidate } from '../../shared/types';
+import type { ActiveSlotLease, VideoCandidate } from '../../shared/types';
 import type { ServerContext } from '../index';
+import {
+  addToCatchPool,
+  clearActiveSlotLease,
+  getActiveSlotArmedAt,
+  getActiveSlotLease,
+  resolveCaptureRoute,
+  setActiveSlotLease,
+  subscribeActiveSlotLease,
+  type CaptureMediaKind,
+} from './activeSlotService';
 import { probeMediaInfo, splitShotAudioStems } from './audioService';
+import { ingestColabReturnZip, isColabReturnZipFilename } from './colabReceipt';
+import {
+  saveAndMountBgmCandidates,
+  saveAndMountImageCandidates,
+} from './externalConnectorService';
 import * as projectStore from './projectStore';
 
 const TEMP_DOWNLOAD_SUFFIXES = [
@@ -17,6 +32,43 @@ const TEMP_DOWNLOAD_SUFFIXES = [
 ] as const;
 
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv']);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.flac']);
+
+function classifyDownloadMediaKind(filePath: string): CaptureMediaKind | 'colab_zip' | null {
+  const base = path.basename(filePath);
+  if (!base || base.startsWith('.') || base.startsWith('~$')) return null;
+  const lower = base.toLowerCase();
+  for (const suffix of TEMP_DOWNLOAD_SUFFIXES) {
+    if (lower.endsWith(suffix)) return null;
+  }
+  if (isColabReturnZipFilename(base)) return 'colab_zip';
+  const ext = path.extname(lower);
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+  return null;
+}
+
+function mimeForExt(ext: string, kind: CaptureMediaKind): string {
+  const lower = ext.toLowerCase();
+  if (kind === 'image') {
+    if (lower === '.jpg' || lower === '.jpeg') return 'image/jpeg';
+    if (lower === '.webp') return 'image/webp';
+    return 'image/png';
+  }
+  if (kind === 'video') {
+    if (lower === '.webm') return 'video/webm';
+    if (lower === '.mov') return 'video/quicktime';
+    if (lower === '.mkv') return 'video/x-matroska';
+    return 'video/mp4';
+  }
+  if (lower === '.wav') return 'audio/wav';
+  if (lower === '.ogg') return 'audio/ogg';
+  if (lower === '.m4a') return 'audio/mp4';
+  if (lower === '.flac') return 'audio/flac';
+  return 'audio/mpeg';
+}
 
 export interface IngestFocusTarget {
   projectId: string;
@@ -70,18 +122,7 @@ export interface DownloadsIngestService {
 }
 
 function isIgnoredDownloadCandidate(filePath: string): boolean {
-  const base = path.basename(filePath);
-  if (!base || base.startsWith('.') || base.startsWith('~$')) {
-    return true;
-  }
-  const lower = base.toLowerCase();
-  for (const suffix of TEMP_DOWNLOAD_SUFFIXES) {
-    if (lower.endsWith(suffix)) {
-      return true;
-    }
-  }
-  const ext = path.extname(lower);
-  return !VIDEO_EXTENSIONS.has(ext);
+  return classifyDownloadMediaKind(filePath) === null;
 }
 
 async function waitStableReadableFile(
@@ -137,16 +178,138 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
     }
   };
 
+  const ingestColabZipFile = async (
+    normalizedAbs: string,
+    hintProjectId?: string,
+  ): Promise<IngestedMediaRecord | null> => {
+    if (closed || inFlightPaths.has(normalizedAbs)) return null;
+    inFlightPaths.add(normalizedAbs);
+    try {
+      const initialStat = await fs.stat(normalizedAbs).catch(() => null);
+      if (!initialStat || !initialStat.isFile() || initialStat.size <= 0) return null;
+      const preFingerprint = `${normalizedAbs}|${initialStat.size}|${Math.floor(initialStat.mtimeMs)}`;
+      if (processedFingerprints.has(preFingerprint)) return null;
+      const stable = await waitStableReadableFile(normalizedAbs);
+      if (!stable || closed) return null;
+      const fingerprint = `${normalizedAbs}|${stable.size}|${Math.floor(stable.mtimeMs)}`;
+      if (processedFingerprints.has(fingerprint)) return null;
+
+      const res = await ingestColabReturnZip(normalizedAbs, hintProjectId);
+      processedFingerprints.add(preFingerprint);
+      processedFingerprints.add(fingerprint);
+      if (res.registeredCount > 0 || res.copiedCount > 0) {
+        const episodes = res.registeredEpisodes.length > 0 ? res.registeredEpisodes : ['ep01'];
+        for (const epId of episodes) {
+          ctx.broadcastWs({
+            type: 'storyboard:updated',
+            projectId: res.projectId,
+            episodeId: epId,
+          });
+        }
+        ctx.broadcastWs({
+          type: 'bible:updated',
+          projectId: res.projectId,
+        });
+        ctx.broadcastWs({
+          type: 'media:ingested',
+          projectId: res.projectId,
+          episodeId: episodes[0],
+          message: `已自动导入 Colab 回流包 ${path.basename(normalizedAbs)}（注册 ${res.registeredCount} 项产物）`,
+        });
+        const record: IngestedMediaRecord = {
+          id: `colab_zip_${Date.now().toString(36)}`,
+          sourceFileName: path.basename(normalizedAbs),
+          sizeBytes: stable.size,
+          mtimeMs: stable.mtimeMs,
+          projectId: res.projectId,
+          episodeId: episodes[0] ?? 'ep01',
+          shotId: '',
+          relativePath: STUDIO_DIRS.videos,
+          durationSec: 0,
+          ingestedAt: new Date().toISOString(),
+        };
+        recentIngests.unshift(record);
+        if (recentIngests.length > 25) recentIngests.length = 25;
+        return record;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightPaths.delete(normalizedAbs);
+    }
+  };
+
+  const resolveEffectiveTarget = (): {
+    focus: IngestFocusTarget | null;
+    lease: ActiveSlotLease | null;
+    armedAt: number | null;
+  } => {
+    const liveLease = getActiveSlotLease();
+    if (liveLease) {
+      const armedAt = getActiveSlotArmedAt() ?? Date.parse(liveLease.updatedAt) ?? Date.now();
+      return {
+        focus: {
+          projectId: liveLease.projectId,
+          episodeId: liveLease.episodeId,
+          shotId: liveLease.shotId ?? '',
+          armedAt,
+        },
+        lease: liveLease,
+        armedAt,
+      };
+    }
+    if (activeFocus) {
+      return {
+        focus: activeFocus,
+        lease: {
+          leaseId: `focus_${activeFocus.armedAt}`,
+          projectId: activeFocus.projectId,
+          episodeId: activeFocus.episodeId,
+          gate: 'gate3_dailies',
+          targetRole: 'general',
+          shotId: activeFocus.shotId,
+          updatedAt: new Date(activeFocus.armedAt).toISOString(),
+        },
+        armedAt: activeFocus.armedAt,
+      };
+    }
+    return { focus: null, lease: null, armedAt: null };
+  };
+
   const ingestSingleFile = async (
     filePath: string,
-    target: IngestFocusTarget,
+    target: IngestFocusTarget | null,
     minMtimeMs: number,
+    explicitLease?: ActiveSlotLease | null,
   ): Promise<IngestedMediaRecord | null> => {
-    if (closed || isIgnoredDownloadCandidate(filePath)) {
-      return null;
-    }
+    if (closed) return null;
+    const kind = classifyDownloadMediaKind(filePath);
+    if (!kind) return null;
 
     const normalizedAbs = path.resolve(filePath);
+    if (kind === 'colab_zip') {
+      const hintProjectId = explicitLease?.projectId ?? target?.projectId ?? getActiveSlotLease()?.projectId;
+      return ingestColabZipFile(normalizedAbs, hintProjectId);
+    }
+
+    const effectiveLease: ActiveSlotLease | null =
+      explicitLease !== undefined
+        ? explicitLease
+        : target
+          ? {
+              leaseId: `focus_${target.armedAt}`,
+              projectId: target.projectId,
+              episodeId: target.episodeId,
+              gate: 'gate3_dailies',
+              targetRole: 'general',
+              shotId: target.shotId,
+              updatedAt: new Date(target.armedAt).toISOString(),
+            }
+          : getActiveSlotLease();
+
+    if (!effectiveLease) return null;
+
     if (inFlightPaths.has(normalizedAbs)) {
       return null;
     }
@@ -179,28 +342,131 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
         return null;
       }
 
-      const safeProject = projectStore.sanitizeSlug(target.projectId);
-      const safeEp = projectStore.sanitizeSlug(target.episodeId, 'ep01');
+      const route = resolveCaptureRoute(effectiveLease, kind);
+      const ext = path.extname(normalizedAbs).toLowerCase();
+      const mimeType = mimeForExt(ext, kind);
+
+      if (route.kind === 'pool') {
+        const buf = await fs.readFile(normalizedAbs);
+        const pooled = await addToCatchPool({
+          buffer: buf,
+          kind,
+          mimeType,
+          source: 'downloads',
+          fileName: path.basename(normalizedAbs),
+        });
+        processedFingerprints.add(preFingerprint);
+        processedFingerprints.add(fingerprint);
+        const rec: IngestedMediaRecord = {
+          id: pooled.id,
+          sourceFileName: path.basename(normalizedAbs),
+          sizeBytes: stable.size,
+          mtimeMs: stable.mtimeMs,
+          projectId: effectiveLease.projectId,
+          episodeId: effectiveLease.episodeId,
+          shotId: effectiveLease.shotId ?? '',
+          relativePath: pooled.storedFileName,
+          durationSec: 0,
+          ingestedAt: new Date().toISOString(),
+        };
+        recentIngests.unshift(rec);
+        if (recentIngests.length > 25) recentIngests.length = 25;
+        return rec;
+      }
+
+      const safeProject = projectStore.sanitizeSlug(route.lease.projectId);
+      const safeEp = projectStore.sanitizeSlug(route.lease.episodeId, 'ep01');
 
       const project = await projectStore.getProject(safeProject);
       if (!project) {
         return null;
       }
 
-      const sb = await projectStore.getStoryboard(safeProject, safeEp);
-      const shot = sb.shots.find((s) => s.id === target.shotId);
+      // Gate 1 Bible image slots & Gate 2/3 Shot Keyframe A/B slots
+      if (route.kind === 'image_slot') {
+        const buf = await fs.readFile(normalizedAbs);
+        const res = await saveAndMountImageCandidates({
+          projectId: safeProject,
+          episodeId: safeEp,
+          role: route.role,
+          targetEntityId: route.lease.targetEntityId,
+          variantId: route.lease.variantId,
+          shotId: route.lease.shotId,
+          actionId: route.lease.actionId,
+          targetFileNameHint: path.basename(normalizedAbs),
+          source: 'upload',
+          images: [{ mimeType, dataBase64: buf.toString('base64'), fileName: path.basename(normalizedAbs) }],
+          autoActivateFirst: true,
+        });
+        processedFingerprints.add(preFingerprint);
+        processedFingerprints.add(fingerprint);
+        const rec: IngestedMediaRecord = {
+          id: `img_dl_${Date.now().toString(36)}`,
+          sourceFileName: path.basename(normalizedAbs),
+          sizeBytes: stable.size,
+          mtimeMs: stable.mtimeMs,
+          projectId: safeProject,
+          episodeId: safeEp,
+          shotId: route.lease.shotId ?? route.lease.targetEntityId ?? '',
+          relativePath: res.activePath,
+          durationSec: 0,
+          ingestedAt: new Date().toISOString(),
+        };
+        recentIngests.unshift(rec);
+        if (recentIngests.length > 25) recentIngests.length = 25;
+        return rec;
+      }
 
+      // Gate 2/3 Episode BGM audio downloads
+      if (route.kind === 'episode_bgm') {
+        const buf = await fs.readFile(normalizedAbs);
+        const res = await saveAndMountBgmCandidates({
+          projectId: safeProject,
+          episodeId: safeEp,
+          tracks: [
+            {
+              mimeType,
+              dataBase64: buf.toString('base64'),
+              fileName: path.basename(normalizedAbs),
+              title: path.basename(normalizedAbs, ext),
+            },
+          ],
+          source: 'upload',
+        });
+        processedFingerprints.add(preFingerprint);
+        processedFingerprints.add(fingerprint);
+        const primary = res.savedCandidates[0];
+        const rec: IngestedMediaRecord = {
+          id: primary?.id ?? `bgm_dl_${Date.now().toString(36)}`,
+          sourceFileName: path.basename(normalizedAbs),
+          sizeBytes: stable.size,
+          mtimeMs: stable.mtimeMs,
+          projectId: safeProject,
+          episodeId: safeEp,
+          shotId: '',
+          relativePath: primary?.path ?? STUDIO_DIRS.audio,
+          durationSec: primary?.durationSec ?? 0,
+          ingestedAt: new Date().toISOString(),
+        };
+        recentIngests.unshift(rec);
+        if (recentIngests.length > 25) recentIngests.length = 25;
+        return rec;
+      }
+
+      // Gate 3 Shot Video download -> copy into 05_Flow动态视频原片 + instant ffmpeg_fast stem split
+      const sb = await projectStore.getStoryboard(safeProject, safeEp);
+      const shot = sb.shots.find((s) => s.id === route.shotId);
       if (!shot) {
         return null;
       }
 
-      const ext = path.extname(normalizedAbs).toLowerCase() || '.mp4';
+      const vidExt = ext || '.mp4';
       const cleanOrigBase = projectStore
         .sanitizeSlug(path.basename(normalizedAbs, path.extname(normalizedAbs)), 'flow')
         .slice(0, 36);
       const destFileName = `${safeEp}_${projectStore.sanitizeSlug(shot.id, 'shot')}_${
         cleanOrigBase || 'flow'
-      }_${Date.now()}${ext}`;
+      }_${Date.now()}${vidExt}`;
 
       const relVideoPath = path.posix.join(STUDIO_DIRS.videos, destFileName);
       const destAbs = path.join(
@@ -228,7 +494,6 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
         notes: `Auto-ingested from ${path.basename(normalizedAbs)}`,
       };
 
-      // Reload storyboard right before saving to preserve concurrent fields
       const attached = await projectStore.updateStoryboard(safeProject, safeEp, (latestSb) => {
         const latestShot = latestSb.shots.find((s) => s.id === shot.id);
         if (!latestShot) return false;
@@ -294,11 +559,16 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
   };
 
   const handleWatchedCandidate = async (filePath: string): Promise<void> => {
-    const target = activeFocus;
-    if (closed || !target) return;
+    if (closed) return;
     const settings = await projectStore.getSettings();
     if (!settings.autoIngestDownloads) return;
-    await ingestSingleFile(filePath, target, target.armedAt - 2_000);
+    const { focus, lease, armedAt } = resolveEffectiveTarget();
+    if (isColabReturnZipFilename(path.basename(filePath))) {
+      await ingestSingleFile(filePath, focus, 0, lease);
+      return;
+    }
+    if (!lease || armedAt === null) return;
+    await ingestSingleFile(filePath, focus, armedAt - 2_000, lease);
   };
 
   const updateFocusPollTimer = (): void => {
@@ -306,10 +576,11 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
       clearInterval(activeFocusPollTimer);
       activeFocusPollTimer = null;
     }
-    if (!closed && activeFocus) {
+    const { lease } = resolveEffectiveTarget();
+    if (!closed && (activeFocus || lease)) {
       activeFocusPollTimer = setInterval(() => {
-        if (closed || !activeFocus || !currentWatchedDir) return;
-        const focusSnapshot = activeFocus;
+        const snapshot = resolveEffectiveTarget();
+        if (closed || !snapshot.lease || !currentWatchedDir) return;
         const dirSnapshot = currentWatchedDir;
         void (async () => {
           const settings = await projectStore.getSettings();
@@ -319,14 +590,24 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
             if (!entry.isFile()) continue;
             await ingestSingleFile(
               path.join(dirSnapshot, entry.name),
-              focusSnapshot,
-              focusSnapshot.armedAt - 2_000,
+              snapshot.focus,
+              (snapshot.armedAt ?? Date.now()) - 2_000,
+              snapshot.lease,
             );
           }
         })();
       }, 450);
     }
   };
+
+  const unsubscribeLease = subscribeActiveSlotLease((lease) => {
+    if (closed) return;
+    if (lease) {
+      void reconcileWithSettings().then(() => updateFocusPollTimer());
+    } else {
+      updateFocusPollTimer();
+    }
+  });
 
   const reconcileWithSettings = async (): Promise<void> => {
     if (closed) return;
@@ -416,13 +697,14 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
 
   const buildStatus = async (): Promise<DownloadsIngestStatus> => {
     const settings = await projectStore.getSettings();
+    const { focus } = resolveEffectiveTarget();
     return {
       ok: true,
-      focus: activeFocus,
-      projectId: activeFocus?.projectId ?? null,
-      episodeId: activeFocus?.episodeId ?? null,
-      shotId: activeFocus?.shotId ?? null,
-      armedAt: activeFocus?.armedAt ?? null,
+      focus,
+      projectId: focus?.projectId ?? null,
+      episodeId: focus?.episodeId ?? null,
+      shotId: focus?.shotId ?? null,
+      armedAt: focus?.armedAt ?? null,
       autoIngestDownloads: settings.autoIngestDownloads,
       downloadsWatchDir: settings.downloadsWatchDir,
       recentIngests: [...recentIngests],
@@ -455,6 +737,15 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
       armedAt: Date.now(),
     };
 
+    setActiveSlotLease({
+      projectId: safeProject,
+      episodeId: safeEp,
+      gate: 'gate3_dailies',
+      targetRole: 'general',
+      shotId: resolvedShotId,
+      label: `${safeEp} · ${resolvedShotId} · 视频 Take`,
+    });
+
     await reconcileWithSettings();
     updateFocusPollTimer();
 
@@ -463,6 +754,7 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
 
   const clearFocus: DownloadsIngestService['clearFocus'] = async () => {
     activeFocus = null;
+    clearActiveSlotLease();
     updateFocusPollTimer();
     return buildStatus();
   };
@@ -473,7 +765,9 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
     const watchDir = settings.downloadsWatchDir.trim();
     if (!watchDir) return [];
 
-    let target: IngestFocusTarget | null = activeFocus;
+    const effective = resolveEffectiveTarget();
+    let target: IngestFocusTarget | null = effective.focus;
+    let scanLease: ActiveSlotLease | null = effective.lease;
     if (options.projectId) {
       const safeProject = projectStore.sanitizeSlug(options.projectId);
       const proj = await projectStore.getProject(safeProject);
@@ -481,27 +775,46 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
         const epId = options.episodeId || proj.defaultEpisodeId;
         const sb = await projectStore.getStoryboard(safeProject, epId);
         const fallbackShot = sb.shots.find((s) => !s.activeVideoId) ?? sb.shots[0];
+        const shotId = options.shotId || fallbackShot?.id || 'shot_01';
         target = {
           projectId: safeProject,
           episodeId: epId,
-          shotId: options.shotId || fallbackShot?.id || 'shot_01',
-          armedAt: activeFocus?.armedAt ?? Date.now() - (options.lookbackMs ?? 120_000),
+          shotId,
+          armedAt: effective.armedAt ?? Date.now() - (options.lookbackMs ?? 120_000),
         };
+        if (
+          !scanLease ||
+          scanLease.projectId !== safeProject ||
+          (options.shotId && scanLease.shotId !== options.shotId)
+        ) {
+          scanLease = {
+            leaseId: `scan_${Date.now().toString(36)}`,
+            projectId: safeProject,
+            episodeId: epId,
+            gate: 'gate3_dailies',
+            targetRole: 'general',
+            shotId,
+            updatedAt: new Date().toISOString(),
+          };
+        }
       }
     }
 
-    if (!target) return [];
-
     const minMtimeMs = options.lookbackMs
       ? Date.now() - options.lookbackMs
-      : target.armedAt - 2_000;
+      : (target?.armedAt ?? Date.now() - 120_000) - 2_000;
 
     const entries = await fs.readdir(watchDir, { withFileTypes: true }).catch(() => []);
     const ingested: IngestedMediaRecord[] = [];
 
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const rec = await ingestSingleFile(path.join(watchDir, entry.name), target, minMtimeMs);
+      const rec = await ingestSingleFile(
+        path.join(watchDir, entry.name),
+        target,
+        minMtimeMs,
+        scanLease,
+      );
       if (rec) {
         ingested.push(rec);
       }
@@ -514,6 +827,7 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
     if (closed) return;
     closed = true;
     activeFocus = null;
+    unsubscribeLease();
     if (activeFocusPollTimer) {
       clearInterval(activeFocusPollTimer);
       activeFocusPollTimer = null;
@@ -530,7 +844,7 @@ export function startDownloadsIngest(ctx: ServerContext): DownloadsIngestService
   });
 
   return {
-    getFocus: () => activeFocus,
+    getFocus: () => resolveEffectiveTarget().focus,
     getStatus: buildStatus,
     setFocus,
     clearFocus,

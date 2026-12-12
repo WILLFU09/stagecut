@@ -11,6 +11,7 @@ import type {
   WsMessage,
 } from '../../shared/types';
 import type { ServerContext } from '../index';
+import { getActiveSlotLease, subscribeActiveSlotLease } from './activeSlotService';
 import { getExtensionDirPath } from './projectStore';
 
 export interface GeminiAttachmentPayload {
@@ -101,9 +102,17 @@ export interface PullPageAssetsResult {
 export interface PassiveMediaCaptureEvent {
   connector: ExternalConnectorId;
   tabUrl?: string;
+  /** v3: lease captured in the page at submit time (routes the capture to that slot). */
+  leaseId?: string;
   imagesBase64: GeminiGeneratedImagePayload[];
   videosBase64: GeneratedBinaryPayload[];
   tracksBase64: GeneratedBinaryPayload[];
+}
+
+export interface NotebookLmAskResult {
+  markdown: string;
+  citations: string[];
+  tabUrl?: string;
 }
 
 interface PendingPromptRpc {
@@ -176,6 +185,7 @@ const pendingFlowRpcs = new Map<
   string,
   PendingSimpleRpc<{ ok: boolean; openedViaBridge: boolean; message?: string }>
 >();
+const pendingNotebookLmRpcs = new Map<string, PendingSimpleRpc<NotebookLmAskResult>>();
 
 const connectorJobs = new Map<string, ExternalConnectorJob>();
 
@@ -424,8 +434,19 @@ export function getBridgeStatus(): GeminiBridgeStatus {
     busy: anyBusy,
     connectors,
     activeJobs: listConnectorJobs().slice(0, 12),
+    activeSlotLease: getActiveSlotLease(),
     extensionDirPath: getExtensionDirPath(),
   };
+}
+
+let leaseSubscriptionInstalled = false;
+function ensureLeaseSubscription(): void {
+  if (leaseSubscriptionInstalled) return;
+  leaseSubscriptionInstalled = true;
+  subscribeActiveSlotLease((lease) => {
+    sendRawToBridge({ type: 'server:active_slot', lease });
+    broadcastBridgeStatus();
+  });
 }
 
 export function isBridgeConnected(): boolean {
@@ -523,6 +544,11 @@ function rejectPendingRpcs(reason: string, keepVideoJobs = false): void {
   for (const [reqId, entry] of pendingFlowRpcs.entries()) {
     clearTimeout(entry.timer);
     pendingFlowRpcs.delete(reqId);
+    entry.reject(err);
+  }
+  for (const [reqId, entry] of pendingNotebookLmRpcs.entries()) {
+    clearTimeout(entry.timer);
+    pendingNotebookLmRpcs.delete(reqId);
     entry.reject(err);
   }
 }
@@ -687,6 +713,14 @@ function applyIncomingBridgeStateFields(parsed: Record<string, unknown>, clearEr
       typeof parsed.colabReady === 'boolean' ? parsed.colabReady : bridgeStatus.colabReady,
     colabActiveUrl: asOptionalString(parsed.colabActiveUrl) ?? bridgeStatus.colabActiveUrl,
     colabRuntimeState,
+    notebookLmTabOpen:
+      typeof parsed.notebookLmTabOpen === 'boolean'
+        ? parsed.notebookLmTabOpen
+        : bridgeStatus.notebookLmTabOpen,
+    notebookLmReady:
+      typeof parsed.notebookLmReady === 'boolean'
+        ? parsed.notebookLmReady
+        : bridgeStatus.notebookLmReady,
     lastError: clearError
       ? undefined
       : typeof parsed.error === 'string' && parsed.error.trim()
@@ -725,6 +759,36 @@ function handleBridgeMessage(rawData: RawData): void {
     activeSocketHandshaked = true;
     applyIncomingBridgeStateFields(parsed, true);
     broadcastBridgeStatus();
+    // Re-arm the page-side catcher with the live slot after every (re)connect.
+    sendRawToBridge({ type: 'server:active_slot', lease: getActiveSlotLease() });
+    return;
+  }
+
+  if (msgType === 'bridge:notebooklm_done') {
+    const requestId = asOptionalString(parsed.requestId) ?? '';
+    const pending = requestId ? pendingNotebookLmRpcs.get(requestId) : undefined;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingNotebookLmRpcs.delete(requestId);
+    const errMsg = asOptionalString(parsed.error);
+    if (parsed.ok === false) {
+      pending.reject(new Error(errMsg ?? 'NotebookLM 没有返回回答'));
+      return;
+    }
+    bridgeStatus = {
+      ...bridgeStatus,
+      notebookLmTabOpen: true,
+      notebookLmReady: true,
+      updatedAt: new Date().toISOString(),
+    };
+    broadcastBridgeStatus();
+    pending.resolve({
+      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : '',
+      citations: Array.isArray(parsed.citations)
+        ? parsed.citations.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        : [],
+      tabUrl: asOptionalString(parsed.tabUrl),
+    });
     return;
   }
 
@@ -1048,6 +1112,7 @@ function handleBridgeMessage(rawData: RawData): void {
         passiveMediaHandler({
           connector,
           tabUrl: asOptionalString(parsed.tabUrl),
+          leaseId: asOptionalString(parsed.leaseId),
           imagesBase64,
           videosBase64,
           tracksBase64,
@@ -1131,6 +1196,7 @@ function handleBridgeMessage(rawData: RawData): void {
 
 export function attachGeminiBridgeHub(ctx: ServerContext): void {
   activeContext = ctx;
+  ensureLeaseSubscription();
   if (attachedWss.has(ctx.wss)) {
     return;
   }
@@ -1175,6 +1241,8 @@ export function attachGeminiBridgeHub(ctx: ServerContext): void {
       colabReady: false,
       colabActiveUrl: undefined,
       colabRuntimeState: 'idle',
+      notebookLmTabOpen: false,
+      notebookLmReady: false,
       busy: pendingPromptRpcs.size > 0,
       lastError: undefined,
       updatedAt: new Date().toISOString(),
@@ -1727,6 +1795,41 @@ export async function sendFlowMusicGenerate(params: {
       pendingFlowMusicRpcs.delete(requestId);
       broadcastBridgeStatus();
       reject(new Error('向浏览器扩展发送 Flow Music 指令失败'));
+    }
+  });
+}
+
+/**
+ * v3: asks the director's bound NotebookLM notebook a lore/continuity question through the
+ * browser extension (NotebookLM has no public API). Resolves with the cited answer text.
+ */
+export async function sendNotebookLmAsk(params: {
+  notebookUrl: string;
+  question: string;
+  timeoutMs?: number;
+}): Promise<NotebookLmAskResult> {
+  if (!isBridgeConnected()) {
+    throw new Error('浏览器外联扩展尚未联机，请先在 Chrome/Edge 启用 StageCut 扩展。');
+  }
+  const requestId = randomUUID();
+  const timeoutMs = Math.max(20_000, params.timeoutMs ?? 240_000);
+  return new Promise<NotebookLmAskResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingNotebookLmRpcs.delete(requestId);
+      reject(new Error('NotebookLM 回答等待超时，可在 NotebookLM 页面查看并复制引用摘要。'));
+    }, timeoutMs);
+    timer.unref?.();
+    pendingNotebookLmRpcs.set(requestId, { requestId, resolve, reject, timer });
+    const sent = sendRawToBridge({
+      type: 'server:notebooklm_ask',
+      requestId,
+      notebookUrl: params.notebookUrl,
+      question: params.question,
+    });
+    if (!sent) {
+      clearTimeout(timer);
+      pendingNotebookLmRpcs.delete(requestId);
+      reject(new Error('向浏览器扩展发送 NotebookLM 提问失败'));
     }
   });
 }
